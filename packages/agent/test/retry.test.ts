@@ -214,6 +214,73 @@ describe("classifyModelError", () => {
       reason: "insufficient_quota",
     });
   });
+
+  it("retries per-minute 429s whose message links to a billing page", () => {
+    const message =
+      "429 Rate limit reached for model `test-model` on tokens per minute (TPM): Limit 8000, Used 7000, Requested 2000. " +
+      "Please try again in 7.5s. Need more tokens? Upgrade at https://provider.example/settings/billing";
+    const expected = {
+      kind: "rate_limit",
+      retryable: true,
+      code: "RATE_LIMITED",
+      status: 429,
+      retryAfterMs: 7500,
+      reason: "rate_limit_429",
+    };
+    expect(
+      classifyModelError(
+        Object.assign(new Error(message), { status: 429, code: "rate_limit_exceeded" }),
+      ),
+    ).toEqual(expected);
+    expect(
+      classifyModelError({ status: 429, error: { code: "rate_limit_exceeded", message } }),
+    ).toEqual(expected);
+    expect(classifyModelError(Object.assign(new Error(message), { status: 429 }))).toEqual(
+      expected,
+    );
+  });
+
+  it("keeps the long wait of a daily 429 so maxWaitMs stops the retry", () => {
+    const cls = classifyModelError(
+      Object.assign(
+        new Error(
+          "Rate limit reached on tokens per day (TPD). Please try again in 12m30s. Upgrade at https://provider.example/settings/billing",
+        ),
+        { status: 429, code: "rate_limit_exceeded" },
+      ),
+    );
+    expect(cls).toMatchObject({ retryable: true, retryAfterMs: 750_000 });
+    expect(
+      planRetryDelay({
+        retryIndex: 1,
+        retryAfterMs: cls.retryAfterMs,
+        baseMs: 1000,
+        maxWaitMs: 60_000,
+        nowMs: 0,
+      }),
+    ).toEqual({ shouldRetry: false, stopReason: "retry_after_exceeds_max_wait" });
+  });
+
+  it("never retries real quota or billing failures", () => {
+    const cases = [
+      { message: "Your account is not active, please check your billing details", code: "billing_not_active" },
+      { message: "Please check your billing details" },
+      { message: "Your credit balance is too low", code: "rate_limit_exceeded" },
+      {
+        message: "You exceeded your current quota, please check your plan and billing details",
+        code: "rate_limit_exceeded",
+      },
+      { message: "Rate limit reached on tokens per minute (TPM)", code: "insufficient_quota" },
+    ];
+    for (const { message, code } of cases) {
+      expect(
+        classifyModelError(
+          Object.assign(new Error(message), { status: 429, ...(code ? { code } : {}) }),
+        ),
+        message,
+      ).toMatchObject({ retryable: false, reason: "insufficient_quota" });
+    }
+  });
 });
 
 describe("classifyModelReaskFailure", () => {
