@@ -122,6 +122,7 @@ describe("apps/api split modules", () => {
         threadId: "chat:sales_south:1",
         userId: "sales_south",
         roleScope: "sales_south",
+        approvalMode: "default",
         token: "tok-123",
         mcpUrl: "http://127.0.0.1:8081/mcp",
         tracesDir: dir,

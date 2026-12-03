@@ -8,6 +8,7 @@ import { MemorySaver, StateGraph, StateSchema, START, END } from "@langchain/lan
 import { z } from "zod";
 import {
   classifyTableClarificationValue,
+  getApprovalMode,
   isSameThread,
   makeThreadId,
   NO_MATCHING_TABLE_OPTION,
@@ -167,5 +168,51 @@ describe("interrupt plus resume on MemorySaver", () => {
     expect(state.next).toContain("b");
     const values = state.values as { decision: string | null };
     expect(values.decision).toBeNull();
+  });
+
+  it("auto-approves pauseForApproval when approvalMode is yolo and interrupts when default", async () => {
+    expect(getApprovalMode(undefined)).toBe("default");
+    expect(getApprovalMode({ configurable: { approvalMode: "yolo" } })).toBe("yolo");
+    expect(getApprovalMode({ configurable: { approvalMode: "other" } })).toBe("default");
+
+    const yoloResult = pauseForApproval(
+      { action: "review_sql", sql: "SELECT 1" },
+      { approvalMode: "yolo" },
+    );
+    expect(yoloResult).toEqual({
+      action: "approve",
+      autoApproved: true,
+      mode: "yolo",
+    });
+
+    const graph = new StateGraph(ResumeState)
+      .addNode("a", async (_state, config) => {
+        const verdict = pauseForApproval(
+          { action: "review_sql", sql: "SELECT 1" },
+          { approvalMode: getApprovalMode(config) },
+        );
+        return {
+          decision:
+            typeof verdict === "object" && verdict !== null
+              ? String((verdict as { action?: unknown }).action)
+              : String(verdict),
+        };
+      })
+      .addEdge(START, "a")
+      .addEdge("a", END)
+      .compile({ checkpointer: new MemorySaver() });
+
+    const yoloOut = (await graph.invoke(
+      {},
+      { configurable: { thread_id: "chat:u1:yolo-1", approvalMode: "yolo" } },
+    )) as { decision: string | null };
+    expect(interruptedOf(yoloOut)).toBeUndefined();
+    expect(yoloOut.decision).toBe("approve");
+
+    const defaultOut = await graph.invoke(
+      {},
+      { configurable: { thread_id: "chat:u1:default-1", approvalMode: "default" } },
+    );
+    expect(interruptedOf(defaultOut)).toHaveLength(1);
   });
 });

@@ -100,15 +100,13 @@ describe("nao-style OpenUI workspace shell", () => {
     expect(screen.getByText("Cuộc hội thoại")).toBeInTheDocument();
 
     const nav = screen.getByRole("navigation", { name: "Điều hướng chính" });
+    expect(within(nav).queryByRole("link", { name: /Phê duyệt/ })).not.toBeInTheDocument();
 
     await user.click(within(nav).getByRole("link", { name: /Cảnh báo/ }));
     expect(screen.getByRole("heading", { name: "Cảnh báo bất thường" })).toBeInTheDocument();
 
     await user.click(within(nav).getByRole("link", { name: /Từ điển dữ liệu/ }));
     expect(screen.getByRole("heading", { name: /Từ điển dữ liệu/i })).toBeInTheDocument();
-
-    await user.click(within(nav).getByRole("link", { name: /Phê duyệt/ }));
-    expect(screen.getByRole("heading", { name: /Phê duyệt truy vấn/i })).toBeInTheDocument();
 
     await user.click(within(nav).getByRole("link", { name: /Trace & Eval/ }));
     expect(screen.getByRole("heading", { name: /Trace & Đánh giá/i })).toBeInTheDocument();
@@ -374,50 +372,82 @@ describe("nao-style OpenUI workspace shell", () => {
     );
   });
 
-  it("surfaces an active interrupt_waiting run in /approvals and navigates back to resume", async () => {
+  it("approves an operation inline in chat under default mode and supports toggling YOLO mode", async () => {
     const user = userEvent.setup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      sseResponse([
-        {
-          event: "interrupt_waiting",
-          runId: "run-hitl-1",
-          threadId: "chat:sales_south:hitl-1",
-          checkpointId: "cp-hitl-1",
-          node: "answer",
-          data: {
+    const fetchMock = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        sseResponse([
+          {
+            event: "interrupt_waiting",
+            runId: "run-hitl-1",
+            threadId: "chat:sales_south:hitl-1",
             checkpointId: "cp-hitl-1",
-            pendingClarification: {
-              question: "Bạn muốn xem doanh thu theo khu vực nào?",
-              options: ["Miền Nam", "Toàn quốc"],
+            node: "answer",
+            data: {
+              action: "review_sql",
+              sql: "SELECT 1",
+              reason: "Cần phê duyệt truy vấn trước khi chạy.",
+              checkpointId: "cp-hitl-1",
             },
           },
-        },
-      ]),
-    );
+        ]),
+      )
+      .mockResolvedValueOnce(
+        sseResponse([
+          {
+            event: "completed",
+            runId: "run-hitl-1",
+            threadId: "chat:sales_south:hitl-1",
+            node: "answer",
+            data: { status: "ok", answerText: "Đã thực thi sau khi phê duyệt." },
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(
+        sseResponse([
+          {
+            event: "completed",
+            runId: "run-yolo-1",
+            threadId: "chat:sales_south:hitl-1",
+            node: "answer",
+            data: { status: "ok", answerText: "Đã chạy tự động ở chế độ YOLO." },
+          },
+        ]),
+      );
 
     render(<App initialEntries={["/"]} />);
 
-    await user.type(screen.getByLabelText("Câu hỏi"), "So sánh doanh thu giúp mình?");
+    await user.type(screen.getByLabelText("Câu hỏi"), "Chạy kiểm tra dữ liệu?");
     await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
-    expect(
-      await screen.findByText("Bạn muốn xem doanh thu theo khu vực nào?"),
-    ).toBeInTheDocument();
 
-    const nav = screen.getByRole("navigation", { name: "Điều hướng chính" });
-    await user.click(within(nav).getByRole("link", { name: /Phê duyệt/ }));
+    const panel = await screen.findByTestId("operation-approval-panel");
+    expect(panel).toBeInTheDocument();
+    expect(within(panel).getByText("SELECT 1")).toBeInTheDocument();
+    expect(within(panel).getByText("Cần phê duyệt truy vấn trước khi chạy.")).toBeInTheDocument();
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      question: "Chạy kiểm tra dữ liệu?",
+      persona: "sales_south",
+      approvalMode: "default",
+    });
 
-    expect(screen.getByRole("heading", { name: /Phê duyệt truy vấn/i })).toBeInTheDocument();
-    expect(screen.getByText("Yêu cầu đang chờ phê duyệt")).toBeInTheDocument();
-    expect(screen.getByText("Làm rõ ngữ cảnh")).toBeInTheDocument();
-    expect(screen.getByText("Bạn muốn xem doanh thu theo khu vực nào?")).toBeInTheDocument();
-    expect(screen.getByText("runId: run-hitl-1")).toBeInTheDocument();
-    expect(screen.getByText("checkpointId: cp-hitl-1")).toBeInTheDocument();
+    await user.click(screen.getByTestId("operation-approve-btn"));
+    expect(await screen.findByText("Đã thực thi sau khi phê duyệt.")).toBeInTheDocument();
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/runs/run-hitl-1/resume");
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      value: "approve",
+      persona: "sales_south",
+      checkpointId: "cp-hitl-1",
+    });
 
-    await user.click(screen.getByRole("button", { name: /Mở phiên phê duyệt/i }));
-    expect(
-      await screen.findByText("Bạn muốn xem doanh thu theo khu vực nào?"),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Miền Nam" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "YOLO" }));
+    await user.type(screen.getByLabelText("Câu hỏi"), "Chạy ngay không cần hỏi");
+    await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
+    expect(await screen.findByText("Đã chạy tự động ở chế độ YOLO.")).toBeInTheDocument();
+    expect(JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body))).toMatchObject({
+      question: "Chạy ngay không cần hỏi",
+      persona: "sales_south",
+      approvalMode: "yolo",
+    });
   });
 
   it("captures a completed SSE chat run and makes it inspectable in /evals", async () => {

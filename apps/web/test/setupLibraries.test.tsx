@@ -114,9 +114,9 @@ describe("Workspace routing & React Query", () => {
     );
   });
 
-  it("renders /approvals and /evals pages", () => {
+  it("renders /evals page and does not expose /approvals", () => {
     const { unmount } = render(<App initialEntries={["/approvals"]} />);
-    expect(screen.getByRole("heading", { name: /Phê duyệt truy vấn/i })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Phê duyệt truy vấn/i })).not.toBeInTheDocument();
     unmount();
 
     render(<App initialEntries={["/evals"]} />);

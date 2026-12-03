@@ -626,7 +626,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
       const missingRes = await fetch(`${localBase}/api/runs/${runId}/resume`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ value: { action: "approve" } }),
+        body: JSON.stringify({ value: { action: "approve" }, persona: "sales_south" }),
       });
       expect(missingRes.status).toBe(400);
 
@@ -636,6 +636,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           value: { action: "approve" },
+          persona: "sales_south",
           checkpointId: "stale-checkpoint-id",
         }),
       });
@@ -653,6 +654,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           value: { action: "approve" },
+          persona: "sales_south",
           checkpointId: checkpointId1,
         }),
       });
@@ -678,6 +680,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           value: { action: "approve" },
+          persona: "sales_south",
           checkpointId: checkpointId1,
         }),
       });
@@ -689,6 +692,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           value: { action: "approve" },
+          persona: "sales_south",
           checkpointId: checkpointId2,
         }),
       });
@@ -724,6 +728,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           value: { action: "approve" },
+          persona: "sales_south",
           checkpointId: checkpointId2,
         }),
       });

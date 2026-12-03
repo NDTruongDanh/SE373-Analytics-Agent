@@ -47,6 +47,7 @@ export interface PlanResumeSubmission {
 
 export interface PlanReviewPanelProps {
   plan: AnalysisPlan;
+  persona?: string;
   runId?: string | null;
   threadId?: string | null;
   checkpointId?: string;
@@ -174,6 +175,7 @@ function stepDisplayLabel(step: PlanStep): string {
 
 export function PlanReviewPanel({
   plan,
+  persona,
   runId,
   threadId,
   checkpointId,
@@ -380,6 +382,7 @@ export function PlanReviewPanel({
         },
         body: JSON.stringify({
           value: submission.value,
+          ...(persona ? { persona } : {}),
           ...(checkpointId ? { checkpointId } : {}),
         }),
       });

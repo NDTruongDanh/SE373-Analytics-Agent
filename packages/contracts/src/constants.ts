@@ -38,3 +38,5 @@ export const SSE_EVENT_NAMES = [
   "failed",
   "interrupt_waiting",
 ] as const;
+
+export const APPROVAL_MODES = ["default", "yolo"] as const;

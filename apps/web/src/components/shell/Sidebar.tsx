@@ -1,4 +1,4 @@
-import { IconButton, Tag, TooltipWrapper } from "@openuidev/react-ui";
+import { IconButton, TooltipWrapper } from "@openuidev/react-ui";
 import {
   Activity,
   BellRing,
@@ -8,7 +8,6 @@ import {
   PanelLeft,
   Plus,
   Search,
-  ShieldCheck,
   Sparkles,
   Sun,
   Trash2,
@@ -23,7 +22,6 @@ const NAV_ITEMS = [
   { to: "/", label: "Trợ lý phân tích", icon: MessageSquare, end: true },
   { to: "/alerts", label: "Cảnh báo", icon: BellRing, end: false, hasAlertDot: true },
   { to: "/dictionary", label: "Từ điển dữ liệu", icon: BookOpen, end: false },
-  { to: "/approvals", label: "Phê duyệt", icon: ShieldCheck, end: false, isApprovals: true },
   { to: "/evals", label: "Trace & Eval", icon: Activity, end: false },
 ];
 
@@ -41,7 +39,6 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
     selectThread,
     startNewChat,
     deleteThread,
-    pendingApproval,
     apiHealthy,
   } = useWorkspace();
 
@@ -160,7 +157,7 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
       </div>
 
       <nav className="flex shrink-0 flex-col gap-0.5 px-2 pb-2" aria-label="Điều hướng chính">
-        {NAV_ITEMS.map(({ to, label, icon: Icon, end, hasAlertDot, isApprovals }) => (
+        {NAV_ITEMS.map(({ to, label, icon: Icon, end, hasAlertDot }) => (
           <NavLink
             key={to}
             to={to}
@@ -178,27 +175,22 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
             }
           >
             {({ isActive }) => (
-              <>
-                <span className="flex min-w-0 items-center gap-2.5">
-                  <span className="relative flex shrink-0 items-center justify-center">
-                    <Icon
-                      className={cn("size-4", isActive && "text-primary")}
-                      strokeWidth={isActive ? 2.25 : 2}
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="relative flex shrink-0 items-center justify-center">
+                  <Icon
+                    className={cn("size-4", isActive && "text-primary")}
+                    strokeWidth={isActive ? 2.25 : 2}
+                    aria-hidden="true"
+                  />
+                  {hasAlertDot && (
+                    <span
+                      className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-primary"
                       aria-hidden="true"
                     />
-                    {hasAlertDot && (
-                      <span
-                        className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-primary"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </span>
-                  {!collapsed && <span className="truncate">{label}</span>}
+                  )}
                 </span>
-                {!collapsed && isApprovals && pendingApproval && (
-                  <Tag text="1" size="sm" variant="warning" />
-                )}
-              </>
+                {!collapsed && <span className="truncate">{label}</span>}
+              </span>
             )}
           </NavLink>
         ))}

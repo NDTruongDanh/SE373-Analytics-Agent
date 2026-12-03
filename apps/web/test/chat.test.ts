@@ -6,6 +6,7 @@ import {
   extractRootCausePayload,
   extractVizPayload,
   initialChat,
+  operationApprovalFrom,
   planReviewFrom,
 } from "../src/chat.js";
 import type { AnalysisPlan, RootCauseAnswer, SseProgressEvent } from "@shared/contracts";
@@ -246,5 +247,56 @@ describe("chat state", () => {
     });
     expect(falsePremiseState?.falsePremise).toBe(true);
     expect(falsePremiseState?.status).toBe("false_premise");
+  });
+
+  it("extracts generic operation approval interrupts, preserves waiting on 409 conflict, and clears on completion", () => {
+    expect(operationApprovalFrom({ action: "review_analysis_plan" })).toBeNull();
+    expect(operationApprovalFrom({ action: "clarify_then_query" })).toBeNull();
+    expect(
+      operationApprovalFrom({
+        action: "review_sql",
+        sql: "SELECT 1",
+        reason: "Approve query",
+        checkpointId: "ckpt-op-1",
+      }),
+    ).toEqual({
+      action: "review_sql",
+      sql: "SELECT 1",
+      reason: "Approve query",
+      checkpointId: "ckpt-op-1",
+    });
+
+    let state = chatReducer(initialChat, { type: "start" });
+    state = chatReducer(state, {
+      type: "event",
+      event: {
+        ...event("interrupt_waiting", {
+          action: "review_sql",
+          sql: "SELECT 1",
+          reason: "Approve query",
+        }),
+        checkpointId: "ckpt-op-1",
+      },
+    });
+    expect(state.phase).toBe("waiting");
+    expect(state.checkpointId).toBe("ckpt-op-1");
+    expect(state.operationApproval).toEqual({
+      action: "review_sql",
+      sql: "SELECT 1",
+      reason: "Approve query",
+      checkpointId: "ckpt-op-1",
+    });
+
+    state = chatReducer(state, { type: "resume" });
+    state = chatReducer(state, { type: "conflict", message: "409 Conflict" });
+    expect(state.phase).toBe("waiting");
+    expect(state.operationApproval?.action).toBe("review_sql");
+
+    state = chatReducer(state, {
+      type: "event",
+      event: event("completed", { status: "ok", answerText: "Approved and ran." }),
+    });
+    expect(state.phase).toBe("completed");
+    expect(state.operationApproval).toBeNull();
   });
 });

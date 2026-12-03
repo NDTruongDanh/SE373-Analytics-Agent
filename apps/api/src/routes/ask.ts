@@ -16,12 +16,13 @@ import { dbToolError } from "@shared/contracts";
 import { resolveRequestPersona } from "../middleware/persona.js";
 import { SSE_HEADERS } from "../middleware/security.js";
 import { InvalidThreadError, mintRunContext } from "../principals.js";
-import { interruptedOf } from "../runtime/approvals.js";
+import { interruptedOf, parseApprovalMode } from "../runtime/approvals.js";
 import {
   buildRunGraph,
   configurableForRun,
   emitInterruptWaiting,
   LANGSMITH_FLUSH_TIMEOUT_MS,
+  resolveYoloInterrupts,
   streamCompletion,
   toFailedSseData,
 } from "../runtime/execution.js";
@@ -37,6 +38,14 @@ export function createAskRouter(ctx: AppContext): Router {
       res
         .status(400)
         .json(dbToolError("INVALID_PARAMS", "question must be a non-empty string"));
+      return;
+    }
+
+    const approvalMode = parseApprovalMode(req.body?.["approvalMode"]);
+    if (approvalMode === null) {
+      res
+        .status(400)
+        .json(dbToolError("INVALID_PARAMS", "approvalMode must be 'default' or 'yolo'"));
       return;
     }
 
@@ -86,6 +95,7 @@ export function createAskRouter(ctx: AppContext): Router {
         userId: principal.userId,
         roleScope: principal.role,
         ...(principal.rowScope ? { rowScope: { ...principal.rowScope } } : {}),
+        approvalMode,
         token,
         mcpUrl: ctx.options.mcpUrl,
         tracesDir: ctx.tracesDir,
@@ -117,7 +127,7 @@ export function createAskRouter(ctx: AppContext): Router {
         metadata: ls?.metadata,
         configurable: configurableForRun(run, runId),
       };
-      const out = (await graph.invoke(
+      let out = (await graph.invoke(
         {
           question, runId, threadId,
           // A new question reuses the thread, but not the previous run's outputs or budgets.
@@ -133,6 +143,15 @@ export function createAskRouter(ctx: AppContext): Router {
         },
         invokeConfig,
       )) as AgentState;
+      out = await resolveYoloInterrupts({
+        graph,
+        checkpointer: ctx.options.checkpointer,
+        emit,
+        langsmith: ls,
+        run,
+        runId,
+        out,
+      });
       const interrupts = interruptedOf(out);
       if (interrupts?.length) {
         await emitInterruptWaiting({

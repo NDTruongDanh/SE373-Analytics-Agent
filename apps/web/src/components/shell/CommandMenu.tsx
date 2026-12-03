@@ -6,7 +6,6 @@ import {
   CornerDownRight,
   MessageSquare,
   Plus,
-  ShieldCheck,
   Sparkles,
   UserCheck,
 } from "lucide-react";
@@ -28,7 +27,6 @@ const ROUTE_COMMANDS = [
   { id: "route-chat", to: "/", title: "Trợ lý phân tích", subtitle: "Hỏi dữ liệu bằng ngôn ngữ tự nhiên", icon: MessageSquare },
   { id: "route-alerts", to: "/alerts", title: "Cảnh báo", subtitle: "Theo dõi biến động bất thường", icon: BellRing },
   { id: "route-dictionary", to: "/dictionary", title: "Từ điển dữ liệu", subtitle: "Chỉ số, bảng và đồng bộ semantic", icon: BookOpen },
-  { id: "route-approvals", to: "/approvals", title: "Phê duyệt", subtitle: "Hàng đợi duyệt kế hoạch phân tích", icon: ShieldCheck },
   { id: "route-evals", to: "/evals", title: "Trace & Eval", subtitle: "Nhật ký phiên và đánh giá độ chính xác", icon: Activity },
 ];
 

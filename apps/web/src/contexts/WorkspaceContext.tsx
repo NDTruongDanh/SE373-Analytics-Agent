@@ -1,4 +1,4 @@
-import type { InsightReport } from "@shared/contracts";
+import type { ApprovalMode, InsightReport } from "@shared/contracts";
 import { useQuery } from "@tanstack/react-query";
 import {
   createContext,
@@ -70,16 +70,6 @@ export interface SessionTraceEntry {
   errorCode?: string;
 }
 
-export interface PendingApprovalSummary {
-  runId: string;
-  threadId?: string;
-  checkpointId?: string;
-  kind: "plan" | "clarification";
-  question: string;
-  persona: string;
-  createdAt: string;
-}
-
 export interface SavedThreadSummary {
   id: string;
   persona: string;
@@ -122,8 +112,8 @@ export interface WorkspaceContextValue {
   loadThreadHistory: (id: string) => unknown[] | null;
   sessionTraces: SessionTraceEntry[];
   upsertSessionTrace: (entry: SessionTraceEntry) => void;
-  pendingApproval: PendingApprovalSummary | null;
-  setPendingApproval: (summary: PendingApprovalSummary | null) => void;
+  approvalMode: ApprovalMode;
+  setApprovalMode: (mode: ApprovalMode) => void;
   activePromptDraft: string;
   setActivePromptDraft: (draft: string) => void;
   apiHealthy: boolean | null;
@@ -157,6 +147,16 @@ export const PERSONA_OPTIONS: readonly PersonaOption[] = [
 ];
 
 const MAX_SESSION_TRACES = 50;
+const APPROVAL_MODE_STORAGE_KEY = "se373.approvalMode";
+
+function loadPersistedApprovalMode(): ApprovalMode {
+  try {
+    const raw = window.localStorage.getItem(APPROVAL_MODE_STORAGE_KEY);
+    return raw === "yolo" ? "yolo" : "default";
+  } catch {
+    return "default";
+  }
+}
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
@@ -189,8 +189,19 @@ export function WorkspaceProvider({
   );
   const [activeThreadKey, setActiveThreadKey] = useState<string>(() => createThreadId());
   const [sessionTraces, setSessionTraces] = useState<SessionTraceEntry[]>([]);
-  const [pendingApproval, setPendingApproval] = useState<PendingApprovalSummary | null>(null);
+  const [approvalMode, setApprovalModeState] = useState<ApprovalMode>(() =>
+    loadPersistedApprovalMode(),
+  );
   const [activePromptDraft, setActivePromptDraft] = useState("");
+
+  const setApprovalMode = useCallback((mode: ApprovalMode) => {
+    setApprovalModeState(mode);
+    try {
+      window.localStorage.setItem(APPROVAL_MODE_STORAGE_KEY, mode);
+    } catch {
+      /* ignore storage failures */
+    }
+  }, []);
 
   // Skip automatic /healthz polling under Vitest so fetch mocks in unit tests stay deterministic.
   const isTestEnv = import.meta.env.MODE === "test";
@@ -244,7 +255,6 @@ export function WorkspaceProvider({
       setActiveThreadKey(createThreadId());
       setSidePanelOpen(false);
       setInspectorPayload(null);
-      setPendingApproval(null);
     },
     [onPersonaChange, persona],
   );
@@ -273,7 +283,6 @@ export function WorkspaceProvider({
     setActiveThreadKey(createThreadId());
     setSidePanelOpen(false);
     setInspectorPayload(null);
-    setPendingApproval(null);
     setMobileNavOpen(false);
     onStartNewChat?.();
   }, [onStartNewChat]);
@@ -365,8 +374,8 @@ export function WorkspaceProvider({
       loadThreadHistory,
       sessionTraces,
       upsertSessionTrace,
-      pendingApproval,
-      setPendingApproval,
+      approvalMode,
+      setApprovalMode,
       activePromptDraft,
       setActivePromptDraft,
       apiHealthy,
@@ -395,7 +404,8 @@ export function WorkspaceProvider({
       loadThreadHistory,
       sessionTraces,
       upsertSessionTrace,
-      pendingApproval,
+      approvalMode,
+      setApprovalMode,
       activePromptDraft,
       apiHealthy,
     ],

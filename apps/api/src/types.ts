@@ -5,7 +5,7 @@ import type {
   SynthesizeFn,
   VizFn,
 } from "@shared/agent";
-import type { DbToolError } from "@shared/contracts";
+import type { ApprovalMode, DbToolError } from "@shared/contracts";
 import type { ThreadLockAcquirer } from "./ports.js";
 import type { ClientRegistry, Principal } from "./principals.js";
 import type { AppStateStore } from "./store/alertStore.js";
@@ -42,6 +42,7 @@ export interface StoredRun {
   userId: string;
   roleScope: string;
   rowScope?: Principal["rowScope"];
+  approvalMode: ApprovalMode;
   token: string;
   mcpUrl: string;
   tracesDir: string;

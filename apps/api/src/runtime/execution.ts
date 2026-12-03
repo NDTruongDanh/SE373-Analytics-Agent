@@ -1,6 +1,6 @@
 import type { Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
-import type { BaseCheckpointSaver } from "@langchain/langgraph";
+import { Command, type BaseCheckpointSaver } from "@langchain/langgraph";
 import {
   buildRootGraph,
   createAnswerSynthesizer,
@@ -40,7 +40,12 @@ import {
   vizPayload,
 } from "../sse.js";
 import type { BuildAppOptions, StoredRun } from "../types.js";
-import { approvalKindFor, extractInterruptInfo } from "./approvals.js";
+import {
+  approvalKindFor,
+  extractInterruptInfo,
+  interruptedOf,
+  pendingClarificationOf,
+} from "./approvals.js";
 
 // Bound detached LangSmith tail flush so a stalled batch cannot hold a response or shutdown open.
 export const LANGSMITH_FLUSH_TIMEOUT_MS = 2500;
@@ -105,6 +110,7 @@ export function configurableForRun(
     userId: run.userId,
     roleScope: run.roleScope,
     rowScope: run.rowScope ?? null,
+    approvalMode: run.approvalMode,
     token: run.token,
     mcpUrl: run.mcpUrl,
     tracesDir: run.tracesDir,
@@ -254,6 +260,7 @@ export async function emitInterruptWaiting(args: {
     data: interruptPayload({
       action: info.action,
       reason: info.reason,
+      ...(info.sql ? { sql: info.sql } : {}),
       ...(checkpointId ? { checkpointId } : {}),
       ...(info.asOf ? { asOf: info.asOf } : {}),
       pendingClarification: info.pendingClarification,
@@ -261,6 +268,53 @@ export async function emitInterruptWaiting(args: {
       currentPlan: info.currentPlan,
     }),
   });
+}
+
+const MAX_YOLO_AUTO_APPROVALS = 5;
+
+export async function resolveYoloInterrupts(args: {
+  graph: ReturnType<typeof buildRootGraph>;
+  checkpointer: BaseCheckpointSaver;
+  emit: ReturnType<typeof createSpanEmitter>;
+  langsmith: LangSmithRunConfig | undefined;
+  run: StoredRun;
+  runId: string;
+  out: AgentState;
+}): Promise<AgentState> {
+  if (args.run.approvalMode !== "yolo") {
+    return args.out;
+  }
+  let current = args.out;
+  for (let i = 0; i < MAX_YOLO_AUTO_APPROVALS; i += 1) {
+    const interrupts = interruptedOf(current);
+    if (!interrupts?.length || pendingClarificationOf(current) !== null) {
+      break;
+    }
+    const checkpointId = await readCheckpointId(args.checkpointer, args.run.threadId);
+    args.emit({
+      node: "answer",
+      type: "approval_decided",
+      durationMs: 0,
+      attempt: 0,
+      payload: {
+        kind: "approval",
+        ...(checkpointId ? { checkpointId } : {}),
+        decision: "approve",
+        mode: "yolo",
+        autoApproved: true,
+        reviewer: args.run.userId,
+        waitedMs: 0,
+        valueLength: "approve".length,
+      },
+    });
+    const invokeConfig = buildResumeInvokeOptions({
+      langsmith: args.langsmith,
+      run: args.run,
+      runId: args.runId,
+    });
+    current = (await args.graph.invoke(new Command({ resume: "approve" }), invokeConfig)) as AgentState;
+  }
+  return current;
 }
 
 export function toFailedSseData(error: unknown, fallbackMessage: string) {

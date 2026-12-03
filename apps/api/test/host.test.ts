@@ -875,7 +875,7 @@ describe("buildApp /api/ask", () => {
       const resumeRes = await fetch(`http://127.0.0.1:${address.port}/api/runs/${runId}/resume`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ value: "channels", checkpointId }),
+        body: JSON.stringify({ value: "channels", persona: "sales_south", checkpointId }),
       });
       expect(resumeRes.status).toBe(200);
       const resumeBlocks = parseSse(await resumeRes.text());

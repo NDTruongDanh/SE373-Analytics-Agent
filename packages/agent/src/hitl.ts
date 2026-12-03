@@ -1,4 +1,10 @@
-import { Command, interrupt, isGraphInterrupt } from "@langchain/langgraph";
+import {
+  Command,
+  interrupt,
+  isGraphInterrupt,
+  type LangGraphRunnableConfig,
+} from "@langchain/langgraph";
+import type { ApprovalMode } from "@shared/contracts";
 import { NO_MATCHING_TABLE_OPTION, THREAD_ID_MAX_LENGTH } from "./constants.js";
 import type {
   ClarificationField,
@@ -143,7 +149,25 @@ export interface ReviewPayload {
   planId?: string;
 }
 
-export function pauseForApproval(review: ReviewPayload): unknown {
+export function getApprovalMode(config?: LangGraphRunnableConfig): ApprovalMode {
+  const raw = (config?.configurable as Record<string, unknown> | undefined)?.["approvalMode"];
+  return raw === "yolo" ? "yolo" : "default";
+}
+
+export function pauseForApproval(
+  review: ReviewPayload,
+  options?: { approvalMode?: ApprovalMode },
+): unknown {
+  if (options?.approvalMode === "yolo") {
+    return {
+      action: "approve",
+      autoApproved: true,
+      mode: "yolo",
+      ...(review.plan !== undefined
+        ? { plan: review.plan, currentPlan: review.currentPlan ?? review.plan }
+        : {}),
+    };
+  }
   return interrupt(review);
 }
 

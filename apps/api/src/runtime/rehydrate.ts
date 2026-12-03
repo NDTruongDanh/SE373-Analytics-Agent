@@ -32,6 +32,7 @@ export function rehydrateRun(
       threadId: header.threadId,
       userId: header.userId,
       roleScope: client.role,
+      approvalMode: "default",
       token,
       mcpUrl,
       tracesDir,
