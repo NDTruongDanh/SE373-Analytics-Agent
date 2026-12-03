@@ -193,6 +193,20 @@ describe("buildApp resume", () => {
     });
     expect(staleRes.status).toBe(409);
 
+    // Another user cannot approve or resume someone else's run
+    const otherUserBodyRes = await post(`/api/runs/${runId}/resume`, {
+      value: "approve",
+      userId: "other_user",
+      checkpointId,
+    });
+    expect(otherUserBodyRes.status).toBe(403);
+    const otherUserHeaderRes = await fetch(`${apiBase}/api/runs/${runId}/resume`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-user-id": "other_user" },
+      body: JSON.stringify({ value: "approve", checkpointId }),
+    });
+    expect(otherUserHeaderRes.status).toBe(403);
+
     const resumed = await post(`/api/runs/${runId}/resume`, {
       value: "approve",
       checkpointId,
@@ -220,6 +234,45 @@ describe("buildApp resume", () => {
       checkpointId,
     });
     expect(doubleResumed.status).toBe(409);
+  });
+
+  it("rejects invalid approvalMode on /ask with 400", async () => {
+    const bad = await post("/api/ask", {
+      question: "please review",
+      approvalMode: "auto_all",
+    });
+    expect(bad.status).toBe(400);
+  });
+
+  it("auto-approves operation interrupts in yolo mode while still pausing for clarifications", async () => {
+    const yoloAsk = await post("/api/ask", {
+      question: "please review",
+      approvalMode: "yolo",
+    });
+    expect(yoloAsk.status).toBe(200);
+    const yoloBlocks = parseSse(yoloAsk.text);
+    expect(yoloBlocks.some((b) => b.event === "interrupt_waiting")).toBe(false);
+    const completed = yoloBlocks.find((b) => b.event === "completed");
+    expect((completed?.data["data"] as { answerText?: string })?.answerText).toBe("decided:approve");
+
+    const yoloRunId = yoloBlocks[0].data["runId"] as string;
+    const events = readTraceEvents(tracesDir, yoloRunId);
+    const decided = eventsOf(events, "approval_decided");
+    expect(decided).toHaveLength(1);
+    expect(decided[0]["payload"]).toMatchObject({
+      decision: "approve",
+      mode: "yolo",
+      autoApproved: true,
+      reviewer: "analytics_app",
+    });
+
+    const clarifyAsk = await post("/api/ask", {
+      question: "please clarify",
+      approvalMode: "yolo",
+    });
+    expect(clarifyAsk.status).toBe(200);
+    const clarifyBlocks = parseSse(clarifyAsk.text);
+    expect(clarifyBlocks.map((b) => b.event)).toEqual(["intent_parsed", "interrupt_waiting"]);
   });
 
   it("labels a direct UC clarification interrupt in its SSE and trace metadata", async () => {
@@ -457,6 +510,7 @@ describe("buildResumeInvokeOptions", () => {
   const stored = {
     threadId: "chat:analytics_app:t1",
     userId: "analytics_app",
+    approvalMode: "default" as const,
     token: "stub-token",
     mcpUrl: "http://127.0.0.1:1/mcp",
     tracesDir: "traces",

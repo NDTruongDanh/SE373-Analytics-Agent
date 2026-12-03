@@ -1,5 +1,6 @@
 import { Tag } from "@openuidev/react-ui";
-import { ArrowUp, GitCommitHorizontal, Square } from "lucide-react";
+import type { ApprovalMode } from "@shared/contracts";
+import { ArrowUp, GitCommitHorizontal, ShieldCheck, Square, Zap } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 
@@ -8,6 +9,8 @@ export interface ChatComposerProps {
   onChange: (value: string) => void;
   onSubmit: () => void;
   onStop?: () => void;
+  approvalMode?: ApprovalMode;
+  onApprovalModeChange?: (mode: ApprovalMode) => void;
   threadId?: string | null;
   busy: boolean;
   waiting: boolean;
@@ -21,6 +24,8 @@ export function ChatComposer({
   onChange,
   onSubmit,
   onStop,
+  approvalMode = "default",
+  onApprovalModeChange,
   threadId,
   busy,
   waiting,
@@ -125,6 +130,46 @@ export function ChatComposer({
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
+              {onApprovalModeChange && (
+                <div
+                  role="group"
+                  aria-label="Chế độ phê duyệt"
+                  className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    aria-pressed={approvalMode === "default"}
+                    onClick={() => onApprovalModeChange("default")}
+                    title="Mặc định: luôn yêu cầu phê duyệt trong khung chat trước khi thực thi thao tác"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors disabled:opacity-50",
+                      approvalMode === "default"
+                        ? "bg-card text-foreground shadow-2xs"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <ShieldCheck className="size-3" aria-hidden="true" />
+                    <span>Mặc định</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    aria-pressed={approvalMode === "yolo"}
+                    onClick={() => onApprovalModeChange("yolo")}
+                    title="YOLO: tự động thực thi thao tác không cần xin phép"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors disabled:opacity-50",
+                      approvalMode === "yolo"
+                        ? "bg-amber-500/15 text-amber-700 shadow-2xs dark:text-amber-300"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <Zap className="size-3" aria-hidden="true" />
+                    <span>YOLO</span>
+                  </button>
+                </div>
+              )}
               {threadId && (
                 <Tag
                   size="sm"

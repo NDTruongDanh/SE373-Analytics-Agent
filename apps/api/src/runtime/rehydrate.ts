@@ -26,6 +26,7 @@ export function rehydrateRun(
     return {
       threadId: header.threadId,
       userId: header.userId,
+      approvalMode: "default",
       token,
       mcpUrl,
       tracesDir,

@@ -10,7 +10,6 @@ import { AppThemeProvider } from "@/contexts/ThemeContext";
 import { WorkspaceProvider } from "@/contexts/WorkspaceContext";
 import { createQueryClient } from "@/lib/queryClient";
 import { AlertsPage } from "@/pages/AlertsPage";
-import { ApprovalsPage } from "@/pages/ApprovalsPage";
 import { ChatPage, type ChatMessageItem } from "@/pages/ChatPage";
 import { DictionaryPage } from "@/pages/DictionaryPage";
 import { EvalTracesPage } from "@/pages/EvalTracesPage";
@@ -21,7 +20,6 @@ const ROUTE_TITLES = [
   { to: "/", label: "Trợ lý phân tích", end: true },
   { to: "/alerts", label: "Cảnh báo", end: false },
   { to: "/dictionary", label: "Từ điển dữ liệu", end: false },
-  { to: "/approvals", label: "Phê duyệt", end: false },
   { to: "/evals", label: "Trace & Eval", end: false },
 ];
 
@@ -87,7 +85,6 @@ function WorkspaceShell() {
                 />
                 <Route path="/alerts" element={<AlertsPage />} />
                 <Route path="/dictionary" element={<DictionaryPage />} />
-                <Route path="/approvals" element={<ApprovalsPage />} />
                 <Route path="/evals" element={<EvalTracesPage />} />
               </Routes>
             </main>

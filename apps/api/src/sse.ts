@@ -233,6 +233,7 @@ export function failedPayload(input: {
 export interface InterruptPayloadInput {
   action?: string;
   reason?: string;
+  sql?: string;
   checkpointId?: string;
   asOf?: string;
   pendingClarification?: PendingClarification | string[] | null;
@@ -252,6 +253,7 @@ export function interruptPayload(input: InterruptPayloadInput): Record<string, u
   return {
     ...(input.action ? { action: input.action } : {}),
     ...(input.reason ? { reason: scrubMessage(input.reason) } : {}),
+    ...(input.sql && !containsWirePii(input.sql) ? { sql: input.sql.slice(0, 4000) } : {}),
     ...(input.checkpointId ? { checkpointId: input.checkpointId } : {}),
     ...(input.asOf ? { asOf: input.asOf } : {}),
     ...(pending ? { pendingClarification: pending } : {}),

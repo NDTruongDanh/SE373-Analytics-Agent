@@ -62,7 +62,7 @@ describe("chat interface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
     expect(await screen.findByText("Chọn vùng?")).toBeTruthy();
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/ask");
-    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ question: "Có bao nhiêu đơn?" });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ question: "Có bao nhiêu đơn?", approvalMode: "default" });
     fireEvent.click(screen.getByRole("button", { name: "Nam" }));
     expect(await screen.findByText("Có 12 đơn hàng.")).toBeTruthy();
     expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/runs/run-1/resume");

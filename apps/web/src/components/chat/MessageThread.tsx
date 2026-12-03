@@ -17,7 +17,9 @@ import {
   PanelRightOpen,
   RotateCw,
   Send,
+  ShieldCheck,
   Sparkles,
+  XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { InsightChart } from "@/charts";
@@ -49,6 +51,7 @@ export interface MessageThreadProps {
   onSelectEvidence: (pointer: EvidencePointer | null) => void;
   onChooseClarification: (value: string) => void;
   onResumePlan: (submission: PlanResumeSubmission) => void;
+  onResumeApproval?: (decision: "approve" | "reject") => void;
   onResendPrompt: (prompt: string) => void;
   onSelectFollowUp: (prompt: string) => void;
   onRetryLast?: () => void;
@@ -99,6 +102,7 @@ export function MessageThread({
   onSelectEvidence,
   onChooseClarification,
   onResumePlan,
+  onResumeApproval,
   onResendPrompt,
   onSelectFollowUp,
   onRetryLast,
@@ -553,7 +557,76 @@ export function MessageThread({
             />
           )}
 
-          {state.error && !(state.planReview && state.conflictError) && (
+          {state.operationApproval && (waiting || state.phase === "failed" || busy) && (
+            <Card
+              variant="card"
+              width="full"
+              className="space-y-3 border border-primary/30 p-4 text-xs"
+              data-testid="operation-approval-panel"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Tag
+                  variant="warning"
+                  size="sm"
+                  icon={<ShieldCheck className="size-3" aria-hidden="true" />}
+                  text="Phê duyệt thao tác trong phiên"
+                />
+                <Tag variant="neutral" size="sm" text={state.operationApproval.action} />
+              </div>
+
+              <Callout
+                variant="warning"
+                title="Cần phê duyệt trước khi thực thi"
+                description={
+                  state.operationApproval.reason ??
+                  `Hệ thống yêu cầu bạn xác nhận trước khi thực thi thao tác '${state.operationApproval.action}'.`
+                }
+              />
+
+              {state.operationApproval.sql && (
+                <pre className="m-0 overflow-x-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11px] text-foreground">
+                  <code>{state.operationApproval.sql}</code>
+                </pre>
+              )}
+
+              {state.conflictError && (
+                <Callout
+                  variant="warning"
+                  role="alert"
+                  title="Xung đột trạng thái (409 Conflict)"
+                  description={state.conflictError}
+                />
+              )}
+
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/70 pt-3">
+                <Button
+                  type="button"
+                  variant="tertiary"
+                  buttonType="destructive"
+                  size="small"
+                  disabled={busy}
+                  data-testid="operation-reject-btn"
+                  iconLeft={<XCircle className="size-3.5" aria-hidden="true" />}
+                  onClick={() => onResumeApproval?.("reject")}
+                >
+                  Từ chối
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  disabled={busy}
+                  data-testid="operation-approve-btn"
+                  iconLeft={<Check className="size-3.5" aria-hidden="true" />}
+                  onClick={() => onResumeApproval?.("approve")}
+                >
+                  Phê duyệt &amp; Thực thi
+                </Button>
+              </div>
+            </Card>
+          )}
+
+          {state.error && !(state.conflictError && (state.planReview || state.operationApproval)) && (
             <Callout
               variant="danger"
               role="alert"

@@ -4142,4 +4142,43 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
     expect(expired.status).toBe("error");
     expect(expired.errorCode).toBe("HITL_APPROVAL_TIMEOUT");
   });
+
+  it("skips HITL plan review and executes directly when configurable.approvalMode is yolo, while pausing on default", async () => {
+    const checkpointer = new MemorySaver();
+    const emitted: Array<{ type: string; payload?: unknown }> = [];
+    const runtime = createRcaRuntime({
+      fetchBaseline: async (_m, _t, period) => (period.start === "2026-08-01" ? 1000 : 800),
+      fetchStepMetrics: async (step) =>
+        step.dimensionValue === "Miền Nam"
+          ? { baselineVal: 1000, currentVal: 800 }
+          : { baselineVal: 0, currentVal: 0 },
+    });
+    const graph = new StateGraph(AgentStateSchema)
+      .addNode("entry", (state, config) =>
+        runtime.entry(state, {
+          emit: (ev) => {
+            emitted.push({ type: ev.type, payload: ev.payload });
+            return "";
+          },
+          config,
+        }),
+      )
+      .addEdge(START, "entry")
+      .addEdge("entry", END)
+      .compile({ checkpointer });
+
+    const yoloOut = await graph.invoke(
+      { question: "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?" },
+      { configurable: { thread_id: "rca-yolo-1", userId: "analytics_app", approvalMode: "yolo" } },
+    );
+    expect((yoloOut as { __interrupt__?: unknown[] }).__interrupt__).toBeUndefined();
+    expect(yoloOut.status).toBe("ok");
+    expect(emitted.some((e) => e.type === "approval_decided")).toBe(true);
+
+    const defaultOut = await graph.invoke(
+      { question: "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?" },
+      { configurable: { thread_id: "rca-default-1", userId: "analytics_app", approvalMode: "default" } },
+    );
+    expect((defaultOut as { __interrupt__?: unknown[] }).__interrupt__).toHaveLength(1);
+  });
 });

@@ -50,7 +50,7 @@ import {
   createSemanticCacheContext,
 } from "../models/factory.js";
 import { callMcpTool, type TracerRunConfig } from "../mcpClient.js";
-import { pauseForApproval } from "../hitl.js";
+import { getApprovalMode, pauseForApproval } from "../hitl.js";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { loadSkill } from "../skills/loader.js";
 import {
@@ -3493,13 +3493,33 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       });
     }
 
+    const approvalMode = getApprovalMode(rt?.config);
+    const skipHitl = Boolean(deps.skipHitlReview) || approvalMode === "yolo";
     const hasExecutionBackend = Boolean(
       effectiveDeps.fetchStepMetrics ||
       deps.executeSteps ||
-      (effectiveDeps.executor && (deps.skipHitlReview || deps.executeSteps || transport !== null)),
+      (effectiveDeps.executor && (skipHitl || deps.executeSteps || transport !== null)),
     );
 
-    let shouldExecute = hasExecutionBackend && Boolean(deps.skipHitlReview);
+    let shouldExecute = hasExecutionBackend && skipHitl;
+    if (approvalMode === "yolo" && hasExecutionBackend && !deps.skipHitlReview) {
+      rt?.emit?.({
+        node: "answer",
+        type: "approval_decided",
+        durationMs: 0,
+        attempt: 0,
+        payload: {
+          kind: "approval",
+          action: "review_analysis_plan",
+          decision: "approve",
+          mode: "yolo",
+          autoApproved: true,
+          reviewer: principal.userId,
+          waitedMs: 0,
+          valueLength: "approve".length,
+        },
+      });
+    }
 
     const resolveHitlFeedback = (
       feedback: unknown,
@@ -3614,7 +3634,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       };
     };
 
-    if ((hasExecutionBackend || isResume) && !deps.skipHitlReview) {
+    if ((hasExecutionBackend || isResume) && !skipHitl) {
       try {
         const feedback = pauseForApproval({
           action: "review_analysis_plan",

@@ -44,7 +44,12 @@ export function describeSseEvent(event: SseProgressEvent): DescribedSseEvent {
       ? "Mình đang tiếp tục xử lý câu trả lời của bạn."
       : event.event === "interrupt_waiting" && data?.action === "review_analysis_plan"
         ? "Mình đã lập kế hoạch phân tích và đang chờ bạn kiểm duyệt."
-        : event.event === "sql_generated" && data?.phase === "display"
+        : event.event === "interrupt_waiting" &&
+            typeof data?.action === "string" &&
+            data.action !== "clarify_then_query" &&
+            !data.pendingClarification
+          ? "Mình cần bạn phê duyệt thao tác trước khi thực thi."
+          : event.event === "sql_generated" && data?.phase === "display"
           ? data.withheld === true
             ? "Truy vấn đã chạy; SQL chưa thể hiển thị an toàn trong bản demo."
             : "Truy vấn đã chạy. Bạn có thể xem SQL đề xuất bên dưới."
@@ -87,6 +92,13 @@ export interface PlanReviewState {
   asOf?: string;
   checkpointId?: string;
   reason?: string;
+}
+
+export interface OperationApprovalState {
+  action: string;
+  reason?: string;
+  sql?: string;
+  checkpointId?: string;
 }
 
 export interface ChatRootCauseState {
@@ -154,6 +166,7 @@ export interface ChatState {
   events: SseProgressEvent[];
   clarification: Clarification | null;
   planReview: PlanReviewState | null;
+  operationApproval: OperationApprovalState | null;
   rootCause: ChatRootCauseState | null;
   answer: string | null;
   answerDetail: SQLAnswer | null;
@@ -172,6 +185,7 @@ export const initialChat: ChatState = {
   events: [],
   clarification: null,
   planReview: null,
+  operationApproval: null,
   rootCause: null,
   answer: null,
   answerDetail: null,
@@ -308,6 +322,36 @@ export function planReviewFrom(value: unknown): PlanReviewState | null {
     ...(asOf ? { asOf } : {}),
     ...(checkpointId ? { checkpointId } : {}),
     ...(reason ? { reason } : {}),
+  };
+}
+
+export function operationApprovalFrom(value: unknown): OperationApprovalState | null {
+  const payload = record(value);
+  if (!payload) return null;
+  const action =
+    typeof payload.action === "string" && payload.action.trim().length > 0
+      ? payload.action.trim()
+      : null;
+  if (!action || action === "review_analysis_plan" || action === "clarify_then_query") {
+    return null;
+  }
+  const reason =
+    typeof payload.reason === "string" && payload.reason.trim().length > 0
+      ? payload.reason.trim()
+      : undefined;
+  const sql =
+    typeof payload.sql === "string" && payload.sql.trim().length > 0
+      ? payload.sql.trim()
+      : undefined;
+  const checkpointId =
+    typeof payload.checkpointId === "string" && payload.checkpointId.trim().length > 0
+      ? payload.checkpointId.trim()
+      : undefined;
+  return {
+    action,
+    ...(reason ? { reason } : {}),
+    ...(sql ? { sql } : {}),
+    ...(checkpointId ? { checkpointId } : {}),
   };
 }
 
@@ -464,7 +508,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "conflict":
       return {
         ...state,
-        phase: state.planReview || state.clarification ? "waiting" : "failed",
+        phase: state.planReview || state.clarification || state.operationApproval ? "waiting" : "failed",
         conflictError: action.message,
         error: action.message,
         errorRetryable: false,
@@ -510,6 +554,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             phase: "waiting",
             planReview,
             clarification: null,
+            operationApproval: null,
             error: null,
             conflictError: null,
           };
@@ -522,17 +567,38 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           };
         }
         const clarification = clarificationFrom(event.data);
-        return clarification
-          ? {
-              ...next,
-              checkpointId: rawCheckpointId,
-              phase: "waiting",
-              clarification,
-              planReview: null,
-              error: null,
-              conflictError: null,
-            }
-          : { ...next, phase: "failed", error: "Không nhận được lựa chọn làm rõ hợp lệ." };
+        if (clarification) {
+          return {
+            ...next,
+            checkpointId: rawCheckpointId,
+            phase: "waiting",
+            clarification,
+            planReview: null,
+            operationApproval: null,
+            error: null,
+            conflictError: null,
+          };
+        }
+        const operationApprovalBase = operationApprovalFrom(event.data);
+        if (operationApprovalBase) {
+          const operationApproval = {
+            ...operationApprovalBase,
+            ...(rawCheckpointId && !operationApprovalBase.checkpointId
+              ? { checkpointId: rawCheckpointId }
+              : {}),
+          };
+          return {
+            ...next,
+            checkpointId: operationApproval.checkpointId ?? rawCheckpointId,
+            phase: "waiting",
+            operationApproval,
+            clarification: null,
+            planReview: null,
+            error: null,
+            conflictError: null,
+          };
+        }
+        return { ...next, phase: "failed", error: "Không nhận được lựa chọn làm rõ hợp lệ." };
       }
       if (event.event === "failed") {
         return {
@@ -581,6 +647,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           checkpointId: null,
           clarification: null,
           planReview: null,
+          operationApproval: null,
           conflictError: null,
           error: null,
           errorRetryable: false,

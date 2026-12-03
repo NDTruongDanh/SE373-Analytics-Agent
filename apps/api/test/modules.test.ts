@@ -119,6 +119,7 @@ describe("apps/api split modules", () => {
       expect(rehydrateRun("valid-run", registry, env, "http://127.0.0.1:8081/mcp", dir)).toEqual({
         threadId: "chat:analytics_app:1",
         userId: "analytics_app",
+        approvalMode: "default",
         token: "tok-123",
         mcpUrl: "http://127.0.0.1:8081/mcp",
         tracesDir: dir,

@@ -83,13 +83,13 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
   const lastQuestionRef = useRef<string | null>(null);
   const restoredThreadIdRef = useRef<string | null>(null);
   const prevThreadKeyRef = useRef<string | undefined>(workspace?.activeThreadKey);
-  const hadPendingApprovalRef = useRef<boolean>(false);
 
   const activePromptDraft = workspace?.activePromptDraft ?? "";
   const setActivePromptDraft = workspace?.setActivePromptDraft;
   const activeThreadKey = workspace?.activeThreadKey;
   const syncActiveThread = workspace?.syncActiveThread;
-  const setPendingApproval = workspace?.setPendingApproval;
+  const approvalMode = workspace?.approvalMode ?? "default";
+  const setApprovalMode = workspace?.setApprovalMode;
 
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -142,39 +142,6 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
       history,
     });
   }, [syncActiveThread, history, state.threadId]);
-
-  useEffect(() => {
-    if (!setPendingApproval) return;
-    if (state.phase === "waiting" && state.runId) {
-      hadPendingApprovalRef.current = true;
-      const latestQuestion =
-        state.planReview?.plan.question ??
-        state.clarification?.question ??
-        lastQuestionRef.current ??
-        [...history].reverse().find((item) => item.role === "user")?.text ??
-        "Phiên phân tích đang chờ xác nhận";
-      setPendingApproval({
-        runId: state.runId,
-        ...(state.threadId ? { threadId: state.threadId } : {}),
-        ...(state.checkpointId ? { checkpointId: state.checkpointId } : {}),
-        kind: state.planReview ? "plan" : "clarification",
-        question: latestQuestion,
-        createdAt: new Date().toISOString(),
-      });
-    } else if (hadPendingApprovalRef.current) {
-      hadPendingApprovalRef.current = false;
-      setPendingApproval(null);
-    }
-  }, [
-    setPendingApproval,
-    state.phase,
-    state.runId,
-    state.threadId,
-    state.checkpointId,
-    state.planReview,
-    state.clarification,
-    history,
-  ]);
 
   const buildInspectorForTurn = useCallback(
     ({
@@ -494,7 +461,11 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
       },
     ]);
     dispatch({ type: "start" });
-    void run("/api/ask", { question: text, ...(threadId ? { threadId } : {}) });
+    void run("/api/ask", {
+      question: text,
+      approvalMode,
+      ...(threadId ? { threadId } : {}),
+    });
   }
 
   function handleStop() {
@@ -534,7 +505,10 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
     dispatch({ type: "resume" });
     void run(
       `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
-      { value: trimmed, ...(state.checkpointId ? { checkpointId: state.checkpointId } : {}) },
+      {
+        value: trimmed,
+        ...(state.checkpointId ? { checkpointId: state.checkpointId } : {}),
+      },
       identity,
     );
   }
@@ -556,6 +530,29 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
       `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
       {
         value: submission.value,
+        ...(checkpointId ? { checkpointId } : {}),
+      },
+      identity,
+    );
+  }
+
+  function resumeApproval(decision: "approve" | "reject") {
+    if (
+      !state.runId ||
+      !state.threadId ||
+      !state.operationApproval ||
+      controller.current ||
+      state.phase === "streaming"
+    ) {
+      return;
+    }
+    const identity = { runId: state.runId, threadId: state.threadId };
+    const checkpointId = state.operationApproval.checkpointId ?? state.checkpointId;
+    dispatch({ type: "resume" });
+    void run(
+      `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
+      {
+        value: decision,
         ...(checkpointId ? { checkpointId } : {}),
       },
       identity,
@@ -586,6 +583,8 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
     >
       {isEmpty ? (
         <EmptyChatHome
+          approvalMode={approvalMode}
+          onApprovalModeChange={setApprovalMode}
           question={question}
           onQuestionChange={setQuestion}
           onSubmit={() => submitQuestion(question)}
@@ -603,6 +602,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
             onSelectEvidence={setActiveEvidence}
             onChooseClarification={choose}
             onResumePlan={resumePlan}
+            onResumeApproval={resumeApproval}
             onResendPrompt={(prompt) => submitQuestion(prompt)}
             onSelectFollowUp={(prompt) => submitQuestion(prompt)}
             onRetryLast={handleRetryLast}
@@ -614,6 +614,8 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
             onChange={setQuestion}
             onSubmit={() => submitQuestion(question)}
             onStop={handleStop}
+            approvalMode={approvalMode}
+            onApprovalModeChange={setApprovalMode}
             threadId={activeThreadId}
             busy={busy}
             waiting={waiting}

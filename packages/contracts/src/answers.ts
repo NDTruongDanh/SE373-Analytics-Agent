@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AnomalyAlertSchema } from "./alert.js";
+import { APPROVAL_MODES } from "./constants.js";
 import { AnalysisPlanSchema, RootCauseAnswerSchema } from "./rca.js";
 import {
   CHART_TYPE_TO_COMPONENT,
@@ -193,6 +194,10 @@ export const SseEventNameSchema = z.enum([
 export type SseEventName = z.infer<typeof SseEventNameSchema>;
 
 export { SSE_EVENT_NAMES } from "./constants.js";
+export { APPROVAL_MODES };
+
+export const ApprovalModeSchema = z.enum(APPROVAL_MODES);
+export type ApprovalMode = z.infer<typeof ApprovalModeSchema>;
 
 const SseBaseFields = {
   runId: z.string().min(1),

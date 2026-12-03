@@ -1,9 +1,12 @@
 import { Card, Tag } from "@openuidev/react-ui";
+import type { ApprovalMode } from "@shared/contracts";
 import { BarChart3, CornerDownRight, Database, GitBranch, MessageSquare } from "lucide-react";
 import type { RefObject } from "react";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 
 export interface EmptyChatHomeProps {
+  approvalMode?: ApprovalMode;
+  onApprovalModeChange?: (mode: ApprovalMode) => void;
   question: string;
   onQuestionChange: (value: string) => void;
   onSubmit: () => void;
@@ -60,6 +63,8 @@ const CAPABILITIES = [
 ];
 
 export function EmptyChatHome({
+  approvalMode,
+  onApprovalModeChange,
   question,
   onQuestionChange,
   onSubmit,
@@ -93,6 +98,8 @@ export function EmptyChatHome({
           value={question}
           onChange={onQuestionChange}
           onSubmit={onSubmit}
+          approvalMode={approvalMode}
+          onApprovalModeChange={onApprovalModeChange}
           busy={busy}
           waiting={waiting}
           docked={false}
