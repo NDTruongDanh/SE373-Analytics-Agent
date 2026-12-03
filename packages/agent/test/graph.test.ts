@@ -175,6 +175,53 @@ describe("root graph seam", () => {
     });
   }
 
+  it("skips the VIZ seam when intent.queryMode is definition_lookup", async () => {
+    let vizCalled = false;
+    let synthesizeCalled = false;
+    const graph = buildRootGraph({
+      textToSql: {
+        listTables: async () => [{ name: "orders", schema: "public" }],
+        intentModel: {
+          withStructuredOutput: () => ({
+            invoke: async () => ({
+              metric: "active_customers",
+              dimensions: [],
+              filters: [],
+              timeRange: null,
+              requestedMetrics: ["active_customers"],
+              schemaEntities: [],
+              queryMode: "definition_lookup" as const,
+            }),
+          }),
+        },
+      },
+      routes: {
+        "text-to-sql": async () => ({
+          status: "ok",
+          sql: null,
+          answerText: "Definition of active_customers",
+        }),
+      },
+      viz: async () => {
+        vizCalled = true;
+        return {};
+      },
+      synthesize: async () => {
+        synthesizeCalled = true;
+        return {};
+      },
+    });
+
+    const out = await graph.invoke(
+      { question: "Khách hàng hoạt động được tính thế nào?" },
+      invokeOptions("t-def-skip-viz"),
+    );
+    expect(vizCalled).toBe(false);
+    expect(synthesizeCalled).toBe(true);
+    expect(out.status).toBe("ok");
+    expect(out.answerText).toBe("Definition of active_customers");
+  });
+
   it("seeds D-13 budget defaults on a fresh run", async () => {
     const graph = buildRootGraph({
       routes: {

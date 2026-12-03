@@ -10,7 +10,7 @@ import {
   type TracerRunConfig,
 } from "../mcpClient.js";
 import type { AgentState, AgentUpdate, RootRuntime } from "../state.js";
-import { loadSemanticCatalogIds } from "./catalog.js";
+import { loadSemanticCatalogIds, loadSemanticChunkAliases } from "./catalog.js";
 
 export const UNKNOWN_TERM_DENSE_THRESHOLD = 0.6;
 
@@ -102,6 +102,115 @@ export interface GroundingChunk {
   text?: string;
 }
 
+function foldAscii(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase();
+}
+
+function tokenizeTerm(text: string): string[] {
+  return text
+    .split(/[^a-z0-9\u00e0-\u1ef9]+/iu)
+    .filter((token) => token.length >= 2);
+}
+
+function chunkMatchesTerm(
+  term: string,
+  chunk: GroundingChunk,
+  aliases: readonly string[],
+): boolean {
+  const needle = term.normalize("NFC").toLowerCase().trim();
+  const needleFolded = foldAscii(needle).trim();
+  const body = chunk.content ?? chunk.text ?? "";
+  const haystack = `${chunk.chunkId} ${chunk.metricName ?? ""} ${body} ${aliases.join(" ")}`
+    .normalize("NFC")
+    .toLowerCase();
+  const foldedHaystack = foldAscii(haystack);
+  if (
+    haystack.includes(needle) ||
+    (needleFolded.length > 0 && foldedHaystack.includes(needleFolded))
+  ) {
+    return true;
+  }
+  const needleTokens = new Set(tokenizeTerm(needle));
+  const metricTokens = (chunk.metricName ?? "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/i)
+    .filter((token) => token.length >= 2);
+  if (metricTokens.length > 0 && metricTokens.every((token) => haystack.includes(token))) {
+    if (metricTokens.some((token) => needle.includes(token) || needleTokens.has(token))) {
+      return true;
+    }
+  }
+  if (needleTokens.size > 0) {
+    let overlap = 0;
+    for (const token of needleTokens) {
+      if (haystack.includes(token)) overlap += 1;
+    }
+    if (overlap >= Math.min(2, needleTokens.size) || overlap / needleTokens.size >= 0.5) {
+      return true;
+    }
+  }
+  const foldedTokens = new Set(
+    needleFolded.split(/[^a-z0-9]+/i).filter((token) => token.length >= 2),
+  );
+  if (foldedTokens.size > 0) {
+    let overlap = 0;
+    for (const token of foldedTokens) {
+      if (foldedHaystack.includes(token)) overlap += 1;
+    }
+    if (overlap >= Math.min(2, foldedTokens.size) || overlap / foldedTokens.size >= 0.5) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function joinRuleMatchesTerm(
+  term: string,
+  chunk: GroundingChunk,
+  aliases: readonly string[],
+): boolean {
+  const needle = term.normalize("NFC").toLowerCase().trim();
+  if (!needle) return true;
+  const needleFolded = foldAscii(needle).trim();
+  const body = (chunk.content ?? chunk.text ?? "").normalize("NFC").toLowerCase();
+  const foldedBody = foldAscii(body);
+  if (
+    body.includes(needle) ||
+    (needleFolded.length > 0 && foldedBody.includes(needleFolded)) ||
+    chunk.chunkId.toLowerCase().includes(needle)
+  ) {
+    return true;
+  }
+  for (const rawAlias of aliases) {
+    const alias = rawAlias.normalize("NFC").toLowerCase().trim();
+    if (alias.length < 2) continue;
+    const aliasFolded = foldAscii(alias).trim();
+    if (
+      alias === needle ||
+      needle.includes(alias) ||
+      alias.includes(needle) ||
+      (needleFolded.length > 0 &&
+        aliasFolded.length >= 2 &&
+        (aliasFolded === needleFolded ||
+          needleFolded.includes(aliasFolded) ||
+          aliasFolded.includes(needleFolded)))
+    ) {
+      return true;
+    }
+  }
+  const identifiers = term.match(/[a-z][a-z0-9]*(?:_[a-z0-9]+)+/gi) ?? [];
+  for (const rawId of identifiers) {
+    const id = rawId.toLowerCase();
+    const idRe = new RegExp(`(?:^|[^a-z0-9_])${id}(?:$|[^a-z0-9_])`);
+    if (idRe.test(body)) return true;
+  }
+  return false;
+}
+
 // Multi-metric queries require chunk text overlap so one matched KPI cannot ground an unknown sibling;
 // single-metric queries skip overlap because contract chunks omit the alias list that aliasMatched used.
 export function isMetricGrounded(
@@ -112,43 +221,35 @@ export function isMetricGrounded(
 ): boolean {
   const needle = term.normalize("NFC").toLowerCase().trim();
   if (!needle) return true;
-  const trusted = chunks.filter((chunk) => {
+  const isTrustedSignal = (chunk: GroundingChunk): boolean =>
+    chunk.aliasMatched === true ||
+    (typeof chunk.denseScore === "number" && chunk.denseScore >= threshold);
+  const metricOrColumnTrusted = chunks.filter((chunk) => {
     const docType = chunk.docType ?? inferDocType(chunk.chunkId);
-    if (docType !== "metric" && docType !== "column") return false;
-    return (
-      chunk.aliasMatched === true ||
-      (typeof chunk.denseScore === "number" && chunk.denseScore >= threshold)
-    );
+    return (docType === "metric" || docType === "column") && isTrustedSignal(chunk);
   });
-  if (trusted.length === 0) return false;
-  if (allTerms.length <= 1) return true;
-  const needleTokens = new Set(
-    needle.split(/[^a-z0-9\u00e0-\u1ef9]+/iu).filter((token) => token.length >= 2),
-  );
-  for (const chunk of trusted) {
-    const body = chunk.content ?? chunk.text ?? "";
-    const haystack = `${chunk.chunkId} ${chunk.metricName ?? ""} ${body}`
-      .normalize("NFC")
-      .toLowerCase();
-    if (haystack.includes(needle)) return true;
-    const metricTokens = (chunk.metricName ?? "")
-      .toLowerCase()
-      .split(/[^a-z0-9]+/i)
-      .filter((token) => token.length >= 2);
-    if (metricTokens.length > 0 && metricTokens.every((token) => haystack.includes(token))) {
-      if (metricTokens.some((token) => needle.includes(token) || needleTokens.has(token))) {
-        return true;
-      }
+  const joinRuleTrusted = chunks.filter((chunk) => {
+    const docType = chunk.docType ?? inferDocType(chunk.chunkId);
+    return docType === "join_rule" && isTrustedSignal(chunk);
+  });
+  if (metricOrColumnTrusted.length === 0 && joinRuleTrusted.length === 0) {
+    return false;
+  }
+  const aliasMap = loadSemanticChunkAliases();
+  if (metricOrColumnTrusted.length > 0) {
+    if (allTerms.length <= 1) return true;
+    if (
+      metricOrColumnTrusted.some((chunk) =>
+        chunkMatchesTerm(needle, chunk, aliasMap.get(chunk.chunkId) ?? []),
+      )
+    ) {
+      return true;
     }
-    if (needleTokens.size > 0) {
-      let overlap = 0;
-      for (const token of needleTokens) {
-        if (haystack.includes(token)) overlap += 1;
-      }
-      if (overlap >= Math.min(2, needleTokens.size) || overlap / needleTokens.size >= 0.5) {
-        return true;
-      }
-    }
+  }
+  if (joinRuleTrusted.length > 0) {
+    return joinRuleTrusted.some((chunk) =>
+      joinRuleMatchesTerm(needle, chunk, aliasMap.get(chunk.chunkId) ?? []),
+    );
   }
   return false;
 }

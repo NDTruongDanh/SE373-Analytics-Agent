@@ -137,16 +137,16 @@ chunks:
     table: "order_items"
     tables: ["orders", "order_items"]
     metricName: null
-    aliases: ["giá bán", "item price", "price_vnd"]
+    aliases: ["giá bán", "tiền hàng", "tổng tiền hàng", "item price", "price_vnd"]
     sensitivity: "public"
     column: "order_items.price_vnd"
     dataType: "INTEGER"
     content: >-
       Column order_items.price_vnd (INTEGER, >= 0) is the merchandise price in VND
-      per order line item. This is the source of truth for product revenue:
-      metric:net_revenue sums this column over orders with status = 'delivered'.
-      Always aggregate after joining orders (USING (order_id)) with the status
-      filter; never multiply products.price_vnd by order counts.
+      per order line item (tiền hàng / tổng tiền hàng). This is the source of truth
+      for product revenue: metric:net_revenue sums this column over orders with
+      status = 'delivered'. Always aggregate after joining orders (USING (order_id))
+      with the status filter; never multiply products.price_vnd by order counts.
     caveats:
       - "Source of truth for revenue; always filter orders.status = 'delivered' for net revenue."
 
@@ -173,16 +173,16 @@ chunks:
     table: "payments"
     tables: ["orders", "payments"]
     metricName: null
-    aliases: ["giá trị thanh toán", "payment amount", "value_vnd"]
+    aliases: ["giá trị thanh toán", "tiền thanh toán", "tổng thanh toán", "tổng tiền thanh toán", "payment amount", "value_vnd"]
     sensitivity: "public"
     column: "payments.value_vnd"
     dataType: "INTEGER"
     content: >-
       Column payments.value_vnd (INTEGER, >= 0) is the payment amount in VND per
-      payment row. Because payments has multiple rows per order (installments,
-      vouchers), this column fans out when joined with order_items: never
-      SUM(order_items.price_vnd) in a query that also joins payments without
-      pre-aggregating payments per order_id in a CTE first.
+      payment row (tiền thanh toán / tổng thanh toán). Because payments has multiple
+      rows per order (installments, vouchers), this column fans out when joined with
+      order_items: never SUM(order_items.price_vnd) in a query that also joins
+      payments without pre-aggregating payments per order_id in a CTE first.
     caveats:
       - "Fan-out trap: pre-aggregate payments per order_id in a CTE before joining to order_items."
 

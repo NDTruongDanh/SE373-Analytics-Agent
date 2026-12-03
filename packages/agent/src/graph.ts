@@ -164,7 +164,10 @@ export function buildRootGraph(deps: RootGraphDeps = {}) {
     .addEdge("textToSqlEntry", "statusCheck")
     .addEdge("rcaEntry", "statusCheck")
     .addConditionalEdges("statusCheck", (state: AgentState) =>
-      state.status === "ok" || state.status === "no_data" ? "vizSeam" : "answer",
+      (state.status === "ok" || state.status === "no_data") &&
+      state.intent.queryMode !== "definition_lookup"
+        ? "vizSeam"
+        : "answer",
     )
     .addEdge("vizSeam", "answer")
     .addEdge("answer", END)
