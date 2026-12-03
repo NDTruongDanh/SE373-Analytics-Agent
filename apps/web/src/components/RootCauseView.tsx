@@ -7,6 +7,15 @@ import type {
   TimePeriod,
 } from "@shared/contracts";
 import {
+  Button,
+  Callout,
+  Card,
+  CardHeader,
+  CodeBlock,
+  MetricIndicatorInline,
+  Tag,
+} from "@openuidev/react-ui";
+import {
   AlertOctagon,
   AlertTriangle,
   BarChart3,
@@ -16,23 +25,11 @@ import {
   Code2,
   GitBranch,
   Layers,
-  Scale,
   ShieldAlert,
-  TrendingDown,
-  TrendingUp,
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { InsightChart, isTrustedOpenuiLang } from "@/charts";
 import { SafeMarkdown } from "@/components/chat/SafeMarkdown";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 export interface RootCauseDecompositionFactor {
@@ -194,21 +191,21 @@ function buildGeneratedOpenuiChart(
   return { report, lang };
 }
 
-function stepStatusBadge(status: PlanStep["status"]): {
-  variant: "success" | "secondary" | "destructive" | "warning" | "outline";
+function stepStatusTag(status: PlanStep["status"]): {
+  variant: "success" | "neutral" | "danger" | "warning" | "info";
   label: string;
 } {
   switch (status) {
     case "done":
       return { variant: "success", label: "done · Hoàn thành" };
     case "skipped":
-      return { variant: "secondary", label: "skipped · Bỏ qua" };
+      return { variant: "neutral", label: "skipped · Bỏ qua" };
     case "failed":
-      return { variant: "destructive", label: "failed · Lỗi" };
+      return { variant: "danger", label: "failed · Lỗi" };
     case "doing":
       return { variant: "warning", label: "doing · Đang chạy" };
     case "todo":
-      return { variant: "outline", label: "todo · Chờ chạy" };
+      return { variant: "info", label: "todo · Chờ chạy" };
   }
 }
 
@@ -266,7 +263,8 @@ export function RootCauseView({
   const effectiveCurrentVal = currentValProp ?? answer?.currentVal ?? plan?.currentVal;
   const effectiveAbsDelta = absDeltaProp ?? answer?.absDelta ?? plan?.absDelta;
   const effectivePctDelta = pctDeltaProp ?? answer?.pctDelta ?? plan?.pctDelta;
-  const effectiveBaselinePeriod = baselinePeriodProp ?? answer?.baselinePeriod ?? plan?.baselinePeriod;
+  const effectiveBaselinePeriod =
+    baselinePeriodProp ?? answer?.baselinePeriod ?? plan?.baselinePeriod;
   const effectiveCurrentPeriod = currentPeriodProp ?? answer?.currentPeriod ?? plan?.currentPeriod;
   const effectiveQuestion = answer?.question ?? plan?.question;
 
@@ -444,11 +442,9 @@ export function RootCauseView({
     );
   }, [decompositionFactors]);
 
-  const hasRateMixMode =
-    rateMixFactors.length > 0 || effectiveMetricType === "ratio";
+  const hasRateMixMode = rateMixFactors.length > 0 || effectiveMetricType === "ratio";
   const hasLmdiMode =
-    lmdiFactors.length > 0 ||
-    (effectiveMetricType === "additive" && formulaSteps.length > 0);
+    lmdiFactors.length > 0 || (effectiveMetricType === "additive" && formulaSteps.length > 0);
 
   function toggleSqlDrawer(key: string) {
     setOpenSqlDrawers((prev) => ({
@@ -460,6 +456,13 @@ export function RootCauseView({
   const baselineSql =
     sqlProp ?? answer?.primaryCauses.find((c) => Boolean(c.sql))?.sql ?? null;
 
+  const formattedDeltaSummary =
+    effectiveAbsDelta !== undefined
+      ? `${formatSignedDelta(effectiveAbsDelta, effectiveMetric, effectiveMetricType)}${
+          effectivePctDelta !== undefined ? ` (${formatSignedPct(effectivePctDelta)})` : ""
+        }`
+      : "—";
+
   if (isFalsePremise) {
     const actualDirection =
       effectiveAbsDelta !== undefined
@@ -469,114 +472,114 @@ export function RootCauseView({
         : "biến động";
     return (
       <Card
-        className="my-3 border-destructive/40 bg-card shadow-xs"
+        variant="card"
+        width="full"
+        className="my-3 space-y-4 border-destructive/40 text-xs"
         data-testid="root-cause-view"
         aria-label="Kết quả kiểm chứng tiền đề UC-05"
       >
-        <CardHeader className="gap-2 border-b border-border bg-destructive/10 pb-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="destructive">
-              <AlertOctagon className="size-3" aria-hidden="true" />
-              false_premise · Tiền đề không khớp dữ liệu
-            </Badge>
-            <Badge variant="outline">{effectiveMetric}</Badge>
+        <div className="space-y-2 border-b border-border pb-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Tag
+              variant="danger"
+              size="sm"
+              icon={<AlertOctagon className="size-3" aria-hidden="true" />}
+              text="false_premise · Tiền đề không khớp dữ liệu"
+            />
+            <Tag variant="neutral" size="sm" text={effectiveMetric} />
           </div>
-          <CardTitle className="text-base text-destructive">
-            Tiền đề câu hỏi không chính xác (false_premise)
-          </CardTitle>
-          {effectiveQuestion && (
-            <CardDescription className="text-xs text-foreground">
-              {effectiveQuestion}
-            </CardDescription>
-          )}
-        </CardHeader>
-        <CardContent className="space-y-3 pt-4 text-xs">
-          <div
-            role="alert"
-            data-testid="rca-false-premise-callout"
-            className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-destructive"
-          >
-            <p className="m-0 font-semibold leading-relaxed">
-              {message ??
-                answer?.finalReportMarkdown ??
-                `Dữ liệu thực tế cho thấy ${effectiveMetric} ${actualDirection} so với kỳ gốc, trái với tiền đề của câu hỏi nên hệ thống đã dừng phân rã để tránh bịa nguyên nhân.`}
-            </p>
-          </div>
+          <CardHeader
+            title={
+              <span className="text-base font-semibold text-destructive">
+                Tiền đề câu hỏi không chính xác (false_premise)
+              </span>
+            }
+            subtitle={effectiveQuestion}
+          />
+        </div>
 
-          {(effectiveBaselineVal !== undefined ||
-            effectiveCurrentVal !== undefined ||
-            effectiveAbsDelta !== undefined) && (
-            <div className="grid gap-3 rounded-xl border border-border bg-muted/40 p-3 sm:grid-cols-3">
-              <div>
-                <span className="text-muted-foreground">Kỳ cơ sở (V_base)</span>
-                <p className="m-0 mt-1 text-sm font-bold text-foreground">
-                  {effectiveBaselineVal !== undefined
+        <Callout
+          variant="danger"
+          role="alert"
+          data-testid="rca-false-premise-callout"
+          title="Dừng phân rã để tránh suy diễn sai"
+          description={
+            message ??
+            answer?.finalReportMarkdown ??
+            `Dữ liệu thực tế cho thấy ${effectiveMetric} ${actualDirection} so với kỳ gốc, trái với tiền đề của câu hỏi nên hệ thống đã dừng phân rã để tránh bịa nguyên nhân.`
+          }
+        />
+
+        {(effectiveBaselineVal !== undefined ||
+          effectiveCurrentVal !== undefined ||
+          effectiveAbsDelta !== undefined) && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Card variant="sunk" width="full" className="space-y-1">
+              <span className="text-[11px] font-semibold text-muted-foreground">
+                Kỳ cơ sở (V_base)
+              </span>
+              <MetricIndicatorInline
+                value={
+                  effectiveBaselineVal !== undefined
                     ? formatMetricValue(effectiveBaselineVal, effectiveMetric, effectiveMetricType)
-                    : "—"}
-                </p>
-                {effectiveBaselinePeriod && (
-                  <span className="text-muted-foreground">
-                    {effectiveBaselinePeriod.start} → {effectiveBaselinePeriod.end}
-                  </span>
-                )}
-              </div>
-              <div>
-                <span className="text-muted-foreground">Kỳ phân tích (V_curr)</span>
-                <p className="m-0 mt-1 text-sm font-bold text-foreground">
-                  {effectiveCurrentVal !== undefined
+                    : "—"
+                }
+                subtext={
+                  effectiveBaselinePeriod
+                    ? `${effectiveBaselinePeriod.start} → ${effectiveBaselinePeriod.end}`
+                    : undefined
+                }
+              />
+            </Card>
+            <Card variant="sunk" width="full" className="space-y-1">
+              <span className="text-[11px] font-semibold text-muted-foreground">
+                Kỳ phân tích (V_curr)
+              </span>
+              <MetricIndicatorInline
+                value={
+                  effectiveCurrentVal !== undefined
                     ? formatMetricValue(effectiveCurrentVal, effectiveMetric, effectiveMetricType)
-                    : "—"}
-                </p>
-                {effectiveCurrentPeriod && (
-                  <span className="text-muted-foreground">
-                    {effectiveCurrentPeriod.start} → {effectiveCurrentPeriod.end}
-                  </span>
-                )}
-              </div>
-              <div>
-                <span className="text-muted-foreground">Biến động thực tế (Δ)</span>
-                <p className="m-0 mt-1 text-sm font-bold text-primary">
-                  {effectiveAbsDelta !== undefined
-                    ? formatSignedDelta(effectiveAbsDelta, effectiveMetric, effectiveMetricType)
-                    : "—"}
-                  {effectivePctDelta !== undefined && ` (${formatSignedPct(effectivePctDelta)})`}
-                </p>
-              </div>
-            </div>
-          )}
+                    : "—"
+                }
+                subtext={
+                  effectiveCurrentPeriod
+                    ? `${effectiveCurrentPeriod.start} → ${effectiveCurrentPeriod.end}`
+                    : undefined
+                }
+              />
+            </Card>
+            <Card variant="sunk" width="full" className="space-y-1">
+              <span className="text-[11px] font-semibold text-muted-foreground">
+                Biến động thực tế (Δ)
+              </span>
+              <MetricIndicatorInline value={formattedDeltaSummary} />
+            </Card>
+          </div>
+        )}
 
-          {baselineSql && (
-            <div className="space-y-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                aria-expanded={Boolean(openSqlDrawers["baseline"])}
-                aria-controls="rca-sql-drawer-baseline"
-                data-testid="rca-sql-toggle-baseline"
-                onClick={() => toggleSqlDrawer("baseline")}
-              >
-                <Code2 className="size-3.5" aria-hidden="true" />
-                <span>
-                  {openSqlDrawers["baseline"]
-                    ? "Ẩn SQL kiểm chứng tiền đề"
-                    : "Xem SQL kiểm chứng tiền đề"}
-                </span>
-              </Button>
-              {openSqlDrawers["baseline"] && (
-                <div
-                  id="rca-sql-drawer-baseline"
-                  data-testid="rca-sql-drawer-baseline"
-                  className="rounded-lg border border-border bg-muted p-3"
-                >
-                  <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all font-mono text-foreground">
-                    <code>{baselineSql}</code>
-                  </pre>
-                </div>
-              )}
-            </div>
-          )}
-        </CardContent>
+        {baselineSql && (
+          <div className="space-y-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="extra-small"
+              aria-expanded={Boolean(openSqlDrawers["baseline"])}
+              aria-controls="rca-sql-drawer-baseline"
+              data-testid="rca-sql-toggle-baseline"
+              iconLeft={<Code2 className="size-3.5" aria-hidden="true" />}
+              onClick={() => toggleSqlDrawer("baseline")}
+            >
+              {openSqlDrawers["baseline"]
+                ? "Ẩn SQL kiểm chứng tiền đề"
+                : "Xem SQL kiểm chứng tiền đề"}
+            </Button>
+            {openSqlDrawers["baseline"] && (
+              <div id="rca-sql-drawer-baseline" data-testid="rca-sql-drawer-baseline">
+                <CodeBlock language="sql" codeString={baselineSql} />
+              </div>
+            )}
+          </div>
+        )}
       </Card>
     );
   }
@@ -588,309 +591,251 @@ export function RootCauseView({
 
   return (
     <Card
-      className="my-3 border-border bg-card shadow-xs"
+      variant="card"
+      width="full"
+      className="my-3 space-y-4 text-xs"
       data-testid="root-cause-view"
       aria-label="Báo cáo phân tích nguyên nhân gốc rễ và phân bổ Waterfall UC-05"
     >
-      <CardHeader className="gap-2 border-b border-border bg-muted/40 pb-4">
+      <div className="space-y-2.5 border-b border-border pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="success">
-              <GitBranch className="size-3" aria-hidden="true" />
-              UC-05 · Phân tích nguyên nhân gốc rễ
-            </Badge>
-            <Badge variant="outline">
-              {effectiveMetric} ({effectiveMetricType})
-            </Badge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Tag
+              variant="success"
+              size="sm"
+              icon={<GitBranch className="size-3" aria-hidden="true" />}
+              text="UC-05 · Phân tích nguyên nhân gốc rễ"
+            />
+            <Tag
+              variant="neutral"
+              size="sm"
+              text={`${effectiveMetric} (${effectiveMetricType})`}
+            />
             {answer && (
-              <Badge
-                variant={answer.mathVerified ? "success" : "warning"}
-                data-testid="rca-math-badge"
-              >
-                {answer.mathVerified ? (
-                  <CheckCircle2 className="size-3" aria-hidden="true" />
-                ) : (
-                  <AlertTriangle className="size-3" aria-hidden="true" />
-                )}
-                K7 Waterfall: {answer.mathVerified ? "Đạt" : "Lệch ngưỡng"} (sai số {mathDiffPct}%)
-              </Badge>
+              <span data-testid="rca-math-badge">
+                <Tag
+                  variant={answer.mathVerified ? "success" : "warning"}
+                  size="sm"
+                  icon={
+                    answer.mathVerified ? (
+                      <CheckCircle2 className="size-3" aria-hidden="true" />
+                    ) : (
+                      <AlertTriangle className="size-3" aria-hidden="true" />
+                    )
+                  }
+                  text={`K7 Waterfall: ${answer.mathVerified ? "Đạt" : "Lệch ngưỡng"} (sai số ${mathDiffPct}%)`}
+                />
+              </span>
             )}
           </div>
           {answer && (
-            <span className="text-xs text-muted-foreground">
+            <span className="tabular-nums text-xs text-muted-foreground">
               {answer.totalQueriesCount} truy vấn · Phần dư:{" "}
               {formatMetricValue(answer.residualOtherAbs, effectiveMetric, effectiveMetricType)}
             </span>
           )}
         </div>
-        {effectiveQuestion && (
-          <CardTitle className="text-base text-accent-foreground">{effectiveQuestion}</CardTitle>
-        )}
-        <CardDescription className="flex flex-wrap items-center gap-2 text-xs">
-          <span>
-            {hasRateMixMode
-              ? "Phương pháp phân bổ: Rate + Mix Effects (Tỷ suất & Cơ cấu)"
-              : hasLmdiMode
-                ? "Phương pháp phân bổ: Waterfall cộng tính & LMDI-I (Orders × AOV)"
-                : "Phương pháp phân bổ: Waterfall cộng tính (Additive Attribution)"}
-          </span>
-          <span>·</span>
-          <span>
-            Bước: {doneCount} done · {skippedCount} skipped · {failedCount} failed
-          </span>
-        </CardDescription>
-      </CardHeader>
 
-      <CardContent className="space-y-4 pt-4 text-xs">
-        {(effectiveBaselineVal !== undefined ||
-          effectiveCurrentVal !== undefined ||
-          effectiveAbsDelta !== undefined) && (
-          <div
-            className="grid gap-3 rounded-xl border border-border bg-muted/40 p-3 sm:grid-cols-3"
-            data-testid="rca-baseline-summary"
-          >
-            <div className="space-y-1">
-              <span className="font-semibold text-muted-foreground">Kỳ mốc (V_base)</span>
-              <p className="m-0 text-sm font-bold text-foreground">
-                {effectiveBaselineVal !== undefined
-                  ? formatMetricValue(effectiveBaselineVal, effectiveMetric, effectiveMetricType)
-                  : "—"}
-              </p>
-              {effectiveBaselinePeriod && (
-                <span className="block text-muted-foreground">
-                  {effectiveBaselinePeriod.start} → {effectiveBaselinePeriod.end}
-                </span>
-              )}
-            </div>
-            <div className="space-y-1">
-              <span className="font-semibold text-muted-foreground">Kỳ phân tích (V_curr)</span>
-              <p className="m-0 text-sm font-bold text-foreground">
-                {effectiveCurrentVal !== undefined
-                  ? formatMetricValue(effectiveCurrentVal, effectiveMetric, effectiveMetricType)
-                  : "—"}
-              </p>
-              {effectiveCurrentPeriod && (
-                <span className="block text-muted-foreground">
-                  {effectiveCurrentPeriod.start} → {effectiveCurrentPeriod.end}
-                </span>
-              )}
-            </div>
-            <div className="space-y-1">
-              <span className="font-semibold text-muted-foreground">Biến động tổng (Δ)</span>
-              <p
-                className={cn(
-                  "m-0 inline-flex items-center gap-1 text-sm font-bold",
-                  (effectiveAbsDelta ?? 0) < 0 ? "text-destructive" : "text-primary",
-                )}
-              >
-                {(effectiveAbsDelta ?? 0) < 0 ? (
-                  <TrendingDown className="size-4" aria-hidden="true" />
-                ) : (
-                  <TrendingUp className="size-4" aria-hidden="true" />
-                )}
-                {effectiveAbsDelta !== undefined
-                  ? formatSignedDelta(effectiveAbsDelta, effectiveMetric, effectiveMetricType)
-                  : "—"}
-                {effectivePctDelta !== undefined && ` (${formatSignedPct(effectivePctDelta)})`}
-              </p>
-            </div>
-          </div>
-        )}
-
-        {offsettingSummary && (
-          <div
-            role="note"
-            data-testid="rca-offsetting-warning"
-            className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900"
-          >
-            <Scale className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <div className="space-y-1">
-              <strong className="block">
-                Cảnh báo các phân đoạn triệt tiêu lẫn nhau (Offsetting Segments)
-              </strong>
-              <p className="m-0 leading-relaxed">
-                Có {offsettingSummary.positiveCount} nhánh tăng (tổng{" "}
-                {formatSignedDelta(
-                  offsettingSummary.positiveSum,
-                  effectiveMetric,
-                  effectiveMetricType,
-                )}
-                ) và {offsettingSummary.negativeCount} nhánh giảm (tổng{" "}
-                {formatSignedDelta(
-                  offsettingSummary.negativeSum,
-                  effectiveMetric,
-                  effectiveMetricType,
-                )}
-                ). Tổng biên độ dao động gộp (Σ|Δ|) là{" "}
-                <strong>
-                  {formatMetricValue(
-                    offsettingSummary.grossMovement,
-                    effectiveMetric,
-                    effectiveMetricType,
-                  )}
-                </strong>
-                {offsettingSummary.isNearZeroNet
-                  ? "; biến động ròng gần 0 nên tỷ trọng % theo biến động ròng có thể vượt 100%."
-                  : "."}
-              </p>
-            </div>
-          </div>
-        )}
-
-        {activeChart && (
-          <div
-            className="space-y-2 rounded-xl border border-border bg-card p-3"
-            data-testid="rca-openui-chart-section"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-accent-foreground">
-                <BarChart3 className="size-4 text-primary" aria-hidden="true" />
-                Biểu đồ phân bổ đóng góp (OpenUI)
+        <CardHeader
+          title={
+            effectiveQuestion ? (
+              <span className="text-base font-semibold text-foreground">{effectiveQuestion}</span>
+            ) : undefined
+          }
+          subtitle={
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>
+                {hasRateMixMode
+                  ? "Phương pháp phân bổ: Rate + Mix Effects (Tỷ suất & Cơ cấu)"
+                  : hasLmdiMode
+                    ? "Phương pháp phân bổ: Waterfall cộng tính & LMDI-I (Orders × AOV)"
+                    : "Phương pháp phân bổ: Waterfall cộng tính (Additive Attribution)"}
               </span>
-              <div className="flex flex-wrap items-center gap-1">
-                {hasTrustedExternalViz && (
+              <span>·</span>
+              <span className="tabular-nums">
+                Bước: {doneCount} done · {skippedCount} skipped · {failedCount} failed
+              </span>
+            </div>
+          }
+        />
+      </div>
+
+      {(effectiveBaselineVal !== undefined ||
+        effectiveCurrentVal !== undefined ||
+        effectiveAbsDelta !== undefined) && (
+        <div
+          className="grid gap-3 sm:grid-cols-3"
+          data-testid="rca-baseline-summary"
+        >
+          <Card variant="sunk" width="full" className="space-y-1">
+            <span className="text-[11px] font-semibold text-muted-foreground">Kỳ mốc (V_base)</span>
+            <MetricIndicatorInline
+              value={
+                effectiveBaselineVal !== undefined
+                  ? formatMetricValue(effectiveBaselineVal, effectiveMetric, effectiveMetricType)
+                  : "—"
+              }
+              subtext={
+                effectiveBaselinePeriod
+                  ? `${effectiveBaselinePeriod.start} → ${effectiveBaselinePeriod.end}`
+                  : undefined
+              }
+            />
+          </Card>
+          <Card variant="sunk" width="full" className="space-y-1">
+            <span className="text-[11px] font-semibold text-muted-foreground">
+              Kỳ phân tích (V_curr)
+            </span>
+            <MetricIndicatorInline
+              value={
+                effectiveCurrentVal !== undefined
+                  ? formatMetricValue(effectiveCurrentVal, effectiveMetric, effectiveMetricType)
+                  : "—"
+              }
+              subtext={
+                effectiveCurrentPeriod
+                  ? `${effectiveCurrentPeriod.start} → ${effectiveCurrentPeriod.end}`
+                  : undefined
+              }
+            />
+          </Card>
+          <Card variant="sunk" width="full" className="space-y-1">
+            <span className="text-[11px] font-semibold text-muted-foreground">
+              Biến động tổng (Δ)
+            </span>
+            <MetricIndicatorInline
+              className={(effectiveAbsDelta ?? 0) < 0 ? "text-destructive" : "text-primary"}
+              value={formattedDeltaSummary}
+            />
+          </Card>
+        </div>
+      )}
+
+      {offsettingSummary && (
+        <Callout
+          variant="warning"
+          role="note"
+          data-testid="rca-offsetting-warning"
+          title="Cảnh báo các phân đoạn triệt tiêu lẫn nhau (Offsetting Segments)"
+          description={
+            <>
+              Có {offsettingSummary.positiveCount} nhánh tăng (tổng{" "}
+              {formatSignedDelta(
+                offsettingSummary.positiveSum,
+                effectiveMetric,
+                effectiveMetricType,
+              )}
+              ) và {offsettingSummary.negativeCount} nhánh giảm (tổng{" "}
+              {formatSignedDelta(
+                offsettingSummary.negativeSum,
+                effectiveMetric,
+                effectiveMetricType,
+              )}
+              ). Tổng biên độ dao động gộp (Σ|Δ|) là{" "}
+              <strong>
+                {formatMetricValue(
+                  offsettingSummary.grossMovement,
+                  effectiveMetric,
+                  effectiveMetricType,
+                )}
+              </strong>
+              {offsettingSummary.isNearZeroNet
+                ? "; biến động ròng gần 0 nên tỷ trọng % theo biến động ròng có thể vượt 100%."
+                : "."}
+            </>
+          }
+        />
+      )}
+
+      {activeChart && (
+        <Card
+          variant="sunk"
+          width="full"
+          className="space-y-2.5"
+          data-testid="rca-openui-chart-section"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+              <BarChart3 className="size-4 text-primary" aria-hidden="true" />
+              Biểu đồ phân bổ đóng góp (OpenUI)
+            </span>
+            <div className="flex flex-wrap items-center gap-1">
+              {hasTrustedExternalViz && (
+                <Button
+                  type="button"
+                  size="extra-small"
+                  variant={chartMode === "harness" ? "primary" : "secondary"}
+                  onClick={() => setChartMode("harness")}
+                >
+                  Biểu đồ từ Harness
+                </Button>
+              )}
+              {chartItems.length > 0 && (
+                <>
                   <Button
                     type="button"
-                    size="sm"
-                    variant={chartMode === "harness" ? "default" : "outline"}
-                    onClick={() => setChartMode("harness")}
+                    size="extra-small"
+                    variant={chartMode === "bar" ? "primary" : "secondary"}
+                    onClick={() => setChartMode("bar")}
+                    data-testid="rca-chart-mode-bar"
                   >
-                    Biểu đồ từ Harness
+                    OpenUI BarChart
                   </Button>
-                )}
-                {chartItems.length > 0 && (
-                  <>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={chartMode === "bar" ? "default" : "outline"}
-                      onClick={() => setChartMode("bar")}
-                      data-testid="rca-chart-mode-bar"
-                    >
-                      OpenUI BarChart
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={chartMode === "table" ? "default" : "outline"}
-                      onClick={() => setChartMode("table")}
-                      data-testid="rca-chart-mode-table"
-                    >
-                      OpenUI Table
-                    </Button>
-                  </>
-                )}
-              </div>
+                  <Button
+                    type="button"
+                    size="extra-small"
+                    variant={chartMode === "table" ? "primary" : "secondary"}
+                    onClick={() => setChartMode("table")}
+                    data-testid="rca-chart-mode-table"
+                  >
+                    OpenUI Table
+                  </Button>
+                </>
+              )}
             </div>
-            <InsightChart
-              title={activeChart.title}
-              report={activeChart.report}
-              lang={activeChart.lang}
-              streaming={activeChart.streaming}
-            />
           </div>
-        )}
+          <InsightChart
+            title={activeChart.title}
+            report={activeChart.report}
+            lang={activeChart.lang}
+            streaming={activeChart.streaming}
+          />
+        </Card>
+      )}
 
-        {(hasRateMixMode || rateMixFactors.length > 0) && (
-          <div
-            className="space-y-2.5 rounded-xl border border-border bg-muted/30 p-3"
-            data-testid="rca-rate-mix-section"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-accent-foreground">
-                <Layers className="size-4 text-primary" aria-hidden="true" />
-                Phân rã chỉ số tỷ lệ: Rate + Mix Effects
-              </span>
-              <Badge variant="secondary">Rate + Mix</Badge>
-            </div>
-            {rateMixFactors.length > 0 ? (
-              <ul className="m-0 list-none space-y-2 p-0">
-                {rateMixFactors.map((factor, idx) => {
-                  const barWidth = Math.min(100, Math.max(4, Math.abs(factor.contributionPct)));
-                  return (
-                    <li
-                      key={factor.id ?? `${factor.effectType}-${idx}`}
-                      className="space-y-1 rounded-lg border border-border bg-card p-2.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Badge variant={factor.effectType === "rate" ? "warning" : "secondary"}>
-                            {effectTypeLabel(factor.effectType)}
-                          </Badge>
-                          <strong className="text-foreground">{factor.label}</strong>
-                        </div>
-                        <span className="font-semibold text-foreground">
-                          {formatSignedDelta(factor.delta, effectiveMetric, effectiveMetricType)} (
-                          {formatSignedPct(factor.contributionPct)})
-                        </span>
-                      </div>
-                      <div
-                        className="h-2 w-full overflow-hidden rounded-full bg-muted"
-                        aria-hidden="true"
-                      >
-                        <div
-                          data-testid="rca-contribution-bar"
-                          className={cn(
-                            "h-full rounded-full",
-                            factor.delta < 0 ? "bg-destructive" : "bg-primary",
-                          )}
-                          style={{ width: `${barWidth}%` }}
-                        />
-                      </div>
-                      {factor.description && (
-                        <p className="m-0 text-muted-foreground">{factor.description}</p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="m-0 text-muted-foreground">
-                Chỉ số dạng tỷ lệ (<code>{effectiveMetric}</code>) được tách theo biến động tỷ suất
-                nội tại (Rate effect) và cơ cấu tỷ trọng phân đoạn (Mix effect / Simpson&apos;s
-                paradox guard).
-              </p>
-            )}
+      {(hasRateMixMode || rateMixFactors.length > 0) && (
+        <Card
+          variant="sunk"
+          width="full"
+          className="space-y-2.5"
+          data-testid="rca-rate-mix-section"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+              <Layers className="size-4 text-primary" aria-hidden="true" />
+              Phân rã chỉ số tỷ lệ: Rate + Mix Effects
+            </span>
+            <Tag variant="info" size="sm" text="Rate + Mix" />
           </div>
-        )}
-
-        {(hasLmdiMode || lmdiFactors.length > 0) && (
-          <div
-            className="space-y-2.5 rounded-xl border border-border bg-muted/30 p-3"
-            data-testid="rca-lmdi-section"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-accent-foreground">
-                <Layers className="size-4 text-primary" aria-hidden="true" />
-                Phân rã nhân tử chiều dọc (LMDI-I · Orders × AOV)
-              </span>
-              <Badge variant="secondary">LMDI-I</Badge>
-            </div>
+          {rateMixFactors.length > 0 ? (
             <ul className="m-0 list-none space-y-2 p-0">
-              {(lmdiFactors.length > 0
-                ? lmdiFactors
-                : formulaSteps.map((s) => ({
-                    id: s.stepId,
-                    label: s.dimensionOrFactor,
-                    effectType: "lmdi" as const,
-                    delta: s.delta,
-                    contributionPct: s.contributionPct,
-                    sql: s.sql,
-                    description: s.hypothesis,
-                  }))
-              ).map((factor, idx) => {
+              {rateMixFactors.map((factor, idx) => {
                 const barWidth = Math.min(100, Math.max(4, Math.abs(factor.contributionPct)));
                 return (
                   <li
-                    key={factor.id ?? `lmdi-${idx}`}
-                    className="space-y-1 rounded-lg border border-border bg-card p-2.5"
+                    key={factor.id ?? `${factor.effectType}-${idx}`}
+                    className="space-y-1.5 rounded-lg border border-border bg-card p-2.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline">{effectTypeLabel(factor.effectType)}</Badge>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Tag
+                          variant={factor.effectType === "rate" ? "warning" : "info"}
+                          size="sm"
+                          text={effectTypeLabel(factor.effectType)}
+                        />
                         <strong className="text-foreground">{factor.label}</strong>
                       </div>
-                      <span className="font-semibold text-foreground">
+                      <span className="font-semibold tabular-nums text-foreground">
                         {formatSignedDelta(factor.delta, effectiveMetric, effectiveMetricType)} (
                         {formatSignedPct(factor.contributionPct)})
                       </span>
@@ -915,240 +860,202 @@ export function RootCauseView({
                 );
               })}
             </ul>
+          ) : (
+            <p className="m-0 text-muted-foreground">
+              Chỉ số dạng tỷ lệ (<code>{effectiveMetric}</code>) được tách theo biến động tỷ suất
+              nội tại (Rate effect) và cơ cấu tỷ trọng phân đoạn (Mix effect / Simpson&apos;s
+              paradox guard).
+            </p>
+          )}
+        </Card>
+      )}
+
+      {(hasLmdiMode || lmdiFactors.length > 0) && (
+        <Card
+          variant="sunk"
+          width="full"
+          className="space-y-2.5"
+          data-testid="rca-lmdi-section"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+              <Layers className="size-4 text-primary" aria-hidden="true" />
+              Phân rã nhân tử chiều dọc (LMDI-I · Orders × AOV)
+            </span>
+            <Tag variant="info" size="sm" text="LMDI-I" />
           </div>
-        )}
-
-        {answer && (
-          <div className="space-y-2.5" data-testid="rca-attribution-list">
-            <div className="flex items-center justify-between">
-              <strong className="text-accent-foreground">
-                Nguyên nhân cốt lõi &amp; Đóng góp Waterfall ({answer.primaryCauses.length})
-              </strong>
-              <span className="text-muted-foreground">
-                Sai số toán học: {mathDiffPct}% (ngưỡng ≤ 5%)
-              </span>
-            </div>
-
-            {answer.primaryCauses.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border p-3 text-muted-foreground">
-                Không xác định được nguyên nhân cốt lõi vượt ngưỡng ý nghĩa.
-              </div>
-            ) : (
-              <ul className="m-0 list-none space-y-2.5 p-0">
-                {answer.primaryCauses.map((cause, index) => {
-                  const pathLabel =
-                    cause.dimensionPath.length > 0
-                      ? cause.dimensionPath.join(" → ")
-                      : (cause.dimensionValue ?? cause.dimensionOrFactor);
-                  const barWidth = Math.min(100, Math.max(4, Math.abs(cause.contributionPct)));
-                  const drawerKey = `cause-${cause.stepId}-${index}`;
-                  const sqlOpen = Boolean(openSqlDrawers[drawerKey]);
-                  const grossShare =
-                    offsettingSummary && offsettingSummary.grossMovement > 0
-                      ? (Math.abs(cause.delta) / offsettingSummary.grossMovement) * 100
-                      : null;
-
-                  return (
-                    <li
-                      key={`${cause.stepId}-${index}`}
-                      data-testid={`rca-cause-card-${cause.stepId}`}
-                      className="space-y-2 rounded-xl border border-border bg-muted/30 p-3"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge variant="outline">#{index + 1}</Badge>
-                            <Badge variant={cause.axis === "formula" ? "warning" : "secondary"}>
-                              {cause.axis === "formula" ? "Formula" : cause.dimensionOrFactor}
-                            </Badge>
-                            <strong className="text-sm text-accent-foreground">{pathLabel}</strong>
-                          </div>
-                          {cause.summaryVi && (
-                            <p className="m-0 text-foreground leading-relaxed">{cause.summaryVi}</p>
-                          )}
-                          {!cause.summaryVi && cause.hypothesis && (
-                            <p className="m-0 text-muted-foreground">{cause.hypothesis}</p>
-                          )}
-                        </div>
-                        <div className="text-right">
-                          <div
-                            className={cn(
-                              "text-sm font-bold",
-                              cause.delta < 0 ? "text-destructive" : "text-primary",
-                            )}
-                          >
-                            {formatSignedDelta(cause.delta, effectiveMetric, effectiveMetricType)}
-                          </div>
-                          <div className="font-semibold text-foreground">
-                            Đóng góp: {formatSignedPct(cause.contributionPct)}
-                          </div>
-                          {grossShare !== null && (
-                            <div className="text-muted-foreground">
-                              Tỷ trọng gộp: {grossShare.toFixed(1)}%
-                            </div>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="space-y-1">
-                        <div
-                          className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
-                          role="progressbar"
-                          aria-label={`Mức đóng góp của ${pathLabel}`}
-                          aria-valuenow={Math.round(Math.abs(cause.contributionPct))}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                        >
-                          <div
-                            data-testid="rca-contribution-bar"
-                            className={cn(
-                              "h-full rounded-full transition-all",
-                              cause.delta < 0 ? "bg-destructive" : "bg-primary",
-                            )}
-                            style={{ width: `${barWidth}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      {cause.sql && (
-                        <div className="space-y-1.5">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            aria-expanded={sqlOpen}
-                            aria-controls={`rca-cause-sql-drawer-${cause.stepId}`}
-                            data-testid={`rca-cause-sql-toggle-${cause.stepId}`}
-                            onClick={() => toggleSqlDrawer(drawerKey)}
-                          >
-                            {sqlOpen ? (
-                              <ChevronDown className="size-3.5" aria-hidden="true" />
-                            ) : (
-                              <ChevronRight className="size-3.5" aria-hidden="true" />
-                            )}
-                            <Code2 className="size-3.5" aria-hidden="true" />
-                            <span>
-                              {sqlOpen
-                                ? `Ẩn SQL bằng chứng (${pathLabel})`
-                                : `Xem SQL bằng chứng (${pathLabel})`}
-                            </span>
-                          </Button>
-                          {sqlOpen && (
-                            <div
-                              id={`rca-cause-sql-drawer-${cause.stepId}`}
-                              data-testid={`rca-cause-sql-drawer-${cause.stepId}`}
-                              className="rounded-lg border border-border bg-card p-3"
-                            >
-                              <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all font-mono text-foreground">
-                                <code>{cause.sql}</code>
-                              </pre>
-                            </div>
-                          )}
-                        </div>
+          <ul className="m-0 list-none space-y-2 p-0">
+            {(lmdiFactors.length > 0
+              ? lmdiFactors
+              : formulaSteps.map((s) => ({
+                  id: s.stepId,
+                  label: s.dimensionOrFactor,
+                  effectType: "lmdi" as const,
+                  delta: s.delta,
+                  contributionPct: s.contributionPct,
+                  sql: s.sql,
+                  description: s.hypothesis,
+                }))
+            ).map((factor, idx) => {
+              const barWidth = Math.min(100, Math.max(4, Math.abs(factor.contributionPct)));
+              return (
+                <li
+                  key={factor.id ?? `lmdi-${idx}`}
+                  className="space-y-1.5 rounded-lg border border-border bg-card p-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Tag variant="neutral" size="sm" text={effectTypeLabel(factor.effectType)} />
+                      <strong className="text-foreground">{factor.label}</strong>
+                    </div>
+                    <span className="font-semibold tabular-nums text-foreground">
+                      {formatSignedDelta(factor.delta, effectiveMetric, effectiveMetricType)} (
+                      {formatSignedPct(factor.contributionPct)})
+                    </span>
+                  </div>
+                  <div
+                    className="h-2 w-full overflow-hidden rounded-full bg-muted"
+                    aria-hidden="true"
+                  >
+                    <div
+                      data-testid="rca-contribution-bar"
+                      className={cn(
+                        "h-full rounded-full",
+                        factor.delta < 0 ? "bg-destructive" : "bg-primary",
                       )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        )}
+                      style={{ width: `${barWidth}%` }}
+                    />
+                  </div>
+                  {factor.description && (
+                    <p className="m-0 text-muted-foreground">{factor.description}</p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      )}
 
-        {effectiveSteps.length > 0 && (
-          <div className="space-y-2" data-testid="rca-steps-tree">
-            <div className="flex items-center justify-between">
-              <strong className="text-accent-foreground">
-                Chi tiết thực thi từng bước ({effectiveSteps.length})
-              </strong>
+      {answer && (
+        <div className="space-y-2.5" data-testid="rca-attribution-list">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="text-foreground">
+              Nguyên nhân cốt lõi &amp; Đóng góp Waterfall ({answer.primaryCauses.length})
+            </strong>
+            <span className="tabular-nums text-muted-foreground">
+              Sai số toán học: {mathDiffPct}% (ngưỡng ≤ 5%)
+            </span>
+          </div>
+
+          {answer.primaryCauses.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border p-3 text-muted-foreground">
+              Không xác định được nguyên nhân cốt lõi vượt ngưỡng ý nghĩa.
             </div>
-            <ul className="m-0 list-none space-y-2 p-0">
-              {effectiveSteps.map((step) => {
-                const badge = stepStatusBadge(step.status);
-                const stepLabel =
-                  step.dimensionPath.length > 0
-                    ? step.dimensionPath.join(" → ")
-                    : (step.dimensionValue ?? step.dimensionOrFactor);
-                const stepDrawerKey = `step-${step.stepId}`;
-                const sqlOpen = Boolean(openSqlDrawers[stepDrawerKey]);
+          ) : (
+            <ul className="m-0 list-none space-y-2.5 p-0">
+              {answer.primaryCauses.map((cause, index) => {
+                const pathLabel =
+                  cause.dimensionPath.length > 0
+                    ? cause.dimensionPath.join(" → ")
+                    : (cause.dimensionValue ?? cause.dimensionOrFactor);
+                const barWidth = Math.min(100, Math.max(4, Math.abs(cause.contributionPct)));
+                const drawerKey = `cause-${cause.stepId}-${index}`;
+                const sqlOpen = Boolean(openSqlDrawers[drawerKey]);
+                const grossShare =
+                  offsettingSummary && offsettingSummary.grossMovement > 0
+                    ? (Math.abs(cause.delta) / offsettingSummary.grossMovement) * 100
+                    : null;
 
                 return (
                   <li
-                    key={step.stepId}
-                    data-testid={`rca-step-row-${step.stepId}`}
-                    data-step-status={step.status}
-                    className="space-y-2 rounded-xl border border-border bg-card p-3"
+                    key={`${cause.stepId}-${index}`}
+                    data-testid={`rca-cause-card-${cause.stepId}`}
+                    className="space-y-2 rounded-xl border border-border bg-muted/30 p-3"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant={badge.variant} data-testid={`rca-step-status-${step.stepId}`}>
-                          {badge.label}
-                        </Badge>
-                        <Badge variant="outline">Tầng {step.depth}</Badge>
-                        <Badge variant="secondary">{step.dimensionOrFactor}</Badge>
-                        <strong className="text-foreground">{stepLabel}</strong>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Tag variant="neutral" size="sm" text={`#${index + 1}`} />
+                          <Tag
+                            variant={cause.axis === "formula" ? "warning" : "info"}
+                            size="sm"
+                            text={cause.axis === "formula" ? "Formula" : cause.dimensionOrFactor}
+                          />
+                          <strong className="text-sm text-foreground">{pathLabel}</strong>
+                        </div>
+                        {cause.summaryVi && (
+                          <p className="m-0 leading-relaxed text-foreground">{cause.summaryVi}</p>
+                        )}
+                        {!cause.summaryVi && cause.hypothesis && (
+                          <p className="m-0 text-muted-foreground">{cause.hypothesis}</p>
+                        )}
                       </div>
-                      {step.status === "done" && (
-                        <span
+                      <div className="text-right tabular-nums">
+                        <div
                           className={cn(
-                            "font-semibold",
-                            step.delta < 0 ? "text-destructive" : "text-primary",
+                            "text-sm font-bold",
+                            cause.delta < 0 ? "text-destructive" : "text-primary",
                           )}
                         >
-                          {formatSignedDelta(step.delta, effectiveMetric, effectiveMetricType)} (
-                          {formatSignedPct(step.contributionPct)})
-                        </span>
-                      )}
+                          {formatSignedDelta(cause.delta, effectiveMetric, effectiveMetricType)}
+                        </div>
+                        <div className="font-semibold text-foreground">
+                          Đóng góp: {formatSignedPct(cause.contributionPct)}
+                        </div>
+                        {grossShare !== null && (
+                          <div className="text-muted-foreground">
+                            Tỷ trọng gộp: {grossShare.toFixed(1)}%
+                          </div>
+                        )}
+                      </div>
                     </div>
 
-                    {step.status === "failed" && step.errorMessage && (
+                    <div
+                      className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
+                      role="progressbar"
+                      aria-label={`Mức đóng góp của ${pathLabel}`}
+                      aria-valuenow={Math.round(Math.abs(cause.contributionPct))}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
                       <div
-                        className="flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/10 p-2 text-destructive"
-                        role="status"
-                      >
-                        <ShieldAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-                        <span>
-                          {step.errorMessage}
-                          {step.retryCount > 0 && ` (đã thử lại ${step.retryCount} lần)`}
-                        </span>
-                      </div>
-                    )}
+                        data-testid="rca-contribution-bar"
+                        className={cn(
+                          "h-full rounded-full transition-all",
+                          cause.delta < 0 ? "bg-destructive" : "bg-primary",
+                        )}
+                        style={{ width: `${barWidth}%` }}
+                      />
+                    </div>
 
-                    {step.hypothesis && (
-                      <p className="m-0 text-muted-foreground">{step.hypothesis}</p>
-                    )}
-
-                    {step.sql && (
+                    {cause.sql && (
                       <div className="space-y-1.5">
                         <Button
                           type="button"
-                          variant="outline"
-                          size="sm"
+                          variant="secondary"
+                          size="extra-small"
                           aria-expanded={sqlOpen}
-                          aria-controls={`rca-sql-drawer-${step.stepId}`}
-                          data-testid={`rca-sql-toggle-${step.stepId}`}
-                          onClick={() => toggleSqlDrawer(stepDrawerKey)}
+                          aria-controls={`rca-cause-sql-drawer-${cause.stepId}`}
+                          data-testid={`rca-cause-sql-toggle-${cause.stepId}`}
+                          iconLeft={
+                            sqlOpen ? (
+                              <ChevronDown className="size-3.5" aria-hidden="true" />
+                            ) : (
+                              <ChevronRight className="size-3.5" aria-hidden="true" />
+                            )
+                          }
+                          onClick={() => toggleSqlDrawer(drawerKey)}
                         >
-                          {sqlOpen ? (
-                            <ChevronDown className="size-3.5" aria-hidden="true" />
-                          ) : (
-                            <ChevronRight className="size-3.5" aria-hidden="true" />
-                          )}
-                          <Code2 className="size-3.5" aria-hidden="true" />
-                          <span>
-                            {sqlOpen
-                              ? `Ẩn SQL bước ${stepLabel}`
-                              : `Xem SQL bước ${stepLabel}`}
-                          </span>
+                          {sqlOpen
+                            ? `Ẩn SQL bằng chứng (${pathLabel})`
+                            : `Xem SQL bằng chứng (${pathLabel})`}
                         </Button>
                         {sqlOpen && (
                           <div
-                            id={`rca-sql-drawer-${step.stepId}`}
-                            data-testid={`rca-sql-drawer-${step.stepId}`}
-                            className="rounded-lg border border-border bg-muted p-3"
+                            id={`rca-cause-sql-drawer-${cause.stepId}`}
+                            data-testid={`rca-cause-sql-drawer-${cause.stepId}`}
                           >
-                            <pre className="m-0 overflow-x-auto whitespace-pre-wrap break-all font-mono text-foreground">
-                              <code>{step.sql}</code>
-                            </pre>
+                            <CodeBlock language="sql" codeString={cause.sql} />
                           </div>
                         )}
                       </div>
@@ -1157,54 +1064,168 @@ export function RootCauseView({
                 );
               })}
             </ul>
-          </div>
-        )}
+          )}
+        </div>
+      )}
 
-        {answer && answer.unexploredBranches.length > 0 && (
-          <div
-            className="space-y-1.5 rounded-xl border border-border bg-muted/40 p-3"
-            data-testid="rca-unexplored-branches"
-          >
-            <strong className="block text-accent-foreground">
-              Nhánh chưa đào sâu / Giới hạn dừng ({answer.unexploredBranches.length})
+      {effectiveSteps.length > 0 && (
+        <div className="space-y-2" data-testid="rca-steps-tree">
+          <div className="flex items-center justify-between">
+            <strong className="text-foreground">
+              Chi tiết thực thi từng bước ({effectiveSteps.length})
             </strong>
-            <ul className="m-0 list-disc space-y-1 pl-4 text-muted-foreground">
-              {answer.unexploredBranches.map((branch, idx) => (
-                <li key={`${branch.dimensionOrFactor}-${branch.dimensionValue ?? idx}`}>
-                  <span className="font-medium text-foreground">
-                    {branch.dimensionOrFactor}
-                    {branch.dimensionValue ? ` = ${branch.dimensionValue}` : ""}
-                  </span>
-                  {": "}
-                  <span>{unexploredReasonLabel(branch.reason)}</span>{" "}
-                  <Badge variant="outline" className="font-mono">
-                    {branch.reason}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
           </div>
-        )}
+          <ul className="m-0 list-none space-y-2 p-0">
+            {effectiveSteps.map((step) => {
+              const badge = stepStatusTag(step.status);
+              const stepLabel =
+                step.dimensionPath.length > 0
+                  ? step.dimensionPath.join(" → ")
+                  : (step.dimensionValue ?? step.dimensionOrFactor);
+              const stepDrawerKey = `step-${step.stepId}`;
+              const sqlOpen = Boolean(openSqlDrawers[stepDrawerKey]);
 
-        {answer?.finalReportMarkdown && (
-          <div className="space-y-2 border-t border-border pt-3">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-expanded={showMarkdown}
-              onClick={() => setShowMarkdown((prev) => !prev)}
-            >
-              {showMarkdown ? "Ẩn báo cáo Markdown đầy đủ" : "Xem báo cáo Markdown đầy đủ"}
-            </Button>
-            {showMarkdown && (
-              <div className="rounded-xl border border-border bg-muted/30 p-3">
-                <SafeMarkdown content={answer.finalReportMarkdown} />
-              </div>
-            )}
-          </div>
-        )}
-      </CardContent>
+              return (
+                <li
+                  key={step.stepId}
+                  data-testid={`rca-step-row-${step.stepId}`}
+                  data-step-status={step.status}
+                  className="space-y-2 rounded-xl border border-border bg-card p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span data-testid={`rca-step-status-${step.stepId}`}>
+                        <Tag variant={badge.variant} size="sm" text={badge.label} />
+                      </span>
+                      <Tag variant="neutral" size="sm" text={`Tầng ${step.depth}`} />
+                      <Tag variant="info" size="sm" text={step.dimensionOrFactor} />
+                      <strong className="text-foreground">{stepLabel}</strong>
+                    </div>
+                    {step.status === "done" && (
+                      <span
+                        className={cn(
+                          "font-semibold tabular-nums",
+                          step.delta < 0 ? "text-destructive" : "text-primary",
+                        )}
+                      >
+                        {formatSignedDelta(step.delta, effectiveMetric, effectiveMetricType)} (
+                        {formatSignedPct(step.contributionPct)})
+                      </span>
+                    )}
+                  </div>
+
+                  {step.status === "failed" && step.errorMessage && (
+                    <Callout
+                      variant="danger"
+                      role="status"
+                      title={
+                        <span className="inline-flex items-center gap-1.5">
+                          <ShieldAlert className="size-3.5" aria-hidden="true" />
+                          Bước thực thi thất bại
+                        </span>
+                      }
+                      description={`${step.errorMessage}${
+                        step.retryCount > 0 ? ` (đã thử lại ${step.retryCount} lần)` : ""
+                      }`}
+                    />
+                  )}
+
+                  {step.hypothesis && (
+                    <p className="m-0 text-muted-foreground">{step.hypothesis}</p>
+                  )}
+
+                  {step.sql && (
+                    <div className="space-y-1.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="extra-small"
+                        aria-expanded={sqlOpen}
+                        aria-controls={`rca-sql-drawer-${step.stepId}`}
+                        data-testid={`rca-sql-toggle-${step.stepId}`}
+                        iconLeft={
+                          sqlOpen ? (
+                            <ChevronDown className="size-3.5" aria-hidden="true" />
+                          ) : (
+                            <ChevronRight className="size-3.5" aria-hidden="true" />
+                          )
+                        }
+                        onClick={() => toggleSqlDrawer(stepDrawerKey)}
+                      >
+                        {sqlOpen ? `Ẩn SQL bước ${stepLabel}` : `Xem SQL bước ${stepLabel}`}
+                      </Button>
+                      {sqlOpen && (
+                        <div
+                          id={`rca-sql-drawer-${step.stepId}`}
+                          data-testid={`rca-sql-drawer-${step.stepId}`}
+                        >
+                          <CodeBlock language="sql" codeString={step.sql} />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {answer && answer.unexploredBranches.length > 0 && (
+        <Card
+          variant="sunk"
+          width="full"
+          className="space-y-1.5"
+          data-testid="rca-unexplored-branches"
+        >
+          <strong className="block text-foreground">
+            Nhánh chưa đào sâu / Giới hạn dừng ({answer.unexploredBranches.length})
+          </strong>
+          <ul className="m-0 list-disc space-y-1 pl-4 text-muted-foreground">
+            {answer.unexploredBranches.map((branch, idx) => (
+              <li
+                key={`${branch.dimensionOrFactor}-${branch.dimensionValue ?? idx}`}
+                className="leading-relaxed"
+              >
+                <span className="font-medium text-foreground">
+                  {branch.dimensionOrFactor}
+                  {branch.dimensionValue ? ` = ${branch.dimensionValue}` : ""}
+                </span>
+                {": "}
+                <span>{unexploredReasonLabel(branch.reason)}</span>{" "}
+                <Tag
+                  variant="neutral"
+                  size="sm"
+                  text={branch.reason}
+                  styles={{
+                    display: "inline-flex",
+                    fontFamily: "var(--openui-font-code, monospace)",
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+
+      {answer?.finalReportMarkdown && (
+        <div className="space-y-2 border-t border-border pt-3">
+          <Button
+            type="button"
+            variant="tertiary"
+            size="extra-small"
+            aria-expanded={showMarkdown}
+            onClick={() => setShowMarkdown((prev) => !prev)}
+          >
+            {showMarkdown ? "Ẩn báo cáo Markdown đầy đủ" : "Xem báo cáo Markdown đầy đủ"}
+          </Button>
+          {showMarkdown && (
+            <Card variant="sunk" width="full">
+              <SafeMarkdown content={answer.finalReportMarkdown} />
+            </Card>
+          )}
+        </div>
+      )}
     </Card>
   );
 }

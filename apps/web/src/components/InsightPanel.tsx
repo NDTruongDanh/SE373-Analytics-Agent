@@ -1,21 +1,26 @@
 import { useState } from "react";
 import type { EvidencePointer, InsightReport } from "@shared/contracts";
-import { AlertTriangle, BarChart3, CheckCircle2, Link2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import {
+  Button,
+  Callout,
+  Card,
+  CardHeader,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableHeader,
   TableRow,
-} from "@/components/ui/table";
+  Tag,
+} from "@openuidev/react-ui";
+import { BarChart3, CheckCircle2, Link2, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface InsightPanelProps {
   report: InsightReport;
   resultPreview?: Record<string, unknown>[];
   truncated?: boolean;
+  narrativeDowngraded?: boolean;
   activeEvidence?: EvidencePointer | null;
   onSelectEvidence?: (pointer: EvidencePointer | null) => void;
 }
@@ -92,7 +97,11 @@ export function findMatchingPreviewRows(
   }
   const valueMatches = keyMatches.filter((idx) => {
     const row = rows[idx];
-    return row !== undefined && pointer.column in row && cellValueMatches(row[pointer.column], pointer.value);
+    return (
+      row !== undefined &&
+      pointer.column in row &&
+      cellValueMatches(row[pointer.column], pointer.value)
+    );
   });
   return new Set(valueMatches.length > 0 ? valueMatches : keyMatches);
 }
@@ -124,6 +133,7 @@ export function InsightPanel({
   report,
   resultPreview,
   truncated = false,
+  narrativeDowngraded = false,
   activeEvidence,
   onSelectEvidence,
 }: InsightPanelProps) {
@@ -156,185 +166,214 @@ export function InsightPanel({
 
   return (
     <section
-      className="insight-panel mt-3 space-y-3 rounded-xl border border-border bg-card p-4 text-xs shadow-xs"
+      className="insight-panel mt-3"
       aria-label="Bảng nhận định và dẫn chứng UC-03"
       data-testid="insight-panel"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Badge variant="success">
-            <BarChart3 className="size-3" aria-hidden="true" />
-            {CHART_TYPE_LABELS[report.chartType]}
-          </Badge>
-          {report.insights.length > 0 && (
-            <Badge variant="outline">
-              <CheckCircle2 className="size-3 text-primary" aria-hidden="true" />
-              {report.insights.length} nhận định đã xác minh
-            </Badge>
-          )}
-        </div>
-      </div>
+      <Card variant="card" width="full" className="space-y-3.5 text-xs">
+        <CardHeader
+          icon={<Sparkles className="size-4 text-primary" aria-hidden="true" />}
+          title={
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Tag
+                variant="success"
+                size="sm"
+                icon={<BarChart3 className="size-3" aria-hidden="true" />}
+                text={CHART_TYPE_LABELS[report.chartType]}
+              />
+              {report.insights.length > 0 && (
+                <Tag
+                  variant="info"
+                  size="sm"
+                  icon={<CheckCircle2 className="size-3" aria-hidden="true" />}
+                  text={`${report.insights.length} nhận định đã xác minh`}
+                />
+              )}
+              {truncated && <Tag variant="warning" size="sm" text="Xem trước bị cắt" />}
+            </div>
+          }
+          subtitle={
+            <span
+              className="block leading-relaxed text-muted-foreground"
+              data-testid="insight-chart-reason"
+            >
+              {report.chartReason}
+            </span>
+          }
+        />
 
-      <p
-        className="text-muted-foreground leading-relaxed"
-        data-testid="insight-chart-reason"
-      >
-        {report.chartReason}
-      </p>
+        {narrativeDowngraded && (
+          <Callout
+            variant="info"
+            role="status"
+            title="Chế độ trình bày an toàn"
+            description="Một số nhận định tường thuật đã được hạ cấp để đảm bảo mọi con số đều khớp với bảng dữ liệu thực thi."
+          />
+        )}
 
-      {effectiveCaveats.length > 0 && (
-        <div
-          role="note"
-          aria-label="Lưu ý và cảnh báo dữ liệu"
-          data-testid="insight-caveats"
-          className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900"
-        >
-          <div className="mb-1 flex items-center gap-1.5 font-semibold text-amber-900">
-            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>Lưu ý &amp; giới hạn dữ liệu</span>
-          </div>
-          <ul className="m-0 list-disc space-y-1 pl-4">
-            {effectiveCaveats.map((caveat, index) => (
-              <li key={`${index}-${caveat}`}>{caveat}</li>
+        {effectiveCaveats.length > 0 && (
+          <Callout
+            variant="warning"
+            role="note"
+            aria-label="Lưu ý và cảnh báo dữ liệu"
+            data-testid="insight-caveats"
+            title="Lưu ý & giới hạn dữ liệu"
+            description={
+              <ul className="m-0 mt-1 list-disc space-y-1 pl-4">
+                {effectiveCaveats.map((caveat, index) => (
+                  <li key={`${index}-${caveat}`}>{caveat}</li>
+                ))}
+              </ul>
+            }
+          />
+        )}
+
+        {report.insights.length > 0 && (
+          <ul className="m-0 list-none space-y-2 p-0" data-testid="insight-claims">
+            {report.insights.map((item, claimIndex) => (
+              <li
+                key={claimIndex}
+                className="space-y-2 rounded-lg border border-border bg-muted/35 p-3 transition-colors hover:border-border/80"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <p className="m-0 flex-1 text-[13px] font-medium leading-relaxed text-foreground">
+                    {item.claim}
+                  </p>
+                  {item.derivation && (
+                    <Tag
+                      variant="neutral"
+                      size="sm"
+                      text={item.derivation}
+                      styles={{ fontFamily: "var(--openui-font-code, monospace)" }}
+                    />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {item.evidence.map((ev, evIndex) => {
+                    const isSelected = sameEvidence(selectedEvidence, ev);
+                    return (
+                      <button
+                        key={`${ev.column}-${ev.rowKey}-${evIndex}`}
+                        type="button"
+                        data-testid="evidence-badge"
+                        data-column={ev.column}
+                        data-row-key={ev.rowKey}
+                        aria-pressed={isSelected}
+                        onClick={() => handleToggleEvidence(ev)}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          isSelected
+                            ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                            : "border-border bg-card text-foreground hover:bg-accent hover:text-accent-foreground",
+                        )}
+                      >
+                        <Link2 className="size-3 shrink-0" aria-hidden="true" />
+                        <span>
+                          {ev.column} · {ev.rowKey} = {String(ev.value)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </li>
             ))}
           </ul>
-        </div>
-      )}
+        )}
 
-      {report.insights.length > 0 && (
-        <ul className="m-0 list-none space-y-2.5 p-0" data-testid="insight-claims">
-          {report.insights.map((item, claimIndex) => (
-            <li
-              key={claimIndex}
-              className="rounded-lg border border-border bg-muted/40 p-3 space-y-2"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <p className="m-0 flex-1 text-foreground leading-relaxed font-medium">
-                  {item.claim}
-                </p>
-                {item.derivation && (
-                  <Badge variant="secondary" className="shrink-0 font-mono text-[10px]">
-                    {item.derivation}
-                  </Badge>
+        {selectedEvidence && (
+          <Callout
+            variant="info"
+            role="status"
+            data-testid="active-evidence-status"
+            title="Đang đối chiếu dẫn chứng"
+            description={
+              <span className="tabular-nums">
+                <strong>{selectedEvidence.column}</strong> ·{" "}
+                <span>{selectedEvidence.rowKey}</span> ={" "}
+                <strong>{String(selectedEvidence.value)}</strong>
+                {previewRows.length > 0 && matchedRows.size === 0 && (
+                  <span className="ml-1 opacity-80">
+                    (không tìm thấy dòng khớp trong bản xem trước)
+                  </span>
                 )}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {item.evidence.map((ev, evIndex) => {
-                  const isSelected = sameEvidence(selectedEvidence, ev);
-                  return (
-                    <button
-                      key={`${ev.column}-${ev.rowKey}-${evIndex}`}
-                      type="button"
-                      data-testid="evidence-badge"
-                      data-column={ev.column}
-                      data-row-key={ev.rowKey}
-                      aria-pressed={isSelected}
-                      onClick={() => handleToggleEvidence(ev)}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        isSelected
-                          ? "border-primary bg-primary text-primary-foreground"
-                          : "border-border bg-card text-accent-foreground hover:bg-accent",
-                      )}
-                    >
-                      <Link2 className="size-3 shrink-0" aria-hidden="true" />
-                      <span>
-                        {ev.column} · {ev.rowKey} = {String(ev.value)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+              </span>
+            }
+          />
+        )}
 
-      {selectedEvidence && (
-        <div
-          className="rounded-lg border border-primary/30 bg-accent/60 px-3 py-2 text-[11px] text-accent-foreground"
-          data-testid="active-evidence-status"
-          role="status"
-        >
-          Đang đối chiếu dẫn chứng: <strong>{selectedEvidence.column}</strong> ·{" "}
-          <span>{selectedEvidence.rowKey}</span> ={" "}
-          <strong>{String(selectedEvidence.value)}</strong>
-          {previewRows.length > 0 && matchedRows.size === 0 && (
-            <span className="ml-1 text-muted-foreground">
-              (không tìm thấy dòng khớp trong bản xem trước)
-            </span>
-          )}
-        </div>
-      )}
-
-      {previewRows.length > 0 && (
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
-            <span>Dữ liệu xem trước đối chiếu ({previewRows.length} dòng)</span>
-            {selectedEvidence && (
-              <button
-                type="button"
-                className="text-primary underline-offset-2 hover:underline"
-                onClick={() => {
-                  if (activeEvidence === undefined) setInternalEvidence(null);
-                  onSelectEvidence?.(null);
-                }}
-              >
-                Bỏ chọn dẫn chứng
-              </button>
-            )}
+        {previewRows.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-muted-foreground">
+              <span className="tabular-nums">
+                Dữ liệu xem trước đối chiếu ({previewRows.length} dòng)
+              </span>
+              {selectedEvidence && (
+                <Button
+                  type="button"
+                  variant="tertiary"
+                  size="extra-small"
+                  iconLeft={<X className="size-3" aria-hidden="true" />}
+                  onClick={() => {
+                    if (activeEvidence === undefined) setInternalEvidence(null);
+                    onSelectEvidence?.(null);
+                  }}
+                >
+                  Bỏ chọn dẫn chứng
+                </Button>
+              )}
+            </div>
+            <div
+              className="overflow-hidden rounded-lg border border-border bg-card"
+              data-testid="insight-preview-table"
+            >
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    {columns.map((column) => (
+                      <TableHead key={column}>{column}</TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {previewRows.slice(0, 50).map((row, rowIndex) => {
+                    const rowHighlighted = matchedRows.has(rowIndex);
+                    return (
+                      <TableRow
+                        key={rowIndex}
+                        data-highlighted-row={rowHighlighted ? "true" : undefined}
+                        className={rowHighlighted ? "bg-accent/60" : undefined}
+                      >
+                        {columns.map((column) => {
+                          const cellHighlighted = cellMatchesEvidence(
+                            row,
+                            rowIndex,
+                            column,
+                            selectedEvidence,
+                            matchedRows,
+                          );
+                          return (
+                            <TableCell
+                              key={column}
+                              data-highlighted-cell={cellHighlighted ? "true" : undefined}
+                              className={cn(
+                                "tabular-nums",
+                                cellHighlighted &&
+                                  "bg-primary/15 font-semibold text-accent-foreground ring-1 ring-inset ring-primary/40",
+                              )}
+                            >
+                              {formatCell(row[column])}
+                            </TableCell>
+                          );
+                        })}
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
           </div>
-          <div
-            className="rounded-lg border border-border bg-card"
-            data-testid="insight-preview-table"
-          >
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  {columns.map((column) => (
-                    <TableHead key={column}>{column}</TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {previewRows.slice(0, 50).map((row, rowIndex) => {
-                  const rowHighlighted = matchedRows.has(rowIndex);
-                  return (
-                    <TableRow
-                      key={rowIndex}
-                      data-highlighted-row={rowHighlighted ? "true" : undefined}
-                      className={rowHighlighted ? "bg-accent/60" : undefined}
-                    >
-                      {columns.map((column) => {
-                        const cellHighlighted = cellMatchesEvidence(
-                          row,
-                          rowIndex,
-                          column,
-                          selectedEvidence,
-                          matchedRows,
-                        );
-                        return (
-                          <TableCell
-                            key={column}
-                            data-highlighted-cell={cellHighlighted ? "true" : undefined}
-                            className={
-                              cellHighlighted
-                                ? "bg-primary/15 font-semibold text-accent-foreground ring-1 ring-inset ring-primary/40"
-                                : undefined
-                            }
-                          >
-                            {formatCell(row[column])}
-                          </TableCell>
-                        );
-                      })}
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        </div>
-      )}
+        )}
+      </Card>
     </section>
   );
 }
