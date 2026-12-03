@@ -131,6 +131,31 @@ export function completedPayload(input: {
   return payload;
 }
 
+const CITATION_ID_RE = /^[a-z_][a-z0-9_.:-]{0,127}$/i;
+
+function extractDefinitionCitations(
+  state: AgentState,
+  retrieved: ReadonlySet<string>,
+): string[] {
+  const match = (state.answerText ?? "").match(/^Citations:\s*(.+?)\.?$/im);
+  if (match) {
+    const parsed = [
+      ...new Set(
+        match[1]!
+          .split(",")
+          .map((id) => id.trim().replace(/\.+$/, ""))
+          .filter((id) => CITATION_ID_RE.test(id) && retrieved.has(id)),
+      ),
+    ].slice(0, 10);
+    if (parsed.length > 0) return parsed;
+  }
+  const chunkIds = (state.semanticChunks ?? [])
+    .map((chunk) => chunk.chunkId)
+    .filter((id) => CITATION_ID_RE.test(id));
+  const metricIds = chunkIds.filter((id) => id.startsWith("metric:"));
+  return [...new Set(metricIds.length > 0 ? metricIds : chunkIds)].slice(0, 5);
+}
+
 export function completionArtifacts(state: AgentState): {
   citations: string[];
   tablesUsed: string[];
@@ -140,18 +165,21 @@ export function completionArtifacts(state: AgentState): {
 } | null {
   if (state.budgetExceeded || (state.status !== "ok" && state.status !== "no_data")) return null;
   const header = state.sql?.split("\n", 1)[0]?.trim() ?? "";
-  const retrieved = new Set(state.semanticChunks.map((chunk) => chunk.chunkId));
-  const safeCitations = header.toLowerCase().startsWith("-- @citations:")
-    ? [
-        ...new Set(
-          header
-            .slice("-- @citations:".length)
-            .split(",")
-            .map((id) => id.trim())
-            .filter((id) => /^[a-z_][a-z0-9_.:-]{0,127}$/i.test(id) && retrieved.has(id)),
-        ),
-      ].slice(0, 10)
-    : [];
+  const retrieved = new Set((state.semanticChunks ?? []).map((chunk) => chunk.chunkId));
+  let safeCitations: string[] = [];
+  if (header.toLowerCase().startsWith("-- @citations:")) {
+    safeCitations = [
+      ...new Set(
+        header
+          .slice("-- @citations:".length)
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => CITATION_ID_RE.test(id) && retrieved.has(id)),
+      ),
+    ].slice(0, 10);
+  } else if (state.sql === null && state.intent?.queryMode === "definition_lookup") {
+    safeCitations = extractDefinitionCitations(state, retrieved);
+  }
   const tablesUsed = state.tablesUsed
     .filter((table) => /^[a-z_][a-z0-9_]{0,62}$/i.test(table)).slice(0, 10);
   const preview = state.resultPreview.slice(0, 50);

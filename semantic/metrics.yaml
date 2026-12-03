@@ -70,7 +70,9 @@ chunks:
       windows, so union distinct customers instead. SQL template: SELECT
       COUNT(DISTINCT o.customer_id) AS active_customers FROM public.orders o WHERE
       o.status = 'delivered' AND o.purchase_date >= CURRENT_DATE - INTERVAL
-      '90 days'. Replace the window bound with the caller's as-of date when given.
+      '90 days'. When the caller supplies an as-of date, bound both ends of the
+      trailing 90-day window (o.purchase_date >= DATE '<as_of>' - INTERVAL '90 days'
+      AND o.purchase_date < DATE '<as_of>' + INTERVAL '1 day').
     caveats:
       - "Non-additive: never sum across periods or segments; union distinct customers instead."
       - "Only status = 'delivered' orders confer active status."

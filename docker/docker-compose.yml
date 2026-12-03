@@ -108,6 +108,7 @@ services:
     volumes:
       # Audit JSONL (redacted) stays visible on the host.
       - ../logs:/app/logs
+      - ../semantic:/app/semantic:ro
     depends_on:
       db:
         condition: service_healthy
@@ -138,6 +139,7 @@ services:
     volumes:
       # Redacted per-run traces stay visible on the host.
       - ../traces:/app/traces
+      - ../semantic:/app/semantic:ro
     depends_on:
       db:
         condition: service_healthy
