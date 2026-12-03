@@ -69,11 +69,21 @@ function filters(value: unknown): IntentFilter[] {
 }
 
 function removeSingleFilter(current: IntentFilter[], value: unknown): IntentFilter[] {
+  if (typeof value === "string") {
+    const target = foldAscii(value);
+    if (!target) return current;
+    return current.filter(
+      (filter) =>
+        foldAscii(filter.field) !== target &&
+        foldAscii(String(filter.value)) !== target,
+    );
+  }
   const object = value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown> : null;
   const field = typeof object?.field === "string" ? foldAscii(object.field) : null;
-  const target = typeof object?.value === "string" ? foldAscii(object.value)
-    : typeof value === "string" ? foldAscii(value) : null;
+  const target = object?.value !== undefined && object?.value !== null
+    ? foldAscii(String(object.value))
+    : null;
   if (!field && !target) return current;
   return current.filter((filter) => {
     const sameField = field !== null && foldAscii(filter.field) === field;
@@ -95,12 +105,21 @@ function applyDelta(intent: AgentState["intent"], delta: DeltaOp): void {
     } else if (delta.op === "replace" && (typeof delta.value === "string" || delta.value === null)) {
       intent.metric = delta.value;
       intent.requestedMetrics = delta.value ? [delta.value] : [];
+    } else if (delta.op === "add") {
+      const incoming = strings(delta.value);
+      intent.requestedMetrics = unique([...intent.requestedMetrics, ...incoming], 10);
+      if (intent.metric === null && incoming.length === 1) {
+        intent.metric = incoming[0]!;
+      }
     }
     return;
   }
   if (delta.field === "timeRange") {
     if (delta.op === "remove") intent.timeRange = null;
-    else if (delta.op === "replace" && (typeof delta.value === "string" || delta.value === null)) {
+    else if (
+      (delta.op === "replace" || delta.op === "add") &&
+      (typeof delta.value === "string" || delta.value === null)
+    ) {
       intent.timeRange = delta.value;
     }
     return;
@@ -196,7 +215,28 @@ export function resolveMultiTurnIntent(state: AgentState, proposal: MultiTurnPro
     schemaEntities: unique([...prior.schemaEntities, ...proposal.schemaEntities], 16),
     queryMode: proposal.queryMode,
   };
-  for (const delta of proposal.deltaOps) applyDelta(intent, delta);
+  if (proposal.deltaOps.length > 0) {
+    for (const delta of proposal.deltaOps) applyDelta(intent, delta);
+  } else {
+    if (proposal.metric !== null) {
+      intent.metric = proposal.metric;
+      intent.requestedMetrics =
+        proposal.requestedMetrics.length > 0
+          ? unique(proposal.requestedMetrics, 10)
+          : [proposal.metric];
+    } else if (proposal.requestedMetrics.length > 0) {
+      intent.requestedMetrics = unique(proposal.requestedMetrics, 10);
+    }
+    if (proposal.timeRange !== null) {
+      intent.timeRange = proposal.timeRange;
+    }
+    if (proposal.dimensions.length > 0) {
+      intent.dimensions = unique([...intent.dimensions, ...proposal.dimensions], 10);
+    }
+    if (proposal.filters.length > 0) {
+      applyDelta(intent, { op: "add", field: "filters", value: proposal.filters });
+    }
+  }
   return { kind: "intent", intent, followUp: true, topicChanged: false };
 }
 
@@ -243,6 +283,8 @@ export async function compactTurnCheckpoint(
 ): Promise<void> {
   await graph.updateState(config, {
     resultPreview: [],
+    columns: [],
+    rowCount: null,
     semanticChunks: [],
     semanticQuery: null,
     semanticRetrieveStatus: "unloaded",

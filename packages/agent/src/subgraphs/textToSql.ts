@@ -106,7 +106,7 @@ export interface IntentModelLike {
     schema: typeof IntentProposalSchema,
     opts?: { name?: string; includeRaw?: boolean },
   ): {
-    invoke(input: string, config?: { callbacks?: Callbacks }): Promise<IntentProposal>;
+    invoke(input: string, config?: { callbacks?: Callbacks }): Promise<z.input<typeof IntentProposalSchema>>;
   };
 }
 
