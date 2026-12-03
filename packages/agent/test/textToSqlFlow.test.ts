@@ -45,6 +45,37 @@ describe("out-of-domain entity gate", () => {
     expect(result.sql).toBeNull();
     expect(executorCalls).toBe(0);
   });
+
+  it("refuses an unsupported metric when intent has no grounded table candidates", async () => {
+    let executorCalls = 0;
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: async () => [] }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => BASE_CATALOG,
+        semanticSearch: async () => [],
+        intentModel: makeIntentModel({
+          requestedMetrics: [],
+          schemaEntities: [],
+          queryMode: "standard_query",
+        }).model,
+        executor: { run: async () => {
+          executorCalls += 1;
+          throw new Error("executor must not run without grounded tables");
+        } },
+      },
+    });
+
+    const result = await graph.invoke(
+      { question: "Chi phí quảng cáo Facebook tháng 8/2026 là bao nhiêu?", route: "text-to-sql" },
+      runConfig("t-ad-cost-no-candidates", "r-ad-cost-no-candidates"),
+    );
+    expect(result.status).toBe("cannot_answer");
+    expect(result.sql).toBeNull();
+    expect(result.answerText).toMatch(/bảng hoặc chỉ số/);
+    expect(executorCalls).toBe(0);
+  });
 });
 
 function semanticChunk(

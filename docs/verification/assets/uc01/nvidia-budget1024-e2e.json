@@ -1,0 +1,115 @@
+{
+  "generatedAt": "2026-12-03T18:38:55.982Z",
+  "apiUrl": "http://127.0.0.1:3001",
+  "groups": [
+    "uc01"
+  ],
+  "total": 2,
+  "passed": 2,
+  "failed": 0,
+  "meanLatencyMs": 71791,
+  "totalTokens": 10167,
+  "totalCostUsd": 0,
+  "cases": [
+    {
+      "id": "e2e-uc01-standard-sql",
+      "group": "uc01",
+      "owner": "nguyenhun11",
+      "pass": true,
+      "ms": 120788,
+      "runId": "7f61e835-de48-4da4-a963-c5b2045ec8f8",
+      "httpStatus": 200,
+      "agentStatus": "ok",
+      "details": "status=ok",
+      "failures": [],
+      "trace": {
+        "eventCount": 21,
+        "status": "ok",
+        "llmCalls": 2,
+        "inputTokens": 4192,
+        "outputTokens": 2533,
+        "estimatedCostUsd": 0,
+        "toolCalls": 9,
+        "sqlAttempts": 1,
+        "sqlFailures": 0,
+        "repairs": 0,
+        "toolsCalled": [
+          "list_tables",
+          "search_semantic_layer",
+          "describe_table",
+          "describe_table",
+          "describe_table",
+          "describe_table",
+          "describe_table",
+          "explain_query",
+          "run_query"
+        ],
+        "spanTypes": [
+          "node_done",
+          "skill_call",
+          "tool_call",
+          "tool_call",
+          "llm_call",
+          "node_done",
+          "node_done",
+          "tool_call",
+          "tool_call",
+          "tool_call",
+          "tool_call",
+          "tool_call",
+          "llm_call",
+          "node_done",
+          "tool_call",
+          "tool_call",
+          "chart_selected",
+          "chart_validated",
+          "node_done",
+          "node_done",
+          "run_done"
+        ],
+        "auditCount": 9
+      },
+      "auditHashChainOk": true
+    },
+    {
+      "id": "e2e-uc01-unanswerable",
+      "group": "uc01",
+      "owner": "nguyenhun11",
+      "pass": true,
+      "ms": 22794,
+      "runId": "c6a8256f-24d7-4ed0-bd05-6695ecd2d180",
+      "httpStatus": 200,
+      "agentStatus": "cannot_answer",
+      "details": "status=cannot_answer",
+      "failures": [],
+      "trace": {
+        "eventCount": 8,
+        "status": "cannot_answer",
+        "llmCalls": 1,
+        "inputTokens": 2303,
+        "outputTokens": 1139,
+        "estimatedCostUsd": 0,
+        "toolCalls": 2,
+        "sqlAttempts": 0,
+        "sqlFailures": 0,
+        "repairs": 0,
+        "toolsCalled": [
+          "list_tables",
+          "search_semantic_layer"
+        ],
+        "spanTypes": [
+          "node_done",
+          "skill_call",
+          "tool_call",
+          "tool_call",
+          "llm_call",
+          "node_done",
+          "node_done",
+          "run_done"
+        ],
+        "auditCount": 2
+      },
+      "auditHashChainOk": true
+    }
+  ]
+}

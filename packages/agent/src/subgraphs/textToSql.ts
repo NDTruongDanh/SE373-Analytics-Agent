@@ -1445,6 +1445,25 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           ? { semanticChunks: workingChunks }
           : {};
       const coverage = entityCoverage(resolved.entities);
+      if (resolved.reason === "no_candidates") {
+        rt.emit({
+          node: "describe",
+          type: "node_done",
+          durationMs: 0,
+          payload: { resolution: "out_of_domain", coverage, entities: resolved.entities },
+        });
+        return {
+          ...clarificationUpdate,
+          ...catalogUpdate,
+          ...semanticUpdate,
+          status: "cannot_answer",
+          sql: null,
+          pendingClarification: null,
+          toolsCalled: dedupeTools([...activeState.toolsCalled, ...entryPreTools]),
+          answerText: "Không tìm thấy bảng hoặc chỉ số trong dữ liệu hiện có để trả lời câu hỏi. " +
+            `Các bảng hiện có: ${effectiveCatalogTables.slice(0, 8).map((table) => table.name).join(", ")}.`,
+        };
+      }
       const clearlyUnsupported = resolved.unmappedEntities.some((entity) =>
         /\b(nps|ton kho|nha cung cap|weather|stock market)\b/.test(foldAscii(entity)),
       );
