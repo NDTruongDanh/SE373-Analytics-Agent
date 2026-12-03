@@ -493,6 +493,42 @@ function contractTables(chunk: SearchSemanticLayerChunk): string[] {
   return out;
 }
 
+function isProtectedAliasHit(
+  chunk: SearchSemanticLayerChunk,
+  aliasMatchedIds: ReadonlySet<string>,
+): boolean {
+  return chunk.aliasMatched === true || aliasMatchedIds.has(chunk.chunkId);
+}
+
+function pickJoinEvictionIndex(
+  result: readonly SearchSemanticLayerChunk[],
+  aliasMatchedIds: ReadonlySet<string>,
+  topK: number,
+): number {
+  for (let index = result.length - 1; index >= 1; index--) {
+    const chunk = result[index] as SearchSemanticLayerChunk;
+    if (
+      chunk.docType !== "join_rule" &&
+      chunk.docType !== "metric" &&
+      chunk.docType !== "column" &&
+      !isProtectedAliasHit(chunk, aliasMatchedIds)
+    ) {
+      return index;
+    }
+  }
+  const minIndex = Math.max(1, Math.ceil(topK / 2));
+  for (let index = result.length - 1; index >= minIndex; index--) {
+    const chunk = result[index] as SearchSemanticLayerChunk;
+    if (
+      chunk.docType !== "join_rule" &&
+      !isProtectedAliasHit(chunk, aliasMatchedIds)
+    ) {
+      return index;
+    }
+  }
+  return -1;
+}
+
 export function expandJoinRules(
   fused: SearchSemanticLayerChunk[],
   allRows: Record<string, unknown>[],
@@ -547,6 +583,8 @@ export function expandJoinRules(
   );
   const result = [...fused];
   const existing = new Set(result.map((chunk) => chunk.chunkId));
+  const maxReplacements = topK >= 2 ? Math.max(1, Math.floor(topK / 4)) : 0;
+  let replacements = 0;
   for (const candidate of joinCandidates) {
     if (existing.has(candidate.id)) continue;
     const extra: { aliasMatched: boolean; denseScore?: number } = {
@@ -560,18 +598,15 @@ export function expandJoinRules(
     if (result.length < topK) {
       result.push(contract);
       existing.add(candidate.id);
-    } else if (topK >= 2) {
-      let replaceIndex = -1;
-      for (let index = result.length - 1; index >= 0; index--) {
-        if ((result[index] as SearchSemanticLayerChunk).docType !== "join_rule") {
-          replaceIndex = index;
-          break;
-        }
-      }
-      if (replaceIndex === -1) continue;
+    } else if (replacements < maxReplacements) {
+      const replaceIndex = pickJoinEvictionIndex(result, aliasMatchedIds, topK);
+      if (replaceIndex === -1) break;
       existing.delete((result[replaceIndex] as SearchSemanticLayerChunk).chunkId);
       result[replaceIndex] = contract;
       existing.add(candidate.id);
+      replacements += 1;
+    } else {
+      break;
     }
   }
   return result;
@@ -619,7 +654,10 @@ export function expandForeignKeyPaths(
       path.edges.some(([a, b]) => tables.includes(a) && tables.includes(b));
   }).sort((a, b) => String(a["chunk_id"]).localeCompare(String(b["chunk_id"])));
   for (const row of joinRows) additions.push(toContractChunk(row, 1 / (RRF_K + topK + 1)));
-  const protectedIds = new Set(anchored.map((chunk) => chunk.chunkId));
+  const protectedIds = new Set([
+    ...anchored.map((chunk) => chunk.chunkId),
+    ...fused.filter((chunk) => chunk.aliasMatched === true).map((chunk) => chunk.chunkId),
+  ]);
   const result = [...fused];
   const existing = new Set(result.map((chunk) => chunk.chunkId));
   for (const chunk of additions) {

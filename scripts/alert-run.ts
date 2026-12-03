@@ -1,15 +1,32 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import path from "node:path";
 import {
   InMemoryAlertHistoryStore,
   runAnomalyRunner,
   loadSubscriptionsConfigFile,
   type AlertHistoryStore,
+  type SendAlertTransport,
 } from "@shared/agent";
 import {
   ValidatedQueryExecutor,
   type McpToolCaller,
 } from "@shared/agent/queryExecutor";
+import {
+  createLangSmithTracer,
+  createSpanEmitter,
+  flushLangSmith,
+  type AgentSpanEmitter,
+} from "@shared/agent/telemetry";
 import { callMcpTool, type TracerRunConfig } from "../packages/agent/src/mcpClient.js";
+import { createChatModel } from "../packages/agent/src/models/factory.js";
+import { loadSkill } from "../packages/agent/src/skills/loader.js";
+import {
+  estimateCostUsd,
+  modelFromMessage,
+  usageFromMessage,
+} from "../packages/agent/src/telemetry/usage.js";
+import type { ChatModelLike } from "../packages/agent/src/alerts/drillDown.js";
 import { AppStateStore } from "../apps/api/src/store/alertStore.js";
 
 try {
@@ -24,12 +41,16 @@ function parseArgs(): {
   date?: string;
   flushDigest: boolean;
   subscriptionId?: string;
+  webhookUrl?: string;
+  tracesDir: string;
 } {
   const args = process.argv.slice(2);
   let manual = true;
   let date: string | undefined;
   let flushDigest = false;
   let subscriptionId: string | undefined;
+  let webhookUrl = process.env.ALERT_WEBHOOK_URL?.trim() || undefined;
+  let tracesDir = process.env.TRACES_DIR?.trim() || "traces";
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -41,22 +62,99 @@ function parseArgs(): {
       flushDigest = true;
     } else if (arg === "--subscription" && i + 1 < args.length) {
       subscriptionId = args[++i];
+    } else if (arg === "--webhook-url" && i + 1 < args.length) {
+      webhookUrl = args[++i];
+    } else if (arg === "--traces-dir" && i + 1 < args.length) {
+      tracesDir = args[++i] ?? tracesDir;
     } else if (arg === "--help" || arg === "-h") {
       console.log(`
 Usage: pnpm alert:run [options]
 
 Options:
-  --manual              Run the anomaly detection workflow manually (default)
-  --date <YYYY-MM-DD>   Target evaluation date (defaults to today)
-  --flush-digest        Flush queued warning/info digests immediately
-  --subscription <id>   Filter by specific subscription ID
-  --help, -h            Show this help message
+  --manual                Run the anomaly detection workflow manually (default)
+  --date <YYYY-MM-DD>     Target evaluation date (defaults to today)
+  --flush-digest          Flush queued warning/info digests immediately
+  --subscription <id>     Filter by specific subscription ID
+  --webhook-url <url>     Override ALERT_WEBHOOK_URL for live HTTP delivery
+  --traces-dir <dir>      Directory for JSONL traces (default: traces)
+  --help, -h              Show this help message
 `);
       process.exit(0);
     }
   }
 
-  return { manual, date, flushDigest, subscriptionId };
+  return { manual, date, flushDigest, subscriptionId, webhookUrl, tracesDir };
+}
+
+function createWebhookTransport(webhookUrl: string): SendAlertTransport {
+  return async (alert, signal) => {
+    try {
+      const response = await fetch(webhookUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(alert),
+        signal,
+      });
+      if (response.ok) {
+        return { ok: true, status: response.status };
+      }
+      const body = await response.text().catch(() => "");
+      return {
+        ok: false,
+        status: response.status,
+        error: body ? body.slice(0, 200) : `HTTP ${response.status}`,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  };
+}
+
+function createTracedSynthesisModel(
+  emit: AgentSpanEmitter,
+  callbacks?: unknown[],
+): ChatModelLike | undefined {
+  if (!process.env.AGENT_MODEL_API_KEY) {
+    return undefined;
+  }
+  const baseModel = createChatModel("synthesis");
+  const baseRecord = baseModel as unknown as { model?: string; modelName?: string };
+  const defaultModelId =
+    baseRecord.model ?? baseRecord.modelName ?? process.env.AGENT_MODEL_ID_SYNTHESIS;
+
+  const wrap = (target: ChatModelLike): ChatModelLike => ({
+    invoke: async (messages, options) => {
+      const startedAt = Date.now();
+      const invokeOpts =
+        callbacks && callbacks.length > 0
+          ? { ...(options ?? {}), callbacks }
+          : options;
+      const response = await target.invoke(messages, invokeOpts);
+      const usage = usageFromMessage(response);
+      const modelId = modelFromMessage(response) ?? defaultModelId;
+      const priced = estimateCostUsd(modelId, usage.inputTokens, usage.outputTokens);
+      emit.emitLlmCall("drilldown_synthesis", {
+        model: modelId,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        estimatedCostUsd: priced.estimatedCostUsd,
+        pricingKnown: priced.pricingKnown,
+        durationMs: Date.now() - startedAt,
+      });
+      return response;
+    },
+    bindTools: (tools) => {
+      if (typeof target.bindTools === "function") {
+        return wrap(target.bindTools(tools) as unknown as ChatModelLike);
+      }
+      return wrap(target);
+    },
+  });
+
+  return wrap(baseModel as unknown as ChatModelLike);
 }
 
 function createMcpToolCaller(transport: TracerRunConfig): McpToolCaller {
@@ -76,7 +174,7 @@ function createMcpToolCaller(transport: TracerRunConfig): McpToolCaller {
 }
 
 async function main(): Promise<void> {
-  const { manual, date, flushDigest, subscriptionId } = parseArgs();
+  const { manual, date, flushDigest, subscriptionId, webhookUrl, tracesDir } = parseArgs();
   const targetDate = date ?? new Date().toISOString().slice(0, 10);
 
   console.log("=================================================");
@@ -87,6 +185,9 @@ async function main(): Promise<void> {
   console.log(`Flush Digest: ${flushDigest}`);
   if (subscriptionId) {
     console.log(`Subscription Filter: ${subscriptionId}`);
+  }
+  if (webhookUrl) {
+    console.log(`Webhook URL: ${webhookUrl}`);
   }
   console.log("-------------------------------------------------");
 
@@ -101,9 +202,32 @@ async function main(): Promise<void> {
   const mcpUrl = process.env.MCP_URL ?? `http://127.0.0.1:${mcpPort}/mcp`;
   const mcpToken = process.env.MCP_TOKEN_ADMIN ?? process.env.MCP_TRACER_TOKEN ?? "dev-admin-token";
 
-  const runId = `alert-run-${Date.now()}`;
+  const runId = randomUUID();
   const userId = "alert-runner-cron";
   const roleScope = "admin";
+  const threadId = `alert:${userId}:${runId}`;
+
+  const emit = createSpanEmitter({
+    runId,
+    threadId,
+    userId,
+    role: roleScope,
+    tracesDir,
+  });
+
+  loadSkill("anomaly-alert", {
+    skillsDir: path.join(process.cwd(), "skills"),
+    emit,
+  });
+
+  const langsmithTracer = createLangSmithTracer({
+    runId,
+    threadId,
+    userId,
+    role: roleScope,
+  });
+  const callbacks = langsmithTracer ? [langsmithTracer] : undefined;
+  const synthesisModel = createTracedSynthesisModel(emit, callbacks);
 
   const transport: TracerRunConfig = {
     mcpUrl,
@@ -131,6 +255,14 @@ async function main(): Promise<void> {
       }),
     },
     mcp: mcpCaller,
+    emitSpan: (event) =>
+      emit({
+        node: event.node,
+        type: event.type,
+        durationMs: event.durationMs ?? 0,
+        payload: event.payload,
+        attempt: event.attempt,
+      }),
   });
 
   const harnessConn = process.env.HARNESS_STATE_DATABASE_URL;
@@ -151,7 +283,9 @@ async function main(): Promise<void> {
     historyStore = new InMemoryAlertHistoryStore();
   }
 
+  let runStatus: "ok" | "error" = "ok";
   try {
+    const startedAt = Date.now();
     const result = await runAnomalyRunner({
       targetDate,
       manual,
@@ -164,10 +298,83 @@ async function main(): Promise<void> {
         roleScope,
       },
       historyStore,
-      logger: (msg, meta) => console.log(`[ALERT] ${msg}`, meta ?? ""),
+      model: synthesisModel,
+      dispatcherOptions: webhookUrl
+        ? { transport: createWebhookTransport(webhookUrl) }
+        : undefined,
+      logger: (msg, meta) => {
+        console.log(`[ALERT] ${msg}`, meta ?? "");
+        const isError =
+          msg.includes("ALERT_QUEUED") ||
+          msg.includes("PII_BLOCKED") ||
+          msg.includes("failed");
+        emit({
+          node: "alert_dispatcher",
+          type: isError ? "error" : "node_done",
+          durationMs: 0,
+          payload: {
+            message: msg,
+            ...(meta ?? {}),
+          },
+        });
+      },
+    });
+
+    for (const slice of result.sliceResults) {
+      emit({
+        node: "anomaly_detector",
+        type: "node_done",
+        durationMs: 0,
+        payload: {
+          subscriptionId: slice.subscriptionId,
+          metric: slice.metricId,
+          status: slice.status,
+          isAnomaly: slice.isAnomaly,
+          severity: slice.severity,
+          zScore: slice.anomaly?.zScore ?? null,
+          wowPercent: slice.anomaly?.wowPercent ?? null,
+        },
+      });
+      if (slice.dispatchResult) {
+        emit({
+          node: "send_alert",
+          type: slice.dispatchResult.reason === "RETRY_EXHAUSTED" ? "error" : "node_done",
+          durationMs: 0,
+          payload: {
+            subscriptionId: slice.subscriptionId,
+            sent: slice.dispatchResult.sent,
+            queued: slice.dispatchResult.queued ?? false,
+            skippedDuplicate: slice.dispatchResult.skippedDuplicate ?? false,
+            blocked: slice.dispatchResult.blocked ?? false,
+            attempts: slice.dispatchResult.attempts ?? 0,
+            reason: slice.dispatchResult.reason,
+            fingerprint: slice.dispatchResult.fingerprint,
+          },
+        });
+      }
+    }
+
+    if (result.failures.length > 0) {
+      runStatus = "error";
+    }
+    emit({
+      node: "anomaly_runner",
+      type: "node_done",
+      durationMs: Date.now() - startedAt,
+      payload: {
+        targetDate: result.date,
+        anomaliesDetected: result.anomaliesDetected,
+        alertsSent: result.alertsSent,
+        alertsQueued: result.alertsQueued,
+        alertsSkippedDuplicate: result.alertsSkippedDuplicate,
+        alertsBlocked: result.alertsBlocked,
+        failures: result.failures.length,
+      },
     });
 
     console.log("\n================ Run Summary ================");
+    console.log(`Run ID:                 ${runId}`);
+    console.log(`Trace File:             ${path.join(tracesDir, `${runId}.jsonl`)}`);
     console.log(`Total Subscriptions:    ${result.totalSubscriptions}`);
     console.log(`Evaluated:              ${result.evaluatedSubscriptions}`);
     console.log(`Anomalies Detected:     ${result.anomaliesDetected}`);
@@ -177,6 +384,10 @@ async function main(): Promise<void> {
     console.log(`Alerts Blocked (PII):   ${result.alertsBlocked}`);
     console.log(`Failures:               ${result.failures.length}`);
 
+    if (flushDigest) {
+      console.log(`Flushed Digest:         ${result.flushedDigestCount ?? 0}`);
+    }
+
     if (result.sliceResults.length > 0) {
       console.log("\n---------------- Slices ----------------");
       for (const slice of result.sliceResults) {
@@ -184,15 +395,43 @@ async function main(): Promise<void> {
         console.log(
           `${icon} [${slice.subscriptionId}] ${slice.metricId} -> ${slice.status} (Severity: ${slice.severity})`,
         );
-        if (slice.drillDown) {
+        if (slice.alert) {
+          console.log(`   Metric:        ${slice.alert.metric}`);
+          console.log(`   CurrentValue:  ${slice.alert.currentValue}`);
+          console.log(`   ExpectedValue: ${slice.alert.expectedValue}`);
+          console.log(`   Deviation:     ${slice.alert.deviation}`);
+          console.log(`   Segment:       ${slice.alert.drilldownSegment}`);
+          console.log(`   SQL:           ${slice.alert.evidenceSql}`);
+          if (slice.alert.message) {
+            console.log(`   Message:       ${slice.alert.message}`);
+          }
+        } else if (slice.drillDown) {
           console.log(`   Segment: ${slice.drillDown.drilldownSegment}`);
           console.log(`   SQL:     ${slice.drillDown.evidenceSql}`);
+        }
+        if (slice.dispatchResult) {
+          console.log(
+            `   Dispatch:      sent=${slice.dispatchResult.sent} queued=${Boolean(slice.dispatchResult.queued)} skippedDuplicate=${Boolean(slice.dispatchResult.skippedDuplicate)} blocked=${Boolean(slice.dispatchResult.blocked)}`,
+          );
         }
       }
     }
 
     console.log("=============================================\n");
+  } catch (err) {
+    runStatus = "error";
+    emit({
+      node: "anomaly_runner",
+      type: "error",
+      durationMs: 0,
+      payload: {
+        error: err instanceof Error ? err.message : String(err),
+      },
+    });
+    throw err;
   } finally {
+    emit.emitRunDone(runStatus);
+    await flushLangSmith().catch(() => {});
     if (durableStore) {
       await durableStore.close().catch(() => {});
     }

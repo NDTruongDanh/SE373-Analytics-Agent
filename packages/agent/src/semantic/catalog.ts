@@ -19,6 +19,7 @@ export const DEFAULT_SEMANTIC_DIR = fileURLToPath(
 
 let cachedCatalog: ReadonlySet<string> | null = null;
 let cachedAliases: SqlIdentifierAliases | null = null;
+let cachedChunkAliases: ReadonlyMap<string, readonly string[]> | null = null;
 let cachedJoinEdges: readonly (readonly [string, string])[] | null = null;
 let cachedJoinRules: readonly SemanticJoinRuleMeta[] | null = null;
 
@@ -204,9 +205,42 @@ export function loadSemanticJoinRules(
   return rules;
 }
 
+export function loadSemanticChunkAliases(
+  semanticDir: string = DEFAULT_SEMANTIC_DIR,
+): ReadonlyMap<string, readonly string[]> {
+  if (semanticDir === DEFAULT_SEMANTIC_DIR && cachedChunkAliases !== null) {
+    return cachedChunkAliases;
+  }
+  const map = new Map<string, readonly string[]>();
+  for (const file of SEMANTIC_FILES) {
+    const fullPath = path.join(semanticDir, file);
+    if (!existsSync(fullPath)) continue;
+    for (const entry of entriesFromYaml(readFileSync(fullPath, "utf8"))) {
+      if (entry["sensitivity"] === "restricted_pii") continue;
+      const chunkRaw = entry["chunkId"] ?? entry["chunk_id"] ?? entry["id"];
+      const chunkId = typeof chunkRaw === "string" ? chunkRaw.trim() : "";
+      if (!chunkId) continue;
+      const aliases = Array.isArray(entry["aliases"])
+        ? entry["aliases"]
+            .filter((value): value is string => typeof value === "string")
+            .map((value) => value.trim())
+            .filter((value) => value.length > 0)
+        : [];
+      if (aliases.length > 0) {
+        map.set(chunkId, aliases);
+      }
+    }
+  }
+  if (semanticDir === DEFAULT_SEMANTIC_DIR) {
+    cachedChunkAliases = map;
+  }
+  return map;
+}
+
 export function resetSemanticCatalogCacheForTests(): void {
   cachedCatalog = null;
   cachedAliases = null;
+  cachedChunkAliases = null;
   cachedJoinEdges = null;
   cachedJoinRules = null;
 }

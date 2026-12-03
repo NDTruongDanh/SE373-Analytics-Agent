@@ -230,4 +230,40 @@ describe("answer artifacts on the SSE boundary", () => {
     expect(completionArtifacts(oversizedPreview)?.previewWithheld).toBe(true);
     expect(vizPayload(oversizedPreview)).toBeNull();
   });
+
+  it("extracts verified citations for definition_lookup states where sql is null", () => {
+    const defState = {
+      ...state,
+      sql: null,
+      tablesUsed: [],
+      resultPreview: [],
+      intent: { requestedMetrics: ["active_customers"], queryMode: "definition_lookup" },
+      semanticChunks: [
+        { chunkId: "metric:active_customers", text: "Active customers" },
+        { chunkId: "metric:new_customers", text: "New customers" },
+      ],
+      answerText:
+        "Definitions for active_customers:\n- metric:active_customers: ...\nCitations: metric:active_customers, metric:unretrieved_fake, bad id!, metric:new_customers.",
+    } as unknown as AgentState;
+
+    expect(completionArtifacts(defState)?.citations).toEqual([
+      "metric:active_customers",
+      "metric:new_customers",
+    ]);
+
+    const noLineState = {
+      ...defState,
+      answerText: "Active customers counts distinct delivered buyers.",
+    } as unknown as AgentState;
+    expect(completionArtifacts(noLineState)?.citations).toEqual([
+      "metric:active_customers",
+      "metric:new_customers",
+    ]);
+
+    const nonDefNullSql = {
+      ...defState,
+      intent: { requestedMetrics: [], queryMode: "standard_query" },
+    } as unknown as AgentState;
+    expect(completionArtifacts(nonDefNullSql)?.citations).toEqual([]);
+  });
 });

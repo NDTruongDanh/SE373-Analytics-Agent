@@ -535,6 +535,213 @@ describe("automatic join-rule graph expansion", () => {
       "join_rule:orders_items_payments",
     );
   });
+
+  it("caps evictions at topK=5, protects aliasMatched hits, and prefers evicting non-metric/column chunks", () => {
+    const fused = [
+      {
+        chunkId: "table:orders",
+        docType: "table",
+        table: "orders",
+        tables: ["orders"],
+        metricName: null,
+        content: "orders",
+        score: 0.05,
+      },
+      {
+        chunkId: "metric:aov",
+        docType: "metric",
+        table: "order_items",
+        tables: ["orders", "order_items"],
+        metricName: "aov",
+        content: "aov",
+        score: 0.04,
+      },
+      {
+        chunkId: "example:ex1",
+        docType: "example",
+        table: null,
+        tables: ["orders", "order_items", "payments"],
+        metricName: null,
+        content: "example",
+        score: 0.03,
+      },
+      {
+        chunkId: "table:payments",
+        docType: "table",
+        table: "payments",
+        tables: ["payments"],
+        metricName: null,
+        content: "payments",
+        score: 0.02,
+      },
+      {
+        chunkId: "column:reviews.score",
+        docType: "column",
+        table: "reviews",
+        tables: ["reviews"],
+        metricName: null,
+        content: "score",
+        score: 0.01,
+        aliasMatched: true,
+      },
+    ];
+    const catalog = [
+      makeCatalogRow({
+        chunk_id: "join_rule:r1",
+        doc_type: "join_rule",
+        tables: "orders,order_items,payments",
+        content: "r1",
+      }),
+      makeCatalogRow({
+        chunk_id: "join_rule:r2",
+        doc_type: "join_rule",
+        tables: "orders,payments",
+        content: "r2",
+      }),
+      makeCatalogRow({
+        chunk_id: "join_rule:r3",
+        doc_type: "join_rule",
+        tables: "orders,order_items",
+        content: "r3",
+      }),
+      makeCatalogRow({
+        chunk_id: "join_rule:r4",
+        doc_type: "join_rule",
+        tables: "orders,reviews",
+        content: "r4",
+      }),
+    ];
+    const expanded = expandJoinRules(
+      fused as never,
+      catalog,
+      5,
+      true,
+      new Map(),
+      new Set(["column:reviews.score"]),
+    );
+    const ids = expanded.map((chunk) => chunk.chunkId);
+    expect(expanded).toHaveLength(5);
+    expect(ids.filter((id) => id.startsWith("join_rule:"))).toHaveLength(1);
+    expect(ids).toContain("metric:aov");
+    expect(ids).toContain("column:reviews.score");
+    expect(ids).not.toContain("table:payments");
+  });
+
+  it("preserves metric:net_revenue on uc02-r02 shape at topK=8 when 6 join_rules match", () => {
+    const fused = [
+      {
+        chunkId: "example:net_revenue_by_region_q2_2026",
+        docType: "example",
+        table: null,
+        tables: ["orders", "order_items", "customers"],
+        metricName: null,
+        content: "ex1",
+        score: 0.06,
+      },
+      {
+        chunkId: "example:freight_share_by_seller_province",
+        docType: "example",
+        table: null,
+        tables: ["orders", "order_items", "sellers"],
+        metricName: null,
+        content: "ex2",
+        score: 0.05,
+      },
+      {
+        chunkId: "metric:net_revenue",
+        docType: "metric",
+        table: "order_items",
+        tables: ["orders", "order_items"],
+        metricName: "net_revenue",
+        content: "net revenue",
+        score: 0.04,
+        aliasMatched: true,
+      },
+      {
+        chunkId: "table:orders",
+        docType: "table",
+        table: "orders",
+        tables: ["orders"],
+        metricName: null,
+        content: "orders",
+        score: 0.03,
+      },
+      {
+        chunkId: "table:payments",
+        docType: "table",
+        table: "payments",
+        tables: ["payments"],
+        metricName: null,
+        content: "payments",
+        score: 0.025,
+      },
+      {
+        chunkId: "table:categories",
+        docType: "table",
+        table: "categories",
+        tables: ["categories"],
+        metricName: null,
+        content: "categories",
+        score: 0.02,
+      },
+      {
+        chunkId: "table:customers",
+        docType: "table",
+        table: "customers",
+        tables: ["customers"],
+        metricName: null,
+        content: "customers",
+        score: 0.015,
+      },
+      {
+        chunkId: "table:sellers",
+        docType: "table",
+        table: "sellers",
+        tables: ["sellers"],
+        metricName: null,
+        content: "sellers",
+        score: 0.01,
+      },
+    ];
+    const catalog = [
+      "join_rule:orders_items_payments",
+      "join_rule:orders_order_items",
+      "join_rule:orders_payments",
+      "join_rule:orders_customers_regions",
+      "join_rule:order_items_products_categories",
+      "join_rule:order_items_sellers_regions",
+    ].map((id, i) =>
+      makeCatalogRow({
+        chunk_id: id,
+        doc_type: "join_rule",
+        tables:
+          i === 0
+            ? "orders,order_items,payments"
+            : i === 1
+              ? "orders,order_items"
+              : i === 2
+                ? "orders,payments"
+                : i === 3
+                  ? "orders,customers"
+                  : i === 4
+                    ? "order_items,categories"
+                    : "order_items,sellers",
+        content: id,
+      }),
+    );
+    const expanded = expandJoinRules(
+      fused as never,
+      catalog,
+      8,
+      true,
+      new Map(),
+      new Set(["metric:net_revenue"]),
+    );
+    const ids = expanded.map((chunk) => chunk.chunkId);
+    expect(expanded).toHaveLength(8);
+    expect(ids).toContain("metric:net_revenue");
+    expect(ids.filter((id) => id.startsWith("join_rule:"))).toHaveLength(2);
+  });
 });
 
 describe("cross-process BM25 hot-reload", () => {

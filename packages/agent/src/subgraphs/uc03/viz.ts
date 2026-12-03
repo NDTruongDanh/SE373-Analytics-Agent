@@ -190,7 +190,12 @@ function budgetExceededUpdate(
 
 export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
   return async (state: AgentState, rt: RootRuntime): Promise<AgentUpdate> => {
-    if (state.status !== "ok" && state.status !== "no_data") return {};
+    if (
+      (state.status !== "ok" && state.status !== "no_data") ||
+      state.intent?.queryMode === "definition_lookup"
+    ) {
+      return {};
+    }
     const started = Date.now();
     const transient = deps.buffer ? undefined : takeTransientQueryBuffer(state.runId);
     const buffer: SelectorBuffer = deps.buffer

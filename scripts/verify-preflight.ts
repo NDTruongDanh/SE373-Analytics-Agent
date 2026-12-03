@@ -102,44 +102,63 @@ async function checkDatabase(): Promise<CheckResult[]> {
   if (agentRoUrl) {
     const pool = createLockPool(agentRoUrl);
     try {
-      const tablesRes = await pool.query(
-        `SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`,
-      );
-      const tableCount = Number(tablesRes.rows[0]?.["n"] ?? 0);
-      results.push({
-        name: "db:public_tables",
-        severity: "required",
-        ok: tableCount >= 8,
-        detail: `${tableCount} public tables (PRD requires >= 8)`,
-      });
+      const client = await pool.connect();
+      let broken = false;
+      try {
+        await client.query("BEGIN READ ONLY");
+        await client.query("SET LOCAL statement_timeout = '30s'");
+        // 05_row_security.sql fails closed to 0 rows on agent_ro unless app.row_scope is set in-tx.
+        await client.query(
+          "SELECT set_config('app.role', $1, true), set_config('app.row_scope', $2, true)",
+          ["admin", "*"],
+        );
 
-      const itemsRes = await pool.query(
-        `SELECT COUNT(*)::bigint AS n FROM public.order_items`,
-      );
-      const itemCount = Number(itemsRes.rows[0]?.["n"] ?? 0);
-      results.push({
-        name: "db:order_items_scale",
-        severity: "recommended",
-        ok: itemCount >= 1_000_000,
-        detail:
-          itemCount >= 1_000_000
-            ? `${itemCount.toLocaleString("en-US")} rows (full PRD scale)`
-            : `${itemCount.toLocaleString("en-US")} rows (< 1,000,000; reload full scale with pnpm data:load before final verification)`,
-      });
+        const tablesRes = await client.query(
+          `SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`,
+        );
+        const tableCount = Number(tablesRes.rows[0]?.["n"] ?? 0);
+        results.push({
+          name: "db:public_tables",
+          severity: "required",
+          ok: tableCount >= 8,
+          detail: `${tableCount} public tables (PRD requires >= 8)`,
+        });
 
-      const chunksRes = await pool.query(
-        `SELECT COUNT(*)::int AS n FROM semantic.semantic_chunks`,
-      );
-      const chunkCount = Number(chunksRes.rows[0]?.["n"] ?? 0);
-      results.push({
-        name: "db:semantic_chunks",
-        severity: "required",
-        ok: chunkCount > 0,
-        detail:
-          chunkCount > 0
-            ? `${chunkCount} indexed semantic chunks`
-            : "0 chunks; run pnpm semantic:index",
-      });
+        const itemsRes = await client.query(
+          `SELECT COUNT(*)::bigint AS n FROM public.order_items`,
+        );
+        const itemCount = Number(itemsRes.rows[0]?.["n"] ?? 0);
+        results.push({
+          name: "db:order_items_scale",
+          severity: "recommended",
+          ok: itemCount >= 1_000_000,
+          detail:
+            itemCount >= 1_000_000
+              ? `${itemCount.toLocaleString("en-US")} rows (full PRD scale)`
+              : `${itemCount.toLocaleString("en-US")} rows (< 1,000,000; reload full scale with pnpm data:load before final verification)`,
+        });
+
+        const chunksRes = await client.query(
+          `SELECT COUNT(*)::int AS n FROM semantic.semantic_chunks`,
+        );
+        const chunkCount = Number(chunksRes.rows[0]?.["n"] ?? 0);
+        results.push({
+          name: "db:semantic_chunks",
+          severity: "required",
+          ok: chunkCount > 0,
+          detail:
+            chunkCount > 0
+              ? `${chunkCount} indexed semantic chunks`
+              : "0 chunks; run pnpm semantic:index",
+        });
+      } finally {
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          broken = true;
+        }
+        client.release(broken || undefined);
+      }
     } catch (error) {
       results.push({
         name: "db:agent_ro_connection",

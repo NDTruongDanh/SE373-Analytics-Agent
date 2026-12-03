@@ -134,10 +134,14 @@ const QUOTA_EXHAUSTED_PATTERNS = [
   /exceeded (?:your|the current|the available).+quota/i,
   /usage quota/i,
   /quota (?:has been )?exhausted/i,
-  /\bbilling\b/i,
   /credit balance/i,
   /out of credits/i,
 ];
+
+const BILLING_RE = /\bbilling\b/i;
+
+const RATE_WINDOW_RE =
+  /\b(?:tokens?|requests?) per (?:minute|day)\b|\b(?:TPM|RPM|TPD|RPD)\b/i;
 
 const RATE_LIMIT_TEXT_RE =
   /(?:^\s*429(?:\b|$)|\bHTTP\s*429\b|\bstatus(?:\s+code)?\s*[:=]?\s*429\b|\b429\s+too\s+many\s+requests\b|\btoo\s+many\s+requests\b|\brate[_ -]?limit(?:ed|ing| exceeded| reached)?\b|\btokens? per minute\b|\brequests? per minute\b|\bTPM\b|\bRPM\b)/i;
@@ -397,7 +401,14 @@ export function classifyModelError(
     .filter((m): m is string => typeof m === "string")
     .join(" ");
 
-  if (code === "insufficient_quota" || QUOTA_EXHAUSTED_PATTERNS.some((re) => re.test(allMessages))) {
+  // Temporary rate-limit 429s can link to a billing page, so "billing" alone is not proof of exhausted quota.
+  const isWindowedRateLimit =
+    code === "rate_limit_exceeded" || RATE_WINDOW_RE.test(allMessages);
+  if (
+    code === "insufficient_quota" ||
+    QUOTA_EXHAUSTED_PATTERNS.some((re) => re.test(allMessages)) ||
+    (BILLING_RE.test(allMessages) && !isWindowedRateLimit)
+  ) {
     return {
       kind: "rate_limit",
       retryable: false,

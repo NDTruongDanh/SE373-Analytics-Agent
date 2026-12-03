@@ -463,4 +463,85 @@ describe("UC-02 unknown-term gate", () => {
     expect(optionalOut.status).toBeUndefined();
     expect(optionalOut.semanticRetrieveStatus).toBe("error");
   });
+
+  it("grounds multi-column reconciliation terms via column aliases and join_rule chunks while keeping unknown KPIs ungrounded", () => {
+    const chunks: GroundingChunk[] = [
+      {
+        chunkId: "metric:net_revenue",
+        docType: "metric",
+        aliasMatched: true,
+        denseScore: 0.9,
+        metricName: "net_revenue",
+        content: "Metric net_revenue (Doanh thu thuần) is total merchandise revenue in VND",
+      },
+      {
+        chunkId: "column:payments.value_vnd",
+        docType: "column",
+        aliasMatched: true,
+        denseScore: 0.82,
+        content: "Column payments.value_vnd (INTEGER, >= 0) is the payment amount in VND per payment row.",
+      },
+    ];
+    expect(
+      checkUnknownTerms(["doanh thu thuần", "tổng thanh toán"], chunks).ungrounded,
+    ).toEqual([]);
+
+    const joinChunks: GroundingChunk[] = [
+      {
+        chunkId: "column:order_items.price_vnd",
+        docType: "column",
+        aliasMatched: true,
+        denseScore: 0.85,
+        content: "Column order_items.price_vnd (INTEGER) merchandise price in VND.",
+      },
+      {
+        chunkId: "join_rule:orders_items_payments",
+        docType: "join_rule",
+        aliasMatched: true,
+        denseScore: 0.88,
+        content:
+          "Anti-fanout rule for orders + order_items + payments: SUM(price_vnd) AS items_total_vnd, SUM(value_vnd) AS payments_total_vnd.",
+      },
+    ];
+    expect(
+      checkUnknownTerms(
+        ["tổng tiền hàng (price_vnd)", "tổng tiền thanh toán (value_vnd)"],
+        joinChunks,
+      ).ungrounded,
+    ).toEqual([]);
+
+    const joinOnlyChunks: GroundingChunk[] = [
+      {
+        chunkId: "join_rule:orders_items_payments",
+        docType: "join_rule",
+        aliasMatched: true,
+        denseScore: 0.88,
+        content:
+          "Anti-fanout rule for orders + order_items + payments: SUM(price_vnd) AS items_total_vnd, SUM(value_vnd) AS payments_total_vnd.",
+      },
+    ];
+    expect(checkUnknownTerms(["NPS"], joinOnlyChunks).ungrounded).toEqual(["NPS"]);
+    expect(checkUnknownTerms(["chi phí marketing"], joinOnlyChunks).ungrounded).toEqual([
+      "chi phí marketing",
+    ]);
+    expect(checkUnknownTerms(["doanh thu thuần", "NPS"], chunks).ungrounded).toEqual(["NPS"]);
+    expect(checkUnknownTerms(["tổng tiền hàng", "NPS"], joinChunks).ungrounded).toEqual(["NPS"]);
+
+    const orderJoinChunks: GroundingChunk[] = [
+      {
+        chunkId: "join_rule:orders_order_items",
+        docType: "join_rule",
+        aliasMatched: true,
+        denseScore: 0.88,
+        content:
+          "Join rule for orders to order_items: 1 row per order item (đơn hàng và dòng đơn). Use COUNT(DISTINCT o.order_id).",
+      },
+    ];
+    expect(checkUnknownTerms(["NPS per order"], orderJoinChunks).ungrounded).toEqual([
+      "NPS per order",
+    ]);
+    expect(
+      checkUnknownTerms(["tỷ suất lợi nhuận đơn hàng"], orderJoinChunks).ungrounded,
+    ).toEqual(["tỷ suất lợi nhuận đơn hàng"]);
+  });
 });
