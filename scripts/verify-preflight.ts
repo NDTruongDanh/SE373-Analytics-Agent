@@ -107,11 +107,6 @@ async function checkDatabase(): Promise<CheckResult[]> {
       try {
         await client.query("BEGIN READ ONLY");
         await client.query("SET LOCAL statement_timeout = '30s'");
-        // 05_row_security.sql fails closed to 0 rows on agent_ro unless app.row_scope is set in-tx.
-        await client.query(
-          "SELECT set_config('app.role', $1, true), set_config('app.row_scope', $2, true)",
-          ["admin", "*"],
-        );
 
         const tablesRes = await client.query(
           `SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`,
@@ -244,24 +239,14 @@ async function main(): Promise<void> {
       "required for semantic re-indexing",
     ),
     checkEnvVar(
-      "MCP_TOKEN_SALES_SOUTH",
+      "MCP_TOKEN_APP",
       "required",
-      "role token from policies/mcp_clients.yaml",
+      "app client token from policies/mcp_clients.yaml",
     ),
     checkEnvVar(
-      "MCP_TOKEN_MARKETING",
-      "required",
-      "role token from policies/mcp_clients.yaml",
-    ),
-    checkEnvVar(
-      "MCP_TOKEN_HR",
-      "required",
-      "role token from policies/mcp_clients.yaml",
-    ),
-    checkEnvVar(
-      "MCP_TOKEN_ADMIN",
-      "required",
-      "role token from policies/mcp_clients.yaml",
+      "MCP_TOKEN_EVAL_SENSITIVE",
+      "recommended",
+      "required for pnpm eval --uc uc09 data:sensitive test",
     ),
     checkEnvVar(
       "MCP_TOKEN_EVAL_SCOPE",

@@ -1,4 +1,4 @@
-import { Input, ListBlock, ListItem, Tag } from "@openuidev/react-ui";
+import { Input, ListBlock, ListItem } from "@openuidev/react-ui";
 import {
   Activity,
   BellRing,
@@ -8,7 +8,6 @@ import {
   Plus,
   ShieldCheck,
   Sparkles,
-  UserCheck,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
@@ -19,10 +18,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
-
-export interface CommandMenuProps {
-  personaSwitchDisabled: boolean;
-}
 
 const ROUTE_COMMANDS = [
   { id: "route-chat", to: "/", title: "Trợ lý phân tích", subtitle: "Hỏi dữ liệu bằng ngôn ngữ tự nhiên", icon: MessageSquare },
@@ -39,15 +34,12 @@ const STARTER_PROMPTS = [
   "Top 5 danh mục sản phẩm có tỷ lệ hoàn trả cao nhất?",
 ];
 
-export function CommandMenu({ personaSwitchDisabled }: CommandMenuProps) {
+export function CommandMenu() {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const {
     commandMenuOpen,
     setCommandMenuOpen,
-    persona,
-    setPersona,
-    personas,
     threads,
     selectThread,
     startNewChat,
@@ -92,18 +84,6 @@ export function CommandMenu({ personaSwitchDisabled }: CommandMenuProps) {
     [normalized, threads],
   );
 
-  const filteredPersonas = useMemo(
-    () =>
-      personas.filter(
-        (item) =>
-          !normalized ||
-          item.label.toLowerCase().includes(normalized) ||
-          item.scopeNote.toLowerCase().includes(normalized) ||
-          item.value.toLowerCase().includes(normalized),
-      ),
-    [normalized, personas],
-  );
-
   const filteredPrompts = useMemo(
     () =>
       STARTER_PROMPTS.filter(
@@ -118,7 +98,6 @@ export function CommandMenu({ personaSwitchDisabled }: CommandMenuProps) {
     showNewChat ||
     filteredRoutes.length > 0 ||
     filteredThreads.length > 0 ||
-    filteredPersonas.length > 0 ||
     filteredPrompts.length > 0;
 
   return (
@@ -129,7 +108,7 @@ export function CommandMenu({ personaSwitchDisabled }: CommandMenuProps) {
             Bảng lệnh nhanh
           </DialogTitle>
           <DialogDescription className="text-xs text-muted-foreground">
-            Chuyển trang, mở cuộc hội thoại, đổi vai trò hoặc chọn câu hỏi mẫu.
+            Chuyển trang, mở cuộc hội thoại hoặc chọn câu hỏi mẫu.
           </DialogDescription>
           <div className="mt-3">
             <Input
@@ -137,7 +116,7 @@ export function CommandMenu({ personaSwitchDisabled }: CommandMenuProps) {
               size="small"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Tìm trang, cuộc hội thoại, vai trò hoặc câu hỏi..."
+              placeholder="Tìm trang, cuộc hội thoại hoặc câu hỏi..."
               aria-label="Tìm kiếm nhanh"
             />
           </div>
@@ -152,7 +131,7 @@ export function CommandMenu({ personaSwitchDisabled }: CommandMenuProps) {
               <ListBlock variant="icon" size="small">
                 <ListItem
                   title="Cuộc hội thoại mới"
-                  subtitle="Bắt đầu phiên phân tích mới cho vai trò hiện tại"
+                  subtitle="Bắt đầu phiên phân tích mới"
                   icon={<Plus className="size-4 text-primary" aria-hidden="true" />}
                   onClick={() => {
                     startNewChat();
@@ -205,41 +184,6 @@ export function CommandMenu({ personaSwitchDisabled }: CommandMenuProps) {
                       selectThread(thread.id);
                       setCommandMenuOpen(false);
                       navigate("/");
-                    }}
-                  />
-                ))}
-              </ListBlock>
-            </div>
-          )}
-
-          {filteredPersonas.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Chuyển vai trò
-                </span>
-                {personaSwitchDisabled && (
-                  <Tag text="Đang xử lý" size="sm" variant="warning" />
-                )}
-              </div>
-              <ListBlock variant="icon" size="small">
-                {filteredPersonas.map((option) => (
-                  <ListItem
-                    key={option.value}
-                    title={
-                      <span className="flex items-center gap-2">
-                        <span>{option.label}</span>
-                        {option.value === persona && (
-                          <Tag text="Đang chọn" size="sm" variant="info" />
-                        )}
-                      </span>
-                    }
-                    subtitle={option.scopeNote}
-                    icon={<UserCheck className="size-4" aria-hidden="true" />}
-                    onClick={() => {
-                      if (personaSwitchDisabled) return;
-                      setPersona(option.value);
-                      setCommandMenuOpen(false);
                     }}
                   />
                 ))}

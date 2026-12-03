@@ -20,7 +20,6 @@ function makeEmitter() {
     runId: "run-spans-1",
     threadId: "thread-spans-1",
     userId: "user-spans-1",
-    role: "sales_south",
     tracesDir,
   });
   const readEvents = (): Record<string, unknown>[] =>
@@ -136,7 +135,7 @@ describe("span emitter", () => {
     });
   });
 
-  it("carries usage, cost, and RBAC fields in llm_call and tool_call payloads", () => {
+  it("carries usage, cost, and masking fields in llm_call and tool_call payloads", () => {
     const { emit, readEvents } = makeEmitter();
     emit.emitLlmCall("propose", {
       model: "openai/gpt-oss-120b",
@@ -151,7 +150,6 @@ describe("span emitter", () => {
       rowCount: 2,
       columns: ["status", "n"],
       maskedColumns: ["customers.phone"],
-      rowScopeApplied: [{ table: "sellers", column: "region_group" }],
       attempt: 1,
     });
     const events = readEvents();
@@ -169,7 +167,6 @@ describe("span emitter", () => {
       rowCount: 2,
       columns: ["status", "n"],
       maskedColumns: ["customers.phone"],
-      rowScopeApplied: [{ table: "sellers", column: "region_group" }],
     });
   });
 

@@ -118,7 +118,6 @@ export function createRunsRouter(ctx: AppContext): Router {
             runId,
             threadId: stored.threadId,
             userId: stored.userId,
-            role: stored.roleScope,
             route: savedRoute === RCA_ROUTE ? RCA_ROUTE : TEXT_TO_SQL_ROUTE,
             maskedColumns: [],
           })

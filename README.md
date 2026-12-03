@@ -2,15 +2,15 @@
 
 AI analytics agent for a fictional Vietnamese business. Users ask questions in Vietnamese/English; the agent looks up the semantic dictionary, generates `SELECT`/`WITH`, self-repairs on error, then returns tables, charts, and cited insights.
 
-Mental model: **LLM proposes, harness disposes.** Policy, SQL validation, RBAC/masking, verification, and audit live in TypeScript code, not prompts. See `docs/architecture.md` (layers) and `docs/prd.md` (requirements).
+Mental model: **LLM proposes, harness disposes.** Policy, SQL validation, sensitive-column masking, verification, and audit live in TypeScript code, not prompts. See `docs/architecture.md` (layers) and `docs/prd.md` (requirements).
 
 Stack: TypeScript, LangGraph.js, MCP (`db-tools` gateway), Postgres 16 + pgvector, React + Vite.
 
 - `apps/api` — HTTP/SSE host, mints `runId`/`threadId`, persists to `harness_state`.
-- `apps/web` — chat UI, SQL drawer, charts, role switcher.
+- `apps/web` — chat UI, SQL drawer, charts, dictionary, alerts, approvals & trace inspector.
 - `packages/agent` — graph + `ValidatedQueryExecutor`; no direct DB imports.
 - `packages/mcp-server` — sole DB caller (`agent_ro`); auth → scope → zod → sqlGuard → AccessPolicy → read-only executor → PII scan → audit.
-- `packages/contracts` — shared Zod schemas. `packages/access-policy` — pure RBAC/masking. `packages/data` — Olist loader.
+- `packages/contracts` — shared Zod schemas. `packages/access-policy` — pure column-scope policy & PII masking. `packages/data` — Olist loader.
 
 ## Prerequisites
 

@@ -9,19 +9,10 @@ const ScopeSchema = z.enum(["schema:read", "data:read", "data:sensitive"]);
 
 export type McpScope = z.infer<typeof ScopeSchema>;
 
-const RowScopeSchema = z.strictObject({
-  column: z.string().min(1),
-  value: z.string().min(1),
-});
-
-export type McpRowScope = z.infer<typeof RowScopeSchema>;
-
 const McpClientSchema = z.strictObject({
   clientId: z.string().min(1),
-  role: z.string().min(1),
   tokenEnv: z.string().min(1).regex(/^[A-Z][A-Z0-9_]*$/),
   scopes: z.array(ScopeSchema).min(1),
-  rowScope: RowScopeSchema.optional(),
   // Eval-only clients load only when EVAL_CLIENTS_ENV === "1"; otherwise dropped at boot (fail-closed).
   evalOnly: z.boolean().optional(),
 });
@@ -53,9 +44,7 @@ export type McpClients = z.infer<typeof McpClientsSchema>;
 
 export interface ResolvedClient {
   clientId: string;
-  role: string;
   scopes: McpScope[];
-  rowScope: McpRowScope | null;
   token: string;
 }
 
@@ -94,9 +83,7 @@ export function resolveClientTokens(
     }
     return {
       clientId: client.clientId,
-      role: client.role,
       scopes: [...client.scopes],
-      rowScope: client.rowScope ?? null,
       token,
     };
   });

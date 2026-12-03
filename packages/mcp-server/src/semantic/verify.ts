@@ -3,7 +3,6 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import { parse as parseYaml } from "yaml";
-import { UNSCOPED_ROW_SCOPE } from "../executor.js";
 import {
   chunkMarkdown,
   chunkYaml,
@@ -626,7 +625,6 @@ export async function verifySemanticIndexed(
 
 async function withReadOnlyTx<T>(
   pool: VerifySemanticPool,
-  setRlsContext: boolean,
   fn: (client: VerifySemanticClient) => Promise<T>,
 ): Promise<T> {
   const client = await pool.connect();
@@ -634,13 +632,6 @@ async function withReadOnlyTx<T>(
   try {
     await client.query("BEGIN READ ONLY");
     await client.query("SET LOCAL statement_timeout = '30s'");
-    if (setRlsContext) {
-      // 05_row_security.sql fails closed to 0 rows on agent_ro unless app.row_scope is set in-tx.
-      await client.query(
-        "SELECT set_config('app.role', $1, true), set_config('app.row_scope', $2, true)",
-        ["admin", UNSCOPED_ROW_SCOPE],
-      );
-    }
     return await fn(client);
   } finally {
     try {
@@ -656,14 +647,14 @@ export async function verifySemanticIndexedWithPool(
   pool: VerifySemanticPool,
   options: VerifyOptions = {},
 ): Promise<SemanticIndexVerifyReport> {
-  return withReadOnlyTx(pool, false, (client) => verifySemanticIndexed(client, options));
+  return withReadOnlyTx(pool, (client) => verifySemanticIndexed(client, options));
 }
 
 export async function verifySemanticCorpusWithPool(
   pool: VerifySemanticPool,
   options: VerifyOptions = {},
 ): Promise<SemanticVerifyReport> {
-  return withReadOnlyTx(pool, true, (client) => verifySemanticCorpus(client, options));
+  return withReadOnlyTx(pool, (client) => verifySemanticCorpus(client, options));
 }
 
 export async function runCli(): Promise<void> {

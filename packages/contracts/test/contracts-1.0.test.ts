@@ -60,9 +60,9 @@ function validAnswer(status = "ok") {
   };
 }
 
-describe("contracts 1.3.0", () => {
-  it("adds bounded AnalysisState without changing the contracts version", () => {
-    expect(CONTRACTS_VERSION).toBe("1.3.0");
+describe("contracts 2.0.0", () => {
+  it("supports bounded AnalysisState", () => {
+    expect(CONTRACTS_VERSION).toBe("2.0.0");
     expect(IntentFilterSchema.parse({ field: "region", operator: "=", value: "Nam" }).value).toBe("Nam");
     const parsed = AnalysisStateSchema.parse({
       metric: "net_revenue", timeRange: null, lastSqlHash: "a".repeat(64),
@@ -71,8 +71,8 @@ describe("contracts 1.3.0", () => {
     expect(AnalysisStateSchema.safeParse({ ...parsed, lastSqlHash: "not-a-hash" }).success).toBe(false);
     expect(AnalysisStateSchema.safeParse({ ...parsed, dimensions: new Array(11).fill("channel") }).success).toBe(false);
   });
-  it("freezes CONTRACTS_VERSION at 1.3.0 with 12 codes", () => {
-    expect(CONTRACTS_VERSION).toBe("1.3.0");
+  it("freezes CONTRACTS_VERSION at 2.0.0 with 12 codes", () => {
+    expect(CONTRACTS_VERSION).toBe("2.0.0");
     expect(ErrorCodes).toHaveLength(12);
     expect(ErrorCodes).toContain("SQL_EXECUTION_ERROR");
   });

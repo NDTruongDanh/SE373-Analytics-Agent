@@ -24,13 +24,6 @@ import {
 
 export type InspectorTab = "sql" | "data" | "chart" | "sources";
 
-export interface PersonaOption {
-  value: "sales_south" | "marketing" | "hr" | "data_admin";
-  label: string;
-  shortLabel: string;
-  scopeNote: string;
-}
-
 export interface InspectorPayload {
   turnId: string;
   title: string;
@@ -58,7 +51,6 @@ export interface InspectorPayload {
 export interface SessionTraceEntry {
   runId: string;
   threadId?: string;
-  persona: string;
   question: string;
   status: "streaming" | "waiting" | "completed" | "failed";
   startedAt: string;
@@ -76,13 +68,11 @@ export interface PendingApprovalSummary {
   checkpointId?: string;
   kind: "plan" | "clarification";
   question: string;
-  persona: string;
   createdAt: string;
 }
 
 export interface SavedThreadSummary {
   id: string;
-  persona: string;
   title: string;
   updatedAt: string;
   messageCount: number;
@@ -90,9 +80,6 @@ export interface SavedThreadSummary {
 }
 
 export interface WorkspaceContextValue {
-  persona: string;
-  setPersona: (next: string) => void;
-  personas: readonly PersonaOption[];
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
   mobileNavOpen: boolean;
@@ -129,48 +116,17 @@ export interface WorkspaceContextValue {
   apiHealthy: boolean | null;
 }
 
-export const PERSONA_OPTIONS: readonly PersonaOption[] = [
-  {
-    value: "sales_south",
-    label: "Kinh doanh miền Nam",
-    shortLabel: "Miền Nam",
-    scopeNote: "Phạm vi dữ liệu: khu vực Miền Nam",
-  },
-  {
-    value: "marketing",
-    label: "Marketing",
-    shortLabel: "Marketing",
-    scopeNote: "Chiến dịch, kênh bán hàng và tỷ lệ chuyển đổi",
-  },
-  {
-    value: "hr",
-    label: "Nhân sự",
-    shortLabel: "Nhân sự",
-    scopeNote: "Báo cáo nhân sự đã ẩn thông tin cá nhân",
-  },
-  {
-    value: "data_admin",
-    label: "Quản trị dữ liệu",
-    shortLabel: "Quản trị",
-    scopeNote: "Toàn quyền truy vấn và đồng bộ semantic layer",
-  },
-];
-
 const MAX_SESSION_TRACES = 50;
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export interface WorkspaceProviderProps {
-  persona: string;
-  onPersonaChange: (next: string) => void;
   onSelectThread?: (id: string, history: unknown[] | null) => void;
   onStartNewChat?: () => void;
   children: ReactNode;
 }
 
 export function WorkspaceProvider({
-  persona,
-  onPersonaChange,
   onSelectThread,
   onStartNewChat,
   children,
@@ -237,18 +193,6 @@ export function WorkspaceProvider({
     setSidePanelOpen(false);
   }, []);
 
-  const setPersona = useCallback(
-    (next: string) => {
-      if (next === persona) return;
-      onPersonaChange(next);
-      setActiveThreadKey(createThreadId());
-      setSidePanelOpen(false);
-      setInspectorPayload(null);
-      setPendingApproval(null);
-    },
-    [onPersonaChange, persona],
-  );
-
   const loadThreadHistory = useCallback(
     (id: string): unknown[] | null => {
       const record = storedThreads.find((item) => item.id === id);
@@ -309,14 +253,13 @@ export function WorkspaceProvider({
       setStoredThreads((prev) => {
         const next = upsertStoredThread(prev, {
           id: activeThreadKey,
-          persona,
           ...meta,
         });
         saveStoredThreads(next);
         return next;
       });
     },
-    [activeThreadKey, persona],
+    [activeThreadKey],
   );
 
   const upsertSessionTrace = useCallback((entry: SessionTraceEntry) => {
@@ -332,15 +275,12 @@ export function WorkspaceProvider({
   }, []);
 
   const threads = useMemo(
-    () => toThreadSummaries(storedThreads, persona),
-    [storedThreads, persona],
+    () => toThreadSummaries(storedThreads),
+    [storedThreads],
   );
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
-      persona,
-      setPersona,
-      personas: PERSONA_OPTIONS,
       sidebarCollapsed,
       toggleSidebar,
       mobileNavOpen,
@@ -372,8 +312,6 @@ export function WorkspaceProvider({
       apiHealthy,
     }),
     [
-      persona,
-      setPersona,
       sidebarCollapsed,
       toggleSidebar,
       mobileNavOpen,

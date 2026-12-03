@@ -40,10 +40,7 @@ describe("buildApp /api/ask", () => {
   let apiServer: { close: (cb?: () => void) => void } | null = null;
 
   const stubEnv = {
-    MCP_TOKEN_SALES_SOUTH: "stub-sales",
-    MCP_TOKEN_MARKETING: "stub-marketing",
-    MCP_TOKEN_HR: "stub-hr",
-    MCP_TOKEN_ADMIN: "stub-admin",
+    MCP_TOKEN_APP: "stub-app",
   } as unknown as NodeJS.ProcessEnv;
 
   function readBody(req: IncomingMessage): Promise<unknown> {
@@ -68,7 +65,7 @@ describe("buildApp /api/ask", () => {
         return;
       }
       if (req.url === "/reindex") {
-        if (req.headers.authorization === "Bearer stub-admin") {
+        if (req.headers.authorization === "Bearer stub-app") {
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify({ added: 1, updated: 2, skipped: 15, deleted: 0 }));
         } else {
@@ -178,7 +175,6 @@ describe("buildApp /api/ask", () => {
 
     const askRes = await ask({
       question: "How many orders per status?",
-      persona: "sales_south",
     });
     expect(askRes.status).toBe(200);
     expect(askRes.headers.get("content-security-policy")).toBe(
@@ -186,16 +182,8 @@ describe("buildApp /api/ask", () => {
     );
   });
 
-  it("fails closed on unknown personas with no default role", async () => {
-    for (const persona of ["root", "admin", "default", ""]) {
-      const out = await ask({ question: "q", persona });
-      expect(out.status).toBe(400);
-      expect(out.json).toMatchObject({ code: "INVALID_PARAMS" });
-    }
-  });
-
   it("rejects malformed client threadIds", async () => {
-    const out = await ask({ question: "q", persona: "sales_south", threadId: "nope" });
+    const out = await ask({ question: "q", threadId: "nope" });
     expect(out.status).toBe(400);
     expect(out.json).toMatchObject({ code: "INVALID_PARAMS" });
   });
@@ -213,7 +201,7 @@ describe("buildApp /api/ask", () => {
     try {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "q", persona: "sales_south" }), signal: AbortSignal.timeout(5000),
+        body: JSON.stringify({ question: "q" }), signal: AbortSignal.timeout(5000),
       });
       const reader = response.body!.getReader();
       const first = await reader.read();
@@ -274,7 +262,7 @@ describe("buildApp /api/ask", () => {
     const ask = async (threadId?: string) => {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "q", persona: "sales_south", ...(threadId ? { threadId } : {}) }),
+        body: JSON.stringify({ question: "q", ...(threadId ? { threadId } : {}) }),
       });
       return parseSse(await response.text());
     };
@@ -308,7 +296,7 @@ describe("buildApp /api/ask", () => {
     try {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "How many orders do we have per status?", persona: "sales_south", ucId: "root-cause-analysis" }),
+        body: JSON.stringify({ question: "How many orders do we have per status?", ucId: "root-cause-analysis" }),
       });
       expect(response.status).toBe(200);
       const blocks = parseSse(await response.text());
@@ -340,7 +328,7 @@ describe("buildApp /api/ask", () => {
     try {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "q", persona: "sales_south" }), signal: AbortSignal.timeout(5000),
+        body: JSON.stringify({ question: "q" }), signal: AbortSignal.timeout(5000),
       });
       const reader = response.body!.getReader();
       let streamed = "";
@@ -396,7 +384,7 @@ describe("buildApp /api/ask", () => {
     try {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "How many orders do we have per status?", persona: "sales_south" }),
+        body: JSON.stringify({ question: "How many orders do we have per status?" }),
       });
       expect(response.status).toBe(200);
       expect(response.headers.get("x-run-id")).toMatch(/^[0-9a-f-]{36}$/);
@@ -422,7 +410,7 @@ describe("buildApp /api/ask", () => {
       expect(runId).toMatch(/^[0-9a-f-]{36}$/);
       expect(response.headers.get("x-run-id")).toBe(runId);
       const threadId = [...threadIds][0] as string;
-      expect(threadId.startsWith(`chat:sales_south:${runId}`)).toBe(true);
+      expect(threadId.startsWith(`chat:analytics_app:${runId}`)).toBe(true);
       const completed = blocks[blocks.length - 1].data["data"] as {
         status: string;
         answerText: string;
@@ -445,13 +433,12 @@ describe("buildApp /api/ask", () => {
   it("honours a well-formed client threadId", async () => {
     const out = await ask({
       question: "How many orders do we have per status?",
-      persona: "marketing",
-      threadId: "chat:marketing:session-9",
+      threadId: "chat:analytics_app:session-9",
     });
     expect(out.status).toBe(200);
     const blocks = parseSse(out.text);
     expect(new Set(blocks.map((b) => b.data["threadId"] as string))).toEqual(
-      new Set(["chat:marketing:session-9"]),
+      new Set(["chat:analytics_app:session-9"]),
     );
   });
 
@@ -473,7 +460,7 @@ describe("buildApp /api/ask", () => {
     try {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "How many orders do we have per status?", persona: "hr" }),
+        body: JSON.stringify({ question: "How many orders do we have per status?" }),
       });
       expect(response.status).toBe(200);
       const text = await response.text();
@@ -486,7 +473,7 @@ describe("buildApp /api/ask", () => {
       const sqlEvent = blocks.find((block) => block.event === "sql_generated" && (block.data["data"] as Record<string, unknown>)?.["phase"] === "display");
       expect(sqlEvent?.data["data"]).toMatchObject({ sql: proposalSql });
       expect(blocks.findIndex((block) => block === sqlEvent)).toBeGreaterThan(blocks.findIndex((block) => block.event === "query_running"));
-      expect(text).not.toContain("stub-hr");
+      expect(text).not.toContain("stub-app");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
@@ -511,27 +498,8 @@ describe("buildApp /api/ask", () => {
     return { status: res.status, json };
   }
 
-  it("rejects missing or unknown persona with 400", async () => {
-    const missing = await reindexCall({});
-    expect(missing.status).toBe(400);
-    expect(missing.json).toMatchObject({ code: "INVALID_PARAMS" });
-    for (const persona of ["root", "admin", "default", ""]) {
-      const out = await reindexCall({ persona });
-      expect(out.status).toBe(400);
-      expect(out.json).toMatchObject({ code: "INVALID_PARAMS" });
-    }
-  });
-
-  it("rejects non-data_admin personas with 403", async () => {
-    for (const persona of ["sales_south", "marketing", "hr"]) {
-      const out = await reindexCall({ persona });
-      expect(out.status).toBe(403);
-      expect(out.json).toMatchObject({ code: "SCOPE_DENIED" });
-    }
-  });
-
-  it("succeeds for data_admin with reindex counts", async () => {
-    const out = await reindexCall({ persona: "data_admin" });
+  it("succeeds on reindex without persona and returns reindex counts", async () => {
+    const out = await reindexCall({});
     expect(out.status).toBe(200);
     expect(out.json).toMatchObject({ added: 1, updated: 2, skipped: 15, deleted: 0 });
   });
@@ -643,7 +611,6 @@ describe("buildApp /api/ask", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           question: "Doanh thu thuần tháng 8?",
-          persona: "sales_south",
         }),
       });
       expect(res.status).toBe(200);
@@ -706,7 +673,7 @@ describe("buildApp /api/ask", () => {
       const response = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "How many orders?", persona: "sales_south" }),
+        body: JSON.stringify({ question: "How many orders?" }),
       });
       const blocks = parseSse(await response.text());
       const failed = blocks.find((b) => b.event === "failed");
@@ -787,7 +754,6 @@ describe("buildApp /api/ask", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           question: "List customer names",
-          persona: "sales_south",
         }),
       });
       const raw = await response.text();
@@ -860,7 +826,6 @@ describe("buildApp /api/ask", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           question: "Số đơn theo kênh bán",
-          persona: "sales_south",
         }),
       });
       const askBlocks = parseSse(await askRes.text());
@@ -957,7 +922,7 @@ describe("buildApp /api/ask", () => {
       const firstRes = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "Doanh thu thuần tháng 9 miền Nam?", persona: "sales_south" }),
+        body: JSON.stringify({ question: "Doanh thu thuần tháng 9 miền Nam?" }),
       });
       expect(firstRes.status).toBe(200);
       const firstBlocks = parseSse(await firstRes.text());
@@ -985,7 +950,7 @@ describe("buildApp /api/ask", () => {
       const secondRes = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "Còn quý trước thì sao?", persona: "sales_south", threadId }),
+        body: JSON.stringify({ question: "Còn quý trước thì sao?", threadId }),
       });
       expect(secondRes.status).toBe(200);
       const secondBlocks = parseSse(await secondRes.text());
@@ -1005,12 +970,12 @@ describe("buildApp /api/ask", () => {
       expect(values2?.["semanticChunks"]).toEqual([]);
       expect(values2?.["turnHistory"]).toHaveLength(2);
 
-      const crossUser = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
+      const wrongThread = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "Còn quý trước?", persona: "marketing", threadId }),
+        body: JSON.stringify({ question: "Còn quý trước?", threadId: "chat:other:session-1" }),
       });
-      expect(crossUser.status).toBe(400);
+      expect(wrongThread.status).toBe(400);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

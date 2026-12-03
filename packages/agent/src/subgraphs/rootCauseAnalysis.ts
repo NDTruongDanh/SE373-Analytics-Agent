@@ -841,7 +841,6 @@ export function createRuntimeMcpCaller(config: TracerRunConfig): McpToolCaller {
       const toolArgs = { ...args };
       delete toolArgs.runId;
       delete toolArgs.userId;
-      delete toolArgs.roleScope;
       const result = await callMcpTool(config, tool, toolArgs);
       if (result.isError) throw asMcpFailure(tool, result.text);
       try {
@@ -3043,16 +3042,13 @@ export function synthesizeReport(plan: AnalysisPlan): RootCauseAnswer {
 function readRunContext(rt?: RootRuntime): {
   identity: ExecutorPrincipal;
   transport: TracerRunConfig | null;
-  rowScope: unknown;
 } {
   const raw = rt as unknown as Record<string, unknown> | undefined;
   const cfg = ((rt?.config?.configurable ?? raw?.configurable ?? {}) as Record<string, unknown>);
   const pick = (k: string): string => (typeof cfg[k] === "string" ? (cfg[k] as string) : "");
   const runId = pick("runId") || "run_rca_default";
   const userId = pick("userId") || "user_default";
-  const roleScope = pick("roleScope") || "sales_south";
-  const rowScope = Object.hasOwn(cfg, "rowScope") ? cfg["rowScope"] : undefined;
-  const identity: ExecutorPrincipal = { runId, userId, roleScope };
+  const identity: ExecutorPrincipal = { runId, userId };
 
   const mcpUrl = pick("mcpUrl");
   const token = pick("token");
@@ -3063,13 +3059,11 @@ function readRunContext(rt?: RootRuntime): {
           token,
           runId,
           userId,
-          roleScope,
-          ...(rowScope !== undefined ? { rowScope: rowScope as TracerRunConfig["rowScope"] } : {}),
           callbacks: rt?.config?.callbacks,
         }
       : null;
 
-  return { identity, transport, rowScope };
+  return { identity, transport };
 }
 
 export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
@@ -3152,7 +3146,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       return budgetTripUpdate(new RcaBudgetExceededError(initialCheck.reason));
     }
 
-    const { identity, transport, rowScope } = readRunContext(rt);
+    const { identity, transport } = readRunContext(rt);
     const principal = identity;
 
     const skillLoader = deps.loadSkill ?? loadSkill;
@@ -3195,8 +3189,6 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                     analysisPlan: state.analysisPlan,
                   },
                   semanticChunks: state.semanticChunks,
-                  role: identity.roleScope,
-                  rowScope,
                 }),
               }) as unknown as IntentModelLike)
             : undefined);
@@ -3305,8 +3297,6 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                 analysisPlan: state.analysisPlan,
               },
               semanticChunks: state.semanticChunks,
-              role: identity.roleScope,
-              rowScope,
             }),
           }) as unknown as ChatModelLike),
           mcp: guardedMcp,

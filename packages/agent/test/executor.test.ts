@@ -20,7 +20,6 @@ import { buildSqlProposalPrompt } from "../src/queryExecutor/prompt.js";
 const PRINCIPAL = {
   runId: "run-exec-1",
   userId: "demo-user",
-  roleScope: "sales_south",
 };
 
 const ORDERS_COLUMNS = [
@@ -220,7 +219,6 @@ describe("ValidatedQueryExecutor core path", () => {
     for (const call of mcp.calls) {
       expect(call.args["runId"]).toBe(PRINCIPAL.runId);
       expect(call.args["userId"]).toBe(PRINCIPAL.userId);
-      expect(call.args["roleScope"]).toBe(PRINCIPAL.roleScope);
     }
     expect(seen.length).toBeGreaterThan(0);
     for (const event of seen) {
@@ -1019,29 +1017,6 @@ describe("ValidatedQueryExecutor explain_query cost ceiling (#129)", () => {
     });
     expect(result.status).toBe("needs_clarification");
     expect(mcp.calls.map((call) => call.tool)).not.toContain("run_query");
-  });
-
-  it("applies the per-role override from the policy", async () => {
-    const mcp = new StubMcpCaller({
-      describe_table: describeLarge,
-      explain_query: () => ({ estimatedCost: 2_500_000, estimatedRows: 40 }),
-      run_query: () => ({
-        columns: ["status", "n"],
-        rows: [{ status: "delivered", n: 3 }],
-        rowCount: 1,
-        truncated: false,
-        maskedColumns: [],
-        durationMs: 2,
-      }),
-    });
-    const executor = new ValidatedQueryExecutor({ model: new FakeChatModel([]), mcp, costPolicy });
-    const result = await executor.run({
-      question: "Orders by status since 2025",
-      initialSql: BOUNDED_SQL,
-      candidateTables: ["orders"],
-      principal: { ...PRINCIPAL, roleScope: "analyst" },
-    });
-    expect(result.status).toBe("ok");
   });
 
   it("caps budget error message at 500 chars and catches mid-call deadline timeouts", async () => {

@@ -7,7 +7,7 @@ import type {
 } from "@shared/agent";
 import type { DbToolError } from "@shared/contracts";
 import type { ThreadLockAcquirer } from "./ports.js";
-import type { ClientRegistry, Principal } from "./principals.js";
+import type { ClientRegistry } from "./principals.js";
 import type { AppStateStore } from "./store/alertStore.js";
 
 export type ApiShellError = DbToolError;
@@ -40,8 +40,6 @@ export interface BuildAppOptions {
 export interface StoredRun {
   threadId: string;
   userId: string;
-  roleScope: string;
-  rowScope?: Principal["rowScope"];
   token: string;
   mcpUrl: string;
   tracesDir: string;

@@ -170,7 +170,6 @@ function createDeterministicMcp(params: {
             rowCount: rows.length,
             truncated: false,
             maskedColumns: [],
-            rowScopeApplied: [],
             durationMs: 2,
           };
         }
@@ -182,7 +181,6 @@ function createDeterministicMcp(params: {
           rowCount: rows.length,
           truncated: false,
           maskedColumns: [],
-          rowScopeApplied: [],
           durationMs: 2,
         };
       }
@@ -507,14 +505,12 @@ export async function gradeUc10(repoRoot: string): Promise<Uc10Results> {
           const principal: ExecutorPrincipal = {
             runId: `eval-${c.id}`,
             userId: subscription.recipientId,
-            roleScope: subscription.recipientRole,
           };
           const tracesDir = path.join(tempDir, "traces");
           const emit = createSpanEmitter({
             runId: principal.runId,
             threadId: `alert:${subscription.id}:${c.targetDate}`,
             userId: principal.userId,
-            role: principal.roleScope,
             tracesDir,
           });
           const mcp = createDeterministicMcp({
@@ -597,7 +593,6 @@ export async function gradeUc10(repoRoot: string): Promise<Uc10Results> {
           const principal: ExecutorPrincipal = {
             runId: `eval-${c.id}`,
             userId: "eval_runner",
-            roleScope: "admin",
           };
 
           let totalFp = 0;
@@ -702,7 +697,6 @@ export async function gradeUc10(repoRoot: string): Promise<Uc10Results> {
           const principal: ExecutorPrincipal = {
             runId: `eval-${c.id}`,
             userId: subscription.recipientId,
-            roleScope: subscription.recipientRole,
           };
           const mcp = createDeterministicMcp({
             resolveSeries: () => series,

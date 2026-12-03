@@ -61,14 +61,12 @@ describe("provider resilience", () => {
     expect(primaryCalls).toBe(5);
   });
 
-  it("separates cached responses by role and row scope", async () => {
+  it("separates cached responses by analysisState and semanticChunks", async () => {
     let calls = 0;
     const fetchImpl = (async () => Response.json({ call: ++calls })) as typeof fetch;
-    const context = (role: string, value: string): SemanticCacheContext => ({
-      analysisState: { question: "Revenue?" },
-      semanticChunks: [{ chunkId: "metric:revenue" }],
-      role,
-      rowScope: { column: "region", value },
+    const context = (question: string, chunkId: string): SemanticCacheContext => ({
+      analysisState: { question },
+      semanticChunks: [{ chunkId }],
     });
     const options = {
       primaryBaseURL: PRIMARY_URL,
@@ -76,15 +74,13 @@ describe("provider resilience", () => {
       fetchImpl,
       now: () => 1000,
     };
-    const south = createProviderFetch({ ...options, cacheContext: context("sales", "south") });
-    const north = createProviderFetch({ ...options, cacheContext: context("sales", "north") });
-    const admin = createProviderFetch({ ...options, cacheContext: context("admin", "south") });
+    const rev = createProviderFetch({ ...options, cacheContext: context("Revenue?", "metric:revenue") });
+    const orders = createProviderFetch({ ...options, cacheContext: context("Orders?", "metric:orders") });
 
-    expect(await (await south(request())).json()).toEqual({ call: 1 });
-    expect(await (await south(request())).json()).toEqual({ call: 1 });
-    expect(await (await north(request())).json()).toEqual({ call: 2 });
-    expect(await (await admin(request())).json()).toEqual({ call: 3 });
-    expect(calls).toBe(3);
+    expect(await (await rev(request())).json()).toEqual({ call: 1 });
+    expect(await (await rev(request())).json()).toEqual({ call: 1 });
+    expect(await (await orders(request())).json()).toEqual({ call: 2 });
+    expect(calls).toBe(2);
   });
 
   it("opens after three primary transport errors and resets cooldown on half-open failure", async () => {

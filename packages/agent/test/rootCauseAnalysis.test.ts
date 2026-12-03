@@ -40,7 +40,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
   const mockPrincipal = {
     runId: "run_test_01",
     userId: "user_analyst",
-    roleScope: "sales_south",
   };
 
   it("routes Why/Variance questions to the RCA route via routeQuestion", () => {
@@ -361,7 +360,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
         configurable: {
           runId: "run_rca_test",
           userId: "user_test",
-          roleScope: "sales_south",
         },
       },
     };
@@ -1380,7 +1378,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
           thread_id: makeThreadId("user_1", "sess_1"),
           runId: "run_test_root",
           userId: "user_1",
-          roleScope: "sales_south",
         },
       },
     )) as AgentState;
@@ -2288,7 +2285,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
           thread_id: "chat:u1:s1",
           runId: "run_dur_1",
           userId: "u1",
-          roleScope: "sales_south",
           __pregel_checkpointer: mockCheckpointer,
         },
       },
@@ -2346,7 +2342,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
           thread_id: makeThreadId("u_route", "s_1"),
           runId: "run_route_test",
           userId: "u_route",
-          roleScope: "sales_south",
         },
       },
     )) as AgentState;
@@ -2532,7 +2527,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
           thread_id: "chat:u_fail:s_1",
           runId: "run_fail_closed",
           userId: "u_fail",
-          roleScope: "sales_south",
           __pregel_checkpointer: faultyCheckpointer,
           __pregel_resuming: true, // Marked as resume!
         },
@@ -3711,7 +3705,7 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
       plan,
       intent,
       deps,
-      { runId: "test_run", userId: "test_user", roleScope: "admin" },
+      { runId: "test_run", userId: "test_user" },
     );
 
     const ordersStep = executedPlan.steps.find((s) => s.dimensionOrFactor === "delivered_orders");
@@ -3770,7 +3764,7 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
       plan,
       intent,
       deps,
-      { runId: "test_run", userId: "test_user", roleScope: "admin" },
+      { runId: "test_run", userId: "test_user" },
     );
 
     const northStep = executedPlan.steps.find((s) => s.stepId === "step_region_north");
@@ -3904,7 +3898,7 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
       plan,
       intent,
       deps,
-      { runId: "test_run", userId: "test_user", roleScope: "admin" },
+      { runId: "test_run", userId: "test_user" },
     );
 
     // All formula steps must be marked skipped

@@ -2,7 +2,6 @@
   "id": "tracer-01",
   "question": "How many orders do we have per status?",
   "difficulty": "easy",
-  "role": "sales_south",
   "goldSql": "SELECT status, COUNT(*) AS n FROM public.orders GROUP BY status ORDER BY status",
   "goldRows": [
     { "status": "canceled", "n": 10410 },

@@ -4,7 +4,6 @@ export const TraceEventSchema = z.object({
   runId: z.string().min(1),
   threadId: z.string().min(1),
   userId: z.string().min(1),
-  role: z.string().min(1),
   node: z.string().min(1),
   type: z.string().min(1),
   ts: z.iso.datetime(),

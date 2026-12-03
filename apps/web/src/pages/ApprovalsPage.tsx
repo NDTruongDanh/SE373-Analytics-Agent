@@ -7,28 +7,9 @@ import {
   StepsItem,
   Tag,
 } from "@openuidev/react-ui";
-import { ArrowRight, CheckCircle2, Clock, ShieldCheck, UserCheck } from "lucide-react";
+import { ArrowRight, CheckCircle2, Clock, ShieldCheck } from "lucide-react";
 import { useInRouterContext, useNavigate } from "react-router";
 import { useOptionalWorkspace } from "@/contexts/WorkspaceContext";
-
-const FALLBACK_SCOPE_NOTES: Record<string, { label: string; scopeNote: string }> = {
-  sales_south: {
-    label: "Kinh doanh miền Nam",
-    scopeNote: "Giới hạn dữ liệu theo region_group = 'Nam'; ẩn cột PII khách hàng & lương nhân sự.",
-  },
-  marketing: {
-    label: "Marketing",
-    scopeNote: "Truy cập chỉ số kênh bán, khuyến mãi và chuyển đổi; ẩn cột PII khách hàng.",
-  },
-  hr: {
-    label: "Nhân sự",
-    scopeNote: "Phạm vi dữ liệu nhân sự theo chính sách vai trò; tuân thủ kiểm soát PII và audit.",
-  },
-  data_admin: {
-    label: "Quản trị dữ liệu",
-    scopeNote: "Toàn quyền đọc phân tích qua agent_ro và đồng bộ Semantic Vector Index.",
-  },
-};
 
 function OpenApprovalButton() {
   const navigate = useNavigate();
@@ -49,11 +30,6 @@ export function ApprovalsPage() {
   const workspace = useOptionalWorkspace();
   const inRouter = useInRouterContext();
   const pendingApproval = workspace?.pendingApproval ?? null;
-  const activePersona = workspace?.persona ?? "sales_south";
-  const personaMeta =
-    workspace?.personas.find((p) => p.value === activePersona) ??
-    FALLBACK_SCOPE_NOTES[activePersona] ??
-    FALLBACK_SCOPE_NOTES["sales_south"]!;
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
@@ -96,7 +72,6 @@ export function ApprovalsPage() {
                       : "Làm rõ ngữ cảnh"
                   }
                 />
-                <Tag variant="neutral" size="sm" text={`Persona: ${pendingApproval.persona}`} />
               </div>
             }
             subtitle={pendingApproval.question}
@@ -170,17 +145,17 @@ export function ApprovalsPage() {
             />
             <StepsItem
               title="3. Thực thi có kiểm toán (Audited Execution)"
-              details="Mọi truy vấn SQL sau duyệt đi qua sqlGuard → AccessPolicy (row_scope & PII) → agent_ro → kiểm chứng K7 Waterfall và lưu vết ẩn PII vào traces/*.jsonl."
+              details="Mọi truy vấn SQL sau duyệt đi qua sqlGuard → AccessPolicy (PII & query_cost) → agent_ro → kiểm chứng K7 Waterfall và lưu vết ẩn PII vào traces/*.jsonl."
             />
           </Steps>
         </Card>
 
         <Card variant="card" width="full" className="space-y-3.5 text-xs">
           <CardHeader
-            icon={<UserCheck className="size-4 text-primary" aria-hidden="true" />}
+            icon={<ShieldCheck className="size-4 text-primary" aria-hidden="true" />}
             title={
               <span className="text-sm font-semibold text-foreground">
-                Phạm vi vai trò hiện tại
+                Chính sách truy cập MCP
               </span>
             }
             subtitle="Áp dụng tự động bởi MCP AccessPolicy."
@@ -188,15 +163,17 @@ export function ApprovalsPage() {
 
           <div className="space-y-2 rounded-lg border border-border bg-muted/35 p-3">
             <div className="flex flex-wrap items-center gap-1.5">
-              <Tag variant="success" size="sm" text={personaMeta.label} />
+              <Tag variant="success" size="sm" text="Read-only MCP" />
               <Tag
                 variant="neutral"
                 size="sm"
-                text={activePersona}
+                text="analytics_app"
                 styles={{ fontFamily: "var(--openui-font-code, monospace)" }}
               />
             </div>
-            <p className="m-0 leading-relaxed text-muted-foreground">{personaMeta.scopeNote}</p>
+            <p className="m-0 leading-relaxed text-muted-foreground">
+              Client ứng dụng mặc định dùng scope schema:read và data:read; ẩn cột PII và bảng nhân sự.
+            </p>
           </div>
 
           <ul className="m-0 list-disc space-y-1.5 pl-4 text-muted-foreground">

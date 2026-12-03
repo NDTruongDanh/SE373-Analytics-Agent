@@ -1,5 +1,5 @@
 import { Tag } from "@openuidev/react-ui";
-import { ArrowUp, GitCommitHorizontal, Shield, Square } from "lucide-react";
+import { ArrowUp, GitCommitHorizontal, Square } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 
@@ -8,8 +8,6 @@ export interface ChatComposerProps {
   onChange: (value: string) => void;
   onSubmit: () => void;
   onStop?: () => void;
-  persona: string;
-  personaLabel: string;
   threadId?: string | null;
   busy: boolean;
   waiting: boolean;
@@ -23,8 +21,6 @@ export function ChatComposer({
   onChange,
   onSubmit,
   onStop,
-  persona,
-  personaLabel,
   threadId,
   busy,
   waiting,
@@ -34,7 +30,6 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const [focused, setFocused] = useState(false);
   const gradientId = useId();
-  const isAdmin = persona === "data_admin";
   const disabled = busy || waiting;
   const canSubmit = value.trim().length > 0 && !disabled;
 
@@ -71,13 +66,7 @@ export function ChatComposer({
           onSubmit={handleFormSubmit}
           className={cn(
             "relative rounded-2xl bg-card shadow-xs transition-all duration-200",
-            isAdmin
-              ? focused
-                ? "ring-2 ring-amber-500/60"
-                : "ring-1 ring-amber-500/35"
-              : focused
-                ? "shadow-sm"
-                : "",
+            focused ? "shadow-sm" : "",
           )}
         >
           <svg
@@ -88,15 +77,15 @@ export function ChatComposer({
               <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
                 <stop
                   offset="0%"
-                  stopColor={isAdmin ? "#f59e0b" : focused ? "#522bff" : "currentColor"}
+                  stopColor={focused ? "#522bff" : "currentColor"}
                 />
                 <stop
                   offset="55%"
-                  stopColor={isAdmin ? "#d97706" : focused ? "#7c5cff" : "currentColor"}
+                  stopColor={focused ? "#7c5cff" : "currentColor"}
                 />
                 <stop
                   offset="100%"
-                  stopColor={isAdmin ? "#fbbf24" : focused ? "#4f46e5" : "currentColor"}
+                  stopColor={focused ? "#4f46e5" : "currentColor"}
                 />
               </linearGradient>
             </defs>
@@ -112,7 +101,7 @@ export function ChatComposer({
               strokeWidth={focused ? 1.5 : 1}
               className={cn(
                 "text-border transition-opacity duration-200",
-                focused || isAdmin ? "opacity-100" : "opacity-60",
+                focused ? "opacity-100" : "opacity-60",
               )}
             />
           </svg>
@@ -136,12 +125,6 @@ export function ChatComposer({
 
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <Tag
-                size="sm"
-                variant={isAdmin ? "warning" : "neutral"}
-                icon={<Shield className="size-3" aria-hidden="true" />}
-                text={personaLabel}
-              />
               {threadId && (
                 <Tag
                   size="sm"
@@ -187,7 +170,7 @@ export function ChatComposer({
         </form>
         {docked && (
           <p className="mt-2 text-center text-[11px] text-muted-foreground/80">
-            Kết quả được kiểm chứng qua chính sách truy cập read-only và dữ liệu trong phạm vi vai trò của bạn.
+            Kết quả được kiểm chứng qua chính sách truy cập read-only và bảo vệ dữ liệu nhạy cảm.
           </p>
         )}
       </div>

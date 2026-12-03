@@ -45,7 +45,6 @@ export interface TurnInspectorInput {
 export interface MessageThreadProps {
   history: ChatMessageItem[];
   state: ChatState;
-  persona: string;
   activeEvidence: EvidencePointer | null;
   onSelectEvidence: (pointer: EvidencePointer | null) => void;
   onChooseClarification: (value: string) => void;
@@ -71,7 +70,6 @@ function copyTextSafe(text: string, onCopied: () => void): void {
 
 function buildFollowUps(
   lastMessage: ChatMessageItem | undefined,
-  persona: string,
 ): string[] {
   if (lastMessage?.rootCause) {
     return [
@@ -87,24 +85,16 @@ function buildFollowUps(
       "Hiển thị top 5 nhóm dẫn đầu cùng tỷ trọng đóng góp chi tiết",
     ];
   }
-  if (persona === "data_admin") {
-    return [
-      "So sánh chỉ số này giữa ba khu vực Bắc, Trung, Nam",
-      "Kiểm tra xu hướng theo tháng và phát hiện điểm bất thường gần nhất",
-      "Phân tích theo kênh bán hàng và ngành hàng đóng góp lớn nhất",
-    ];
-  }
   return [
+    "So sánh chỉ số này giữa ba khu vực Bắc, Trung, Nam",
     "Xem xu hướng biến động theo từng tháng trong quý gần nhất",
     "Phân tách kết quả này theo kênh bán hàng và ngành hàng",
-    "Phân tích nguyên nhân nếu có phân khúc sụt giảm bất thường",
   ];
 }
 
 export function MessageThread({
   history,
   state,
-  persona,
   activeEvidence,
   onSelectEvidence,
   onChooseClarification,
@@ -204,9 +194,8 @@ export function MessageThread({
     () =>
       buildFollowUps(
         lastAssistantIndex >= 0 ? history[lastAssistantIndex] : undefined,
-        persona,
       ),
-    [history, lastAssistantIndex, persona],
+    [history, lastAssistantIndex],
   );
 
   return (

@@ -394,7 +394,6 @@ describe("root graph seam", () => {
           thread_id: "thread-text-to-sql",
           runId: "run-text-to-sql",
           userId: "user-text-to-sql",
-          roleScope: "sales_south",
         },
       },
     );
@@ -410,7 +409,7 @@ describe("root graph seam", () => {
     expect(runs).toEqual([
       expect.objectContaining({
         candidateTables: ["orders"],
-        principal: { runId: "run-text-to-sql", userId: "user-text-to-sql", roleScope: "sales_south" },
+        principal: { runId: "run-text-to-sql", userId: "user-text-to-sql" },
         budget: expect.objectContaining({ llmCalls: 1 }),
       }),
     ]);
@@ -481,7 +480,6 @@ describe("root graph seam", () => {
         thread_id: "thread-clarify",
         runId: "run-clarify",
         userId: "user-clarify",
-        roleScope: "sales_south",
       },
     };
 
@@ -565,7 +563,6 @@ describe("root graph seam", () => {
           thread_id: "thread-metric",
           runId: "run-metric",
           userId: "user-metric",
-          roleScope: "sales_south",
         },
       },
     );
@@ -672,7 +669,6 @@ describe("root graph seam", () => {
         thread_id: "thread-invalid-clarification",
         runId: "run-invalid-clarification",
         userId: "user-invalid-clarification",
-        roleScope: "sales_south",
       },
     };
     await graph.invoke({ question: "Doanh thu" }, config);
@@ -852,7 +848,6 @@ describe("root graph seam", () => {
             thread_id: "thread-429-ok",
             runId: "run-429-ok",
             userId: "u1",
-            roleScope: "sales_south",
           },
         },
       );
@@ -887,7 +882,6 @@ describe("root graph seam", () => {
             thread_id: "thread-429-fail",
             runId: "run-429-fail",
             userId: "u1",
-            roleScope: "sales_south",
           },
         },
       );

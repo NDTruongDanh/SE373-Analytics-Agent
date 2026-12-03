@@ -90,14 +90,13 @@ describe("apps/api split modules", () => {
       version: 1,
       clients: [
         {
-          clientId: "sales_south",
-          role: "sales_south",
-          tokenEnv: "TEST_SALES_TOKEN",
-          scopes: ["data:orders"],
+          clientId: "analytics_app",
+          tokenEnv: "TEST_APP_TOKEN",
+          scopes: ["schema:read", "data:read"],
         },
       ],
     };
-    const env = { TEST_SALES_TOKEN: "tok-123" };
+    const env = { TEST_APP_TOKEN: "tok-123" };
 
     beforeAll(() => {
       dir = mkdtempSync(path.join(tmpdir(), "api-rehydrate-"));
@@ -105,9 +104,8 @@ describe("apps/api split modules", () => {
         path.join(dir, "valid-run.jsonl"),
         `${JSON.stringify({
           runId: "valid-run",
-          threadId: "chat:sales_south:1",
-          userId: "sales_south",
-          role: "sales_south",
+          threadId: "chat:analytics_app:1",
+          userId: "analytics_app",
         })}\n{"type":"other"}\n`,
       );
       writeFileSync(path.join(dir, "bad-json.jsonl"), "{not-json\n");
@@ -119,9 +117,8 @@ describe("apps/api split modules", () => {
 
     it("rehydrates a valid header and fails closed on path traversal or malformed headers", () => {
       expect(rehydrateRun("valid-run", registry, env, "http://127.0.0.1:8081/mcp", dir)).toEqual({
-        threadId: "chat:sales_south:1",
-        userId: "sales_south",
-        roleScope: "sales_south",
+        threadId: "chat:analytics_app:1",
+        userId: "analytics_app",
         token: "tok-123",
         mcpUrl: "http://127.0.0.1:8081/mcp",
         tracesDir: dir,

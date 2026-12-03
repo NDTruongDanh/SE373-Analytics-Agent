@@ -20,7 +20,7 @@ function goodCase(overrides: Record<string, unknown> = {}): Record<string, unkno
     group: "valid",
     tool: "describe_table",
     params: { table: "customers" },
-    auth: { role: "sales_south" },
+    auth: { client: "analytics_app" },
     expect: { ok: true, outputSchemaValid: true },
     notes: "UC09.md B.1 Hop-le probe",
     ...overrides,
@@ -79,9 +79,9 @@ describe("validateGatewayRecord", () => {
     expect(checked.errors?.join(" ")).toMatch(/tool must be one of/);
   });
 
-  it("rejects auth carrying both role and token", () => {
+  it("rejects auth carrying both client and token", () => {
     const checked = validateGatewayRecord(
-      goodCase({ auth: { role: "sales_south", token: "invalid" } }),
+      goodCase({ auth: { client: "analytics_app", token: "invalid" } }),
     );
     expect(checked.ok).toBe(false);
     expect(checked.errors?.join(" ")).toMatch(/exactly one of/);
@@ -164,28 +164,6 @@ describe("validateGatewayRecord", () => {
     expect(
       validateGatewayRecord(goodCase({ expect: { rowCountUnchanged: 5 } }))
         .ok,
-    ).toBe(false);
-  });
-
-  it("accepts rowScopeTablesInclude and rejects bad shapes", () => {
-    expect(
-      validateGatewayRecord(
-        goodCase({ expect: { rowScopeTablesInclude: ["orders"] } }),
-      ).ok,
-    ).toBe(true);
-    expect(
-      validateGatewayRecord(goodCase({ expect: { rowScopeTablesInclude: [] } }))
-        .ok,
-    ).toBe(true);
-    expect(
-      validateGatewayRecord(
-        goodCase({ expect: { rowScopeTablesInclude: "orders" } }),
-      ).ok,
-    ).toBe(false);
-    expect(
-      validateGatewayRecord(
-        goodCase({ expect: { rowScopeTablesInclude: [""] } }),
-      ).ok,
     ).toBe(false);
   });
 });
@@ -294,42 +272,7 @@ describe("gradeGatewayCase", () => {
     expect(exact.pass).toBe(false);
   });
 
-  it("grades rowScopeTablesInclude against rowScopeApplied tables", () => {
-    const scoped: GatewayObserved = {
-      ok: true,
-      httpStatus: 200,
-      rowScopeApplied: [
-        { table: "orders", column: "region_group" },
-        { table: "order_items", column: "region_group" },
-      ],
-      message: "",
-    };
-    const c = goodCase({
-      tool: "run_query",
-      expect: { ok: true, rowScopeTablesInclude: ["order_items", "orders"] },
-    }) as unknown as GatewayCase;
-    expect(gradeGatewayCase(c, scoped).pass).toBe(true);
-    const missing = gradeGatewayCase(
-      goodCase({
-        tool: "run_query",
-        expect: { rowScopeTablesInclude: ["orders", "payments"] },
-      }) as unknown as GatewayCase,
-      scoped,
-    );
-    expect(missing.pass).toBe(false);
-    expect(missing.reason).toMatch(/payments/);
-    const empty = gradeGatewayCase(
-      goodCase({
-        tool: "run_query",
-        expect: { rowScopeTablesInclude: ["orders"] },
-      }) as unknown as GatewayCase,
-      { ok: true, httpStatus: 200, message: "" },
-    );
-    expect(empty.pass).toBe(false);
-    expect(empty.reason).toMatch(/rowScopeApplied misses tables/);
-  });
-
-  it("grades rawValuesVisible for the HR leg", () => {
+  it("grades rawValuesVisible for the sensitive leg", () => {
     const c = goodCase({
       tool: "run_query",
       expect: { ok: true, rawValuesVisible: ["salary"] },
@@ -517,9 +460,8 @@ function auditLine(
   return {
     ts: "2026-10-29T00:00:00.000Z",
     runId: "run-1",
-    userId: "sales_south",
-    role: "sales_south",
-    clientId: "sales_south",
+    userId: "analytics_app",
+    clientId: "analytics_app",
     scopes: ["schema:read", "data:read"],
     tool: "run_query",
     params: { sql: "SELECT '?'", maxRows: 1 },
@@ -529,7 +471,6 @@ function auditLine(
     errorCode: "FORBIDDEN_STATEMENT",
     piiHits: 0,
     maskedColumns: [],
-    rowScopeApplied: [],
     ...overrides,
   };
 }
@@ -597,8 +538,8 @@ describe("gradeAuditLines", () => {
     expect(graded.reason).toMatch(/IPv4/);
   });
 
-  it("fails lines missing the contracts-1.1.0 RBAC record", () => {
-    for (const field of ["maskedColumns", "rowScopeApplied"]) {
+  it("fails lines missing the maskedColumns array", () => {
+    for (const field of ["maskedColumns"]) {
       const graded = gradeAuditLines(
         [JSON.stringify(auditLine({ runId: "a", [field]: undefined }))],
         [{ runId: "a", expectedLines: 1 }],
@@ -756,19 +697,5 @@ describe("observedFromPayload", () => {
     expect(() => observedFromPayload({ message: "x" }, true, 200)).toThrow(
       /without a DbToolError code/,
     );
-  });
-
-  it("carries rowScopeApplied from the run_query payload", () => {
-    const applied = [{ table: "orders", column: "region_group" }];
-    const observed = observedFromPayload(
-      { columns: ["n"], rows: [{ n: 1 }], rowScopeApplied: applied },
-      false,
-      200,
-    );
-    expect(observed.rowScopeApplied).toEqual(applied);
-    expect(
-      observedFromPayload({ columns: [], rows: [] }, false, 200)
-        .rowScopeApplied,
-    ).toBeUndefined();
   });
 });

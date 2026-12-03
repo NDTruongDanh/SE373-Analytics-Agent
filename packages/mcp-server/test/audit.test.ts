@@ -1,7 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   ColumnScopePolicy,
-  loadRowScopeLineage,
   warmupSqlGuard,
 } from "@shared/access-policy";
 import {
@@ -109,8 +108,7 @@ function sampleRecord(overrides: Partial<AuditRecord> = {}): AuditRecord {
     ts: "2026-04-01T10:00:00.000Z",
     runId: "run-135-01",
     userId: "analyst-1",
-    role: "sales_south",
-    clientId: "sales_south",
+    clientId: "analytics_app",
     scopes: ["schema:read", "data:read"],
     tool: "run_query",
     params: { sql: "SELECT COUNT(*) FROM orders WHERE note = '0901234567'", maxRows: 50 },
@@ -120,7 +118,6 @@ function sampleRecord(overrides: Partial<AuditRecord> = {}): AuditRecord {
     decision: "allow",
     piiHits: 0,
     maskedColumns: [],
-    rowScopeApplied: [{ table: "orders", column: "region_group" }],
     ...overrides,
   };
 }
@@ -214,10 +211,8 @@ describe("audit canonicalization & hash chain", () => {
 
     const clients: ResolvedClient[] = [
       {
-        clientId: "sales_south",
-        role: "sales_south",
+        clientId: "analytics_app",
         scopes: ["schema:read", "data:read"],
-        rowScope: { column: "region_group", value: "Nam" },
         token: "sales-token",
       },
     ];
@@ -239,9 +234,6 @@ describe("audit canonicalization & hash chain", () => {
     };
     const policy = new ColumnScopePolicy(
       [{ table: "customers", column: "phone" }],
-      loadRowScopeLineage(
-        "version: 1\nscopes:\n  region_group:\n    tables:\n      orders: direct\n",
-      ),
     );
     let sessionExecuted = false;
     const sessionFactory: SessionFactory = async () => ({
@@ -372,7 +364,6 @@ describe("audit canonicalization & hash chain", () => {
       ts: "2026-11-27T00:00:00.000Z",
       runId: "run-0901234567",
       userId: "alice@example.com",
-      role: "sales_south",
       clientId: "web",
       scopes: ["data:read"],
       tool: "run_query",
@@ -382,7 +373,6 @@ describe("audit canonicalization & hash chain", () => {
       decision: "allow",
       piiHits: 0,
       maskedColumns: [],
-      rowScopeApplied: [],
     });
 
     expect(mock.logRows).toHaveLength(1);
@@ -423,7 +413,6 @@ describe("audit canonicalization & hash chain", () => {
         ts: "2026-11-27T00:00:01.000Z",
         runId: "run-2",
         userId: "u2",
-        role: "sales_south",
         clientId: "web",
         scopes: ["data:read"],
         tool: "run_query",
@@ -433,7 +422,6 @@ describe("audit canonicalization & hash chain", () => {
         decision: "allow",
         piiHits: 0,
         maskedColumns: [],
-        rowScopeApplied: [],
       }),
     ).rejects.toThrow("db error");
     expect(destroyed).toBe(true);

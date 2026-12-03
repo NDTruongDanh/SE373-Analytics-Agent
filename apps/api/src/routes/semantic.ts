@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { dbToolError } from "@shared/contracts";
-import { resolveRequestPersona } from "../middleware/persona.js";
+import { resolveDefaultClient } from "../principals.js";
 import type { AppContext, ReindexResult } from "../types.js";
 
 export async function defaultReindex(ctx: {
@@ -36,17 +36,14 @@ export async function defaultReindex(ctx: {
 export function createSemanticRouter(ctx: AppContext): Router {
   const router = Router();
 
-  router.post("/semantic/reindex", async (req: Request, res: Response) => {
-    const resolved = resolveRequestPersona(req, res, ctx.registry, ctx.env, {
-      allowHeader: true,
-    });
-    if (!resolved) return;
-    const { persona, principal, token } = resolved;
-
-    if (persona !== "data_admin" || principal.role !== "admin") {
+  router.post("/semantic/reindex", async (_req: Request, res: Response) => {
+    let token: string;
+    try {
+      ({ token } = resolveDefaultClient(ctx.registry, ctx.env));
+    } catch {
       res
-        .status(403)
-        .json(dbToolError("SCOPE_DENIED", "only data_admin may trigger semantic re-indexing"));
+        .status(500)
+        .json(dbToolError("INTERNAL_ERROR", "client resolution failed at boot-checked config"));
       return;
     }
     try {

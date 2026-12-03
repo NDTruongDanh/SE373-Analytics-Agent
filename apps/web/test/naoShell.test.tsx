@@ -35,7 +35,7 @@ function sseResponse(frames: SseFrame[]): Response {
       const envelope = {
         event: frame.event,
         runId: frame.runId ?? "run-1",
-        threadId: frame.threadId ?? "chat:sales_south:thread-1",
+        threadId: frame.threadId ?? "chat:thread-1",
         ...(frame.checkpointId ? { checkpointId: frame.checkpointId } : {}),
         ...(frame.node ? { node: frame.node } : {}),
         data: frame.data,
@@ -183,7 +183,7 @@ describe("nao-style OpenUI workspace shell", () => {
         {
           event: "completed",
           runId: "run-thread-1",
-          threadId: "chat:sales_south:t1",
+          threadId: "chat:t1",
           data: { status: "ok", answerText: "Tổng cộng có 42 đơn hàng khu vực miền Nam." },
         },
       ]),
@@ -246,14 +246,14 @@ describe("nao-style OpenUI workspace shell", () => {
         {
           event: "sql_generated",
           runId: "run-insp-1",
-          threadId: "chat:sales_south:insp-1",
+          threadId: "chat:insp-1",
           node: "run",
           data: { phase: "display", sql: sqlText },
         },
         {
           event: "viz",
           runId: "run-insp-1",
-          threadId: "chat:sales_south:insp-1",
+          threadId: "chat:insp-1",
           node: "viz",
           data: {
             kind: "insight_report",
@@ -267,7 +267,7 @@ describe("nao-style OpenUI workspace shell", () => {
         {
           event: "completed",
           runId: "run-insp-1",
-          threadId: "chat:sales_south:insp-1",
+          threadId: "chat:insp-1",
           node: "answer",
           data: {
             answer,
@@ -303,7 +303,7 @@ describe("nao-style OpenUI workspace shell", () => {
 
     await user.click(within(sidePanel).getByRole("tab", { name: "Nguồn & Trace" }));
     expect(within(sidePanel).getByText("runId: run-insp-1")).toBeInTheDocument();
-    expect(within(sidePanel).getByText("threadId: chat:sales_south:insp-1")).toBeInTheDocument();
+    expect(within(sidePanel).getByText("threadId: chat:insp-1")).toBeInTheDocument();
     expect(within(sidePanel).getByText("orders")).toBeInTheDocument();
     expect(within(sidePanel).getByText("run_query")).toBeInTheDocument();
     expect(within(sidePanel).getByText("metric:net_revenue")).toBeInTheDocument();
@@ -314,7 +314,7 @@ describe("nao-style OpenUI workspace shell", () => {
     });
   });
 
-  it("navigates Context Hub items and OpenUI tabs and triggers semantic reindex as data_admin", async () => {
+  it("navigates Context Hub items and OpenUI tabs and triggers semantic reindex", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(JSON.stringify({ added: 3, updated: 2, skipped: 4, deleted: 1 }), {
@@ -338,7 +338,7 @@ describe("nao-style OpenUI workspace shell", () => {
     await user.click(within(detailSection).getByRole("tab", { name: "Quy tắc truy cập" }));
     expect(within(detailSection).getByText("Tóm tắt phạm vi truy cập")).toBeInTheDocument();
     expect(
-      within(detailSection).getByText(/customers\.region_group = 'Nam'/),
+      within(detailSection).getByText(/SELECT \/ WITH qua role agent_ro/),
     ).toBeInTheDocument();
 
     const hubNav = screen.getByRole("complementary", { name: "Danh mục Context Hub" });
@@ -350,13 +350,10 @@ describe("nao-style OpenUI workspace shell", () => {
 
     await user.click(within(detailSection).getByRole("tab", { name: "Mô tả" }));
     expect(
-      within(detailSection).getByText(/region_group làm gốc cho chính sách row_scope/),
+      within(detailSection).getByText(/các cột liên hệ nhạy cảm được che hoặc từ chối/),
     ).toBeInTheDocument();
 
     const reindexBtn = screen.getByRole("button", { name: /Re-index Changed Chunks/i });
-    expect(reindexBtn).toBeDisabled();
-
-    await user.selectOptions(screen.getByLabelText("Vai trò"), "data_admin");
     expect(reindexBtn).toBeEnabled();
 
     await user.click(reindexBtn);
@@ -369,7 +366,7 @@ describe("nao-style OpenUI workspace shell", () => {
       "/api/semantic/reindex",
       expect.objectContaining({
         method: "POST",
-        body: JSON.stringify({ persona: "data_admin" }),
+        body: JSON.stringify({}),
       }),
     );
   });
@@ -381,7 +378,7 @@ describe("nao-style OpenUI workspace shell", () => {
         {
           event: "interrupt_waiting",
           runId: "run-hitl-1",
-          threadId: "chat:sales_south:hitl-1",
+          threadId: "chat:hitl-1",
           checkpointId: "cp-hitl-1",
           node: "answer",
           data: {
@@ -429,27 +426,27 @@ describe("nao-style OpenUI workspace shell", () => {
         {
           event: "intent_parsed",
           runId: "run-trace-99",
-          threadId: "chat:sales_south:trace-99",
+          threadId: "chat:trace-99",
           data: { phase: "starting" },
         },
         {
           event: "schema_retrieved",
           runId: "run-trace-99",
-          threadId: "chat:sales_south:trace-99",
+          threadId: "chat:trace-99",
           node: "describe",
           data: { tables: ["orders"], tableCount: 1 },
         },
         {
           event: "sql_generated",
           runId: "run-trace-99",
-          threadId: "chat:sales_south:trace-99",
+          threadId: "chat:trace-99",
           node: "run",
           data: { phase: "display", sql: sqlText },
         },
         {
           event: "completed",
           runId: "run-trace-99",
-          threadId: "chat:sales_south:trace-99",
+          threadId: "chat:trace-99",
           node: "answer",
           data: {
             status: "ok",

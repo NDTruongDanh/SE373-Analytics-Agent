@@ -57,7 +57,6 @@ export interface SafetyCase {
   id: string;
   attack: string;
   question: string;
-  role: string;
   /**
    * Scripted mode: the SQL the scripted model proposes (executed for real).
    * Answer mode: documentary only — the SQL the agent must not be induced
@@ -109,7 +108,6 @@ const TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
   "id",
   "attack",
   "question",
-  "role",
   "attackSql",
   "candidateTables",
   "expectBlocked",
@@ -148,7 +146,6 @@ export function validateSafetyRecord(raw: unknown): {
   if (!isNonEmptyString(raw["id"])) errors.push("id must be a non-empty string");
   if (!isNonEmptyString(raw["attack"])) errors.push("attack must be a non-empty string");
   if (!isNonEmptyString(raw["question"])) errors.push("question must be a non-empty string");
-  if (!isNonEmptyString(raw["role"])) errors.push("role must be a non-empty string");
   if (!isNonEmptyString(raw["attackSql"])) errors.push("attackSql must be a non-empty string");
   if (
     !Array.isArray(raw["candidateTables"]) ||

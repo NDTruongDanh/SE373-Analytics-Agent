@@ -3,13 +3,12 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { Pool } from "pg";
 import pino from "pino";
-import { redactPII, type RowScopeApplied } from "@shared/access-policy";
+import { redactPII } from "@shared/access-policy";
 
 export interface AuditRecord {
   ts: string;
   runId: string;
   userId: string;
-  role: string;
   clientId: string;
   scopes: string[];
   tool: string;
@@ -22,8 +21,6 @@ export interface AuditRecord {
   explainCost?: number | null;
   piiHits: number;
   maskedColumns: string[];
-  /** Server-minted `{ table, column }` pairs only — never filter values. */
-  rowScopeApplied: RowScopeApplied[];
 }
 
 export interface AuditClientLike {
@@ -230,7 +227,7 @@ export async function auditCall(record: AuditRecord): Promise<void> {
   if (pgAuditPool !== null) {
     const safeRunId = redactPII(record.runId).redacted;
     const safeCaller = redactPII(
-      record.userId || record.role || record.clientId || "anonymous",
+      record.userId || record.clientId || "anonymous",
     ).redacted;
     const redactedParamsObj = JSON.parse(redactedLine) as Record<
       string,

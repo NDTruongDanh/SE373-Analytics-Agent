@@ -4,23 +4,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import {
-  PERSONA_TO_CLIENT,
+  DEFAULT_APP_CLIENT_ID,
   THREAD_ID_MAX_LENGTH,
 } from "./constants.js";
 
-export { PERSONA_TO_CLIENT, THREAD_ID_MAX_LENGTH };
-
-export interface RowScope {
-  column: string;
-  value: string;
-}
+export { DEFAULT_APP_CLIENT_ID, THREAD_ID_MAX_LENGTH };
 
 export interface McpClientEntry {
   clientId: string;
-  role: string;
   tokenEnv: string;
   scopes: string[];
-  rowScope?: RowScope;
 }
 
 export interface ClientRegistry {
@@ -30,20 +23,7 @@ export interface ClientRegistry {
 
 export interface Principal {
   userId: string;
-  role: string;
   scopes: string[];
-  rowScope?: RowScope;
-}
-
-export class UnknownPersonaError extends Error {
-  readonly status = 400;
-  readonly code = "INVALID_PARAMS";
-  constructor(persona: string) {
-    super(
-      `unknown persona '${persona}'; expected one of ${Object.keys(PERSONA_TO_CLIENT).join(", ")}`,
-    );
-    this.name = "UnknownPersonaError";
-  }
 }
 
 export class InvalidThreadError extends Error {
@@ -63,7 +43,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function fail(shape: string): never {
   throw new Error(
-    `principals: malformed mcp_clients.yaml (expected ${shape}); refusing to boot with an untrusted role map.`,
+    `principals: malformed mcp_clients.yaml (expected ${shape}); refusing to boot with an untrusted client map.`,
   );
 }
 
@@ -79,7 +59,7 @@ export function parseClientRegistry(raw: unknown): ClientRegistry {
   const allIds: string[] = [];
   const clients: McpClientEntry[] = entries.flatMap((entry, index) => {
     if (!isRecord(entry)) fail(`clients[${index}] to be a mapping`);
-    const { clientId, role, tokenEnv, scopes, rowScope, evalOnly } = entry;
+    const { clientId, tokenEnv, scopes, evalOnly } = entry;
     if (evalOnly !== undefined && typeof evalOnly !== "boolean") {
       fail(`clients[${index}].evalOnly to be a boolean`);
     }
@@ -87,9 +67,6 @@ export function parseClientRegistry(raw: unknown): ClientRegistry {
       fail(`clients[${index}].clientId to be a non-empty string`);
     }
     allIds.push(clientId as string);
-    if (typeof role !== "string" || role.length === 0) {
-      fail(`clients[${index}].role to be a non-empty string`);
-    }
     if (typeof tokenEnv !== "string" || tokenEnv.length === 0) {
       fail(`clients[${index}].tokenEnv to be a non-empty string`);
     }
@@ -100,35 +77,18 @@ export function parseClientRegistry(raw: unknown): ClientRegistry {
     ) {
       fail(`clients[${index}].scopes to be a non-empty string list`);
     }
-    let parsedScope: RowScope | undefined;
-    if (rowScope !== undefined) {
-      if (!isRecord(rowScope)) fail(`clients[${index}].rowScope to be a mapping`);
-      if (
-        typeof rowScope["column"] !== "string" ||
-        rowScope["column"].length === 0 ||
-        typeof rowScope["value"] !== "string" ||
-        rowScope["value"].length === 0
-      ) {
-        fail(`clients[${index}].rowScope to carry column and value strings`);
-      }
-      parsedScope = {
-        column: rowScope["column"] as string,
-        value: rowScope["value"] as string,
-      };
-    }
-    // Validate eval-only clients for uniqueness, then drop them so no persona maps to them or requires their tokens.
+    // Validate eval-only clients for uniqueness, then drop them so the API host never serves them or requires their tokens.
     if (evalOnly === true) return [];
     return [
       {
         clientId: clientId as string,
-        role: role as string,
         tokenEnv: tokenEnv as string,
         scopes: [...(scopes as string[])],
-        ...(parsedScope ? { rowScope: parsedScope } : {}),
       },
     ];
   });
   if (new Set(allIds).size !== allIds.length) fail("unique clientId values");
+  if (clients.length === 0) fail("at least one non-evalOnly client");
   return { version: 1, clients };
 }
 
@@ -166,38 +126,31 @@ export function assertTokensPresent(
     .filter((name) => typeof env[name] !== "string" || (env[name] as string).length === 0);
   if (missing.length > 0) {
     throw new Error(
-      `principals: missing bearer-token env vars for [${missing.join(", ")}]; refusing to boot without per-role tokens.`,
+      `principals: missing bearer-token env vars for [${missing.join(", ")}]; refusing to boot without client tokens.`,
     );
   }
 }
 
-export function resolvePersona(
-  persona: string,
+export function resolveDefaultClient(
   registry: ClientRegistry,
   env: NodeJS.ProcessEnv = process.env,
 ): { principal: Principal; token: string } {
-  const clientId = PERSONA_TO_CLIENT[persona];
-  if (!clientId) {
-    throw new UnknownPersonaError(persona);
-  }
-  const entry = registry.clients.find((c) => c.clientId === clientId);
+  const entry =
+    registry.clients.find((c) => c.clientId === DEFAULT_APP_CLIENT_ID) ??
+    registry.clients[0];
   if (!entry) {
-    throw new Error(
-      `principals: persona '${persona}' maps to unknown client '${clientId}' in the loaded registry.`,
-    );
+    throw new Error("principals: no default client available in the loaded registry.");
   }
   const token = env[entry.tokenEnv];
   if (typeof token !== "string" || token.length === 0) {
     throw new Error(
-      `principals: token env ${entry.tokenEnv} is not set; refusing to serve persona '${persona}' without its bearer token.`,
+      `principals: token env ${entry.tokenEnv} is not set; refusing to serve client '${entry.clientId}' without its bearer token.`,
     );
   }
   return {
     principal: {
       userId: entry.clientId,
-      role: entry.role,
       scopes: [...entry.scopes],
-      ...(entry.rowScope ? { rowScope: { ...entry.rowScope } } : {}),
     },
     token,
   };

@@ -13,9 +13,12 @@ import {
   flushLangSmith,
 } from "@shared/agent/telemetry";
 import { dbToolError } from "@shared/contracts";
-import { resolveRequestPersona } from "../middleware/persona.js";
 import { SSE_HEADERS } from "../middleware/security.js";
-import { InvalidThreadError, mintRunContext } from "../principals.js";
+import {
+  InvalidThreadError,
+  mintRunContext,
+  resolveDefaultClient,
+} from "../principals.js";
 import { interruptedOf } from "../runtime/approvals.js";
 import {
   buildRunGraph,
@@ -40,9 +43,16 @@ export function createAskRouter(ctx: AppContext): Router {
       return;
     }
 
-    const resolved = resolveRequestPersona(req, res, ctx.registry, ctx.env);
-    if (!resolved) return;
-    const { principal, token } = resolved;
+    let principal: ReturnType<typeof resolveDefaultClient>["principal"];
+    let token: string;
+    try {
+      ({ principal, token } = resolveDefaultClient(ctx.registry, ctx.env));
+    } catch {
+      res
+        .status(500)
+        .json(dbToolError("INTERNAL_ERROR", "client resolution failed at boot-checked config"));
+      return;
+    }
 
     let runId: string;
     let threadId: string;
@@ -84,8 +94,6 @@ export function createAskRouter(ctx: AppContext): Router {
       const run: StoredRun = {
         threadId,
         userId: principal.userId,
-        roleScope: principal.role,
-        ...(principal.rowScope ? { rowScope: { ...principal.rowScope } } : {}),
         token,
         mcpUrl: ctx.options.mcpUrl,
         tracesDir: ctx.tracesDir,
@@ -105,7 +113,6 @@ export function createAskRouter(ctx: AppContext): Router {
             runId,
             threadId,
             userId: principal.userId,
-            role: principal.role,
             route: routeQuestion(question),
             maskedColumns: [],
           })

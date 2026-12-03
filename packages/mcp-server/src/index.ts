@@ -33,7 +33,6 @@ export {
   resolveClientTokens,
   type McpClient,
   type McpClients,
-  type McpRowScope,
   type McpScope,
   type ResolvedClient,
 } from "./config.js";

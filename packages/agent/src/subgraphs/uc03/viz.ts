@@ -78,18 +78,10 @@ export interface Uc03VizDeps {
 function resolveModel(
   deps: Uc03VizDeps,
   state: AgentState,
-  rt: RootRuntime,
 ): VizModelLike | null {
   if (deps.model === null) return null;
   if (deps.model !== undefined && deps.model !== "auto") return deps.model;
   if (!process.env.AGENT_MODEL_API_KEY) return null;
-  const configurable = (rt.config.configurable ?? {}) as Record<string, unknown>;
-  const role = typeof configurable["roleScope"] === "string"
-    ? configurable["roleScope"] as string
-    : undefined;
-  const rowScope = Object.hasOwn(configurable, "rowScope")
-    ? configurable["rowScope"]
-    : undefined;
   return createChatModel("synthesis", {
     semanticCacheContext: createSemanticCacheContext({
       analysisState: {
@@ -102,8 +94,6 @@ function resolveModel(
         tablesUsed: state.tablesUsed,
       },
       semanticChunks: state.semanticChunks,
-      role,
-      rowScope,
     }),
   }) as unknown as VizModelLike;
 }
@@ -222,7 +212,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
       },
     });
 
-    const model = resolveModel(deps, state, rt);
+    const model = resolveModel(deps, state);
     const stateCaveats = state.caveats ?? [];
     const baseCaveats = [
       ...(state.status === "no_data"

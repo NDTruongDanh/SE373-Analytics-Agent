@@ -136,7 +136,6 @@ lines.push(
     rowCount: 2,
     truncated: false,
     maskedColumns: [],
-    rowScopeApplied: [],
     durationMs: 18,
   }),
 );
