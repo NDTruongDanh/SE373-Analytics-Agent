@@ -17,9 +17,6 @@ export interface TracerRunConfig {
   token: string;
   runId: string;
   userId: string;
-  roleScope: string;
-  /** Server-resolved row predicate used only to partition the local model cache. */
-  rowScope?: { column: string; value: string } | null;
   /** Graph callbacks for local tracing only; never forwarded to the MCP gateway. */
   callbacks?: Callbacks;
 }
@@ -50,7 +47,6 @@ async function callMcpToolUntraced(
         authorization: `Bearer ${config.token}`,
         "x-run-id": config.runId,
         "x-user-id": config.userId,
-        "x-role-scope": config.roleScope,
       },
     },
   });
@@ -133,7 +129,6 @@ export interface RunIdentity {
   token: string;
   runId: string;
   userId: string;
-  roleScope: string;
 }
 
 function readStringField(
@@ -155,7 +150,6 @@ export function identityFromConfigurable(
     token: readStringField(configurable, "token"),
     runId: readStringField(configurable, "runId"),
     userId: readStringField(configurable, "userId"),
-    roleScope: readStringField(configurable, "roleScope"),
   };
 }
 
@@ -164,7 +158,6 @@ export function resolveCallHeaders(identity: RunIdentity): Record<string, string
     authorization: `Bearer ${identity.token}`,
     "x-run-id": identity.runId,
     "x-user-id": identity.userId,
-    "x-role-scope": identity.roleScope,
   };
 }
 

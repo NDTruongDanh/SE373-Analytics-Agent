@@ -162,7 +162,7 @@ export function guardTextToSqlBudget(state: AgentState): AgentUpdate {
 }
 
 function readRunContext(rt: RootRuntime): {
-  identity: { runId: string; userId: string; roleScope: string; rowScope?: unknown } | null;
+  identity: { runId: string; userId: string } | null;
   transport: TracerRunConfig | null;
 } {
   const config = (rt.config.configurable ?? {}) as Record<string, unknown>;
@@ -172,11 +172,7 @@ function readRunContext(rt: RootRuntime): {
   };
   const runId = read("runId");
   const userId = read("userId");
-  const roleScope = read("roleScope");
-  const rowScope = Object.hasOwn(config, "rowScope") ? config["rowScope"] : undefined;
-  const identity = runId && userId && roleScope
-    ? { runId, userId, roleScope, ...(rowScope !== undefined ? { rowScope } : {}) }
-    : null;
+  const identity = runId && userId ? { runId, userId } : null;
   const mcpUrl = read("mcpUrl");
   const token = read("token");
   const transport =
@@ -186,8 +182,6 @@ function readRunContext(rt: RootRuntime): {
           token,
           runId: identity.runId,
           userId: identity.userId,
-          roleScope: identity.roleScope,
-          ...(identity.rowScope !== undefined ? { rowScope: identity.rowScope as TracerRunConfig["rowScope"] } : {}),
           callbacks: rt.config.callbacks,
         }
       : null;
@@ -201,7 +195,6 @@ function createRuntimeMcpCaller(config: TracerRunConfig): McpToolCaller {
       const toolArgs = { ...args };
       delete toolArgs.runId;
       delete toolArgs.userId;
-      delete toolArgs.roleScope;
       const result = await callMcpTool(config, tool, toolArgs);
       if (result.isError) throw parseMcpToolError(tool, result.text);
       try {
@@ -938,7 +931,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     }
 
     const skill = loadSkill("text-to-sql", { emit: rt.emit });
-    const { identity, transport } = readRunContext(rt);
+    const { transport } = readRunContext(rt);
     const understandTools: string[] = [];
 
     const catalogLoad = await loadCatalogForRun(deps, rt, transport, "understand");
@@ -1037,8 +1030,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
                   catalogTables,
                 },
                 semanticChunks: preStateChunks,
-                role: identity?.roleScope,
-                rowScope: identity?.rowScope,
               }),
             }),
             IntentProposalSchema,
@@ -1713,8 +1704,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
               tablesUsed: activeState.tablesUsed,
             },
             semanticChunks: workingChunks,
-            role: identity?.roleScope,
-            rowScope: identity?.rowScope,
           }),
         }) as unknown as ChatModelLike),
         mcp: createRuntimeMcpCaller(transport!),

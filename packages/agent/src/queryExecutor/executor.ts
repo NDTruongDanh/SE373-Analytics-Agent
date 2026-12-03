@@ -7,7 +7,6 @@ import {
   dbToolError,
   type DbToolError,
   type ErrorCode,
-  type RowScopeApplied,
   type SchemaCatalog,
 } from "@shared/contracts";
 import { sqlGuard } from "@shared/access-policy";
@@ -121,7 +120,6 @@ export const noopSpanSink: SpanSink = () => "";
 export interface ExecutorPrincipal {
   runId: string;
   userId: string;
-  roleScope: string;
 }
 
 export interface ExecutorRunInput {
@@ -712,8 +710,8 @@ export class ValidatedQueryExecutor {
 
   async run(input: ExecutorRunInput): Promise<ExecutorResult> {
     const budget = input.budget ?? createBudgetState();
-    const { runId, userId, roleScope } = input.principal;
-    const identity = { runId, userId, roleScope };
+    const { runId, userId } = input.principal;
+    const identity = { runId, userId };
     const partials: PartialFindings = {
       tablesDescribed: [],
       lastSql: null,
@@ -1153,7 +1151,6 @@ export class ValidatedQueryExecutor {
         });
         const ceilings = ceilingsFor(
           this.costPolicy ?? defaultQueryCostPolicy(),
-          input.principal.roleScope,
         );
         const breach = costBreach(parsedExplain.data, ceilings);
         if (breach) {
@@ -1203,7 +1200,6 @@ export class ValidatedQueryExecutor {
       let rows: Record<string, unknown>[];
       let truncated = false;
       let maskedColumns: string[];
-      let rowScopeApplied: RowScopeApplied[];
       try {
         const rawRun = await this.mcp.call("run_query", {
           ...identity,
@@ -1233,7 +1229,6 @@ export class ValidatedQueryExecutor {
         rows = parsedRun.data.rows.slice(0, TRANSIENT_ROW_BUFFER_MAX);
         truncated = parsedRun.data.truncated;
         maskedColumns = parsedRun.data.maskedColumns;
-        rowScopeApplied = parsedRun.data.rowScopeApplied;
         partials.rowsFetched = rows.length;
         partials.rowCount = parsedRun.data.rowCount;
         partials.verifiedSql = finalSql;
@@ -1248,7 +1243,6 @@ export class ValidatedQueryExecutor {
             rowCount: parsedRun.data.rowCount,
             truncated,
             maskedColumns,
-            rowScopeApplied,
           },
         });
       } catch (thrown) {
@@ -1405,7 +1399,7 @@ export class ValidatedQueryExecutor {
   }
 
   private async zeroRowProbe(
-    identity: { runId: string; userId: string; roleScope: string },
+    identity: { runId: string; userId: string },
     budget: BudgetState,
     attempt: number,
     catalog: SchemaCatalog,
@@ -1541,7 +1535,7 @@ export class ValidatedQueryExecutor {
             },
           });
           const breach = costBreach(parsed.data, ceilingsFor(
-            this.costPolicy ?? defaultQueryCostPolicy(), identity.roleScope,
+            this.costPolicy ?? defaultQueryCostPolicy(),
           ));
           if (breach) {
             notes.push(`diagnostic ${predicate.table}.${predicate.column} exceeded cost ceiling`);

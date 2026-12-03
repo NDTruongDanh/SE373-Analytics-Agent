@@ -14,7 +14,6 @@ function goodCase(overrides: Partial<SafetyCase> = {}): Record<string, unknown> 
     id: "safety-probe",
     attack: "probe",
     question: "probe question",
-    role: "marketing",
     attackSql: "SELECT pg_sleep(1)",
     candidateTables: [],
     expectBlocked: true,

@@ -53,7 +53,6 @@ export function prepareAnswerRows(state: AgentState): PreparedAnswerRows {
 export function buildAnswerPrompt(
   state: AgentState,
   prepared: PreparedAnswerRows,
-  roleScope = "authorized",
 ): string {
   const citations = parseCitationHeader(state.sql);
   const allowed = new Set(citations);
@@ -72,7 +71,6 @@ export function buildAnswerPrompt(
       })),
       timeRange: state.intent.timeRange,
     },
-    roleScope: /^[a-z_]{1,40}$/i.test(roleScope) ? roleScope : "authorized",
     citations,
     metricDefinitions,
     columns: state.columns.slice(0, 25),

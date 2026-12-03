@@ -26,12 +26,10 @@ import { executeResourceRead, executeToolCall } from "../src/pipeline.js";
 import type { GatewayDeps } from "../src/pipeline.js";
 import {
   ColumnScopePolicy,
-  loadRowScopeLineage,
   warmupSqlGuard,
 } from "@shared/access-policy";
 import { buildCatalog, fetchCatalogSource } from "../src/catalog.js";
 import { loadSensitiveColumns } from "../src/config.js";
-import type { SessionContext } from "../src/executor.js";
 import { verifySemanticCorpusWithPool } from "../src/semantic/verify.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -141,18 +139,14 @@ describeLive("semantic live", () => {
       const deps: GatewayDeps = {
         clients: [
           {
-            clientId: "sales_south",
-            role: "sales_south",
+            clientId: "analytics_app",
             scopes: ["schema:read", "data:read"],
-            rowScope: null,
-            token: "sales-token",
+            token: "app-token",
           },
           {
-            clientId: "hr",
-            role: "hr",
+            clientId: "eval_sensitive",
             scopes: ["schema:read", "data:read", "data:sensitive"],
-            rowScope: null,
-            token: "hr-token",
+            token: "sensitive-token",
           },
         ],
         catalog: buildCatalog(source, sensitive),
@@ -168,21 +162,21 @@ describeLive("semantic live", () => {
           text: readFileSync(path.join(ROOT, "semantic/metrics.md"), "utf8"),
         },
       ];
-      const salesHeaders = { authorization: "Bearer sales-token" };
-      const sales = await executeResourceRead(deps, salesHeaders, "semantic://metrics", documents);
-      expect(sales.ok).toBe(true);
-      if (sales.ok) {
-        expect((sales.data as { text: string }).text).not.toContain("compensation_cost");
+      const appHeaders = { authorization: "Bearer app-token" };
+      const appRead = await executeResourceRead(deps, appHeaders, "semantic://metrics", documents);
+      expect(appRead.ok).toBe(true);
+      if (appRead.ok) {
+        expect((appRead.data as { text: string }).text).not.toContain("compensation_cost");
       }
-      const hr = await executeResourceRead(
+      const sensitiveRead = await executeResourceRead(
         deps,
-        { authorization: "Bearer hr-token" },
+        { authorization: "Bearer sensitive-token" },
         "semantic://metrics",
         documents,
       );
-      expect(hr.ok).toBe(true);
-      if (hr.ok) {
-        expect((hr.data as { text: string }).text).toContain("compensation_cost");
+      expect(sensitiveRead.ok).toBe(true);
+      if (sensitiveRead.ok) {
+        expect((sensitiveRead.data as { text: string }).text).toContain("compensation_cost");
       }
     } finally {
       await pool.end();
@@ -309,9 +303,6 @@ describeAuditLive("PostgreSQL fail-closed audit hash chain (live DB)", () => {
       const sensitive = loadSensitiveColumns(
         readFileSync(path.join(ROOT, "policies/sensitive_columns.yaml"), "utf8"),
       );
-      const rowScopeLineage = loadRowScopeLineage(
-        readFileSync(path.join(ROOT, "policies/row_scope.yaml"), "utf8"),
-      );
       const source = await fetchCatalogSource(async (text) => {
         const result = await roPool.query(text);
         return { rows: result.rows as Record<string, unknown>[] };
@@ -319,28 +310,21 @@ describeAuditLive("PostgreSQL fail-closed audit hash chain (live DB)", () => {
       const deps: GatewayDeps = {
         clients: [
           {
-            clientId: "sales_south",
-            role: "sales_south",
+            clientId: "analytics_app",
             scopes: ["schema:read", "data:read"],
-            rowScope: { column: "region_group", value: "Nam" },
-            token: "live-sales-token",
+            token: "live-app-token",
           },
         ],
         catalog: buildCatalog(source, sensitive),
         policy: new ColumnScopePolicy(
           sensitive.columns.map((entry) => ({ ...entry })),
-          rowScopeLineage,
         ),
         sessionFactory: async () => {
           const client = await roPool.connect();
           return {
-            async beginReadOnly(context: SessionContext) {
+            async beginReadOnly() {
               await client.query("BEGIN READ ONLY");
               await client.query("SET LOCAL statement_timeout = '10s'");
-              await client.query(
-                "SELECT set_config('app.role', $1, true), set_config('app.row_scope', $2, true)",
-                [context.role, context.rowScope],
-              );
             },
             async readBounded(body: string, maxRows: number) {
               const res = await client.query(
@@ -368,7 +352,7 @@ describeAuditLive("PostgreSQL fail-closed audit hash chain (live DB)", () => {
       const runId = `live-audit-${Date.now()}`;
       const r1 = await executeToolCall(deps, {
         headers: {
-          authorization: "Bearer live-sales-token",
+          authorization: "Bearer live-app-token",
           "x-run-id": runId,
           "x-user-id": "live-tester",
         },
@@ -382,7 +366,7 @@ describeAuditLive("PostgreSQL fail-closed audit hash chain (live DB)", () => {
 
       const r2 = await executeToolCall(deps, {
         headers: {
-          authorization: "Bearer live-sales-token",
+          authorization: "Bearer live-app-token",
           "x-run-id": runId,
           "x-user-id": "live-tester",
         },

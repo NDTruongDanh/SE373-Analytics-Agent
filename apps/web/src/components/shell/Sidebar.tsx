@@ -29,8 +29,6 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
   const navigate = useNavigate();
   const { mode, toggleMode } = useAppTheme();
   const {
-    persona,
-    personas,
     toggleSidebar,
     setMobileNavOpen,
     setCommandMenuOpen,
@@ -42,7 +40,6 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
     apiHealthy,
   } = useWorkspace();
 
-  const activePersona = personas.find((item) => item.value === persona) ?? personas[0]!;
   const themeLabel = mode === "dark" ? "Chuyển sang giao diện sáng" : "Chuyển sang giao diện tối";
   const statusDotClass =
     apiHealthy === false
@@ -211,7 +208,7 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
           <div className="nao-scrollbar flex-1 space-y-0.5 overflow-y-auto pb-2">
             {threads.length === 0 ? (
               <p className="px-2 py-2 text-xs text-muted-foreground/80">
-                Chưa có lịch sử hội thoại cho vai trò này.
+                Chưa có lịch sử hội thoại.
               </p>
             ) : (
               threads.map((thread) => {
@@ -261,10 +258,10 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
             <div className="flex items-center justify-between gap-2 rounded-lg border border-sidebar-border bg-background/60 px-2.5 py-2">
               <div className="min-w-0">
                 <div className="truncate text-xs font-semibold text-sidebar-foreground">
-                  {activePersona.label}
+                  Trợ lý phân tích Chợ Sen
                 </div>
                 <div className="truncate text-[11px] text-muted-foreground">
-                  {activePersona.scopeNote}
+                  MCP read-only · agent_ro
                 </div>
               </div>
               <TooltipWrapper tooltipContent={themeLabel} side="top" align="end">

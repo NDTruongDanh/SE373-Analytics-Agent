@@ -11,9 +11,7 @@ import { parse as parseYaml } from "yaml";
 import { dbToolError } from "@shared/contracts";
 import {
   ColumnScopePolicy,
-  DEFAULT_ROW_SCOPE_LINEAGE_PATH,
   DEFAULT_SENSITIVE_COLUMNS_PATH,
-  loadRowScopeLineage,
   type SqlIdentifierAliases,
 } from "@shared/access-policy";
 import {
@@ -22,7 +20,7 @@ import {
   resolveClientTokens,
   type SensitiveColumns,
 } from "./config.js";
-import { authenticateRequest } from "./auth.js";
+import { authenticateRequest, requireScope } from "./auth.js";
 import {
   executeResourceRead,
   executeToolCall,
@@ -62,8 +60,6 @@ export interface GatewayAppOptions {
   sensitiveYaml?: string;
   clientsPath?: string;
   sensitivePath?: string;
-  rowScopeYaml?: string;
-  rowScopePath?: string;
   auditPath?: string;
   auditPool?: AuditPoolLike;
   harnessStateDatabaseUrl?: string;
@@ -201,10 +197,6 @@ export async function createGatewayApp(
     );
   const clients = resolveClientTokens(loadMcpClients(clientsYaml));
   const sensitive: SensitiveColumns = loadSensitiveColumns(sensitiveYaml);
-  const rowScopeLineage = loadRowScopeLineage(
-    options.rowScopeYaml ??
-      readFileSync(options.rowScopePath ?? DEFAULT_ROW_SCOPE_LINEAGE_PATH, "utf8"),
-  );
 
   initAudit(options.auditPath ?? path.resolve("logs/mcp_audit.jsonl"));
   const auditPgConn =
@@ -253,7 +245,6 @@ export async function createGatewayApp(
     identifierAliases: semanticIdentifierAliases(),
     policy: new ColumnScopePolicy(
       sensitive.columns.map((entry) => ({ ...entry })),
-      rowScopeLineage,
     ),
     sessionFactory: options.sessionFactory ?? defaultSessionFactory,
     search:
@@ -325,12 +316,12 @@ export async function createGatewayApp(
       {
         name: "data-dictionary",
         uri: "semantic://data-dictionary",
-        description: "Versioned table and column dictionary (role-filtered)",
+        description: "Versioned table and column dictionary (scope-filtered)",
       },
       {
         name: "metrics",
         uri: "semantic://metrics",
-        description: "Versioned metric definitions (role-filtered)",
+        description: "Versioned metric definitions (scope-filtered)",
       },
     ];
     for (const entry of resourceEntries) {
@@ -410,15 +401,9 @@ export async function createGatewayApp(
       res.status(401).json(auth.error);
       return;
     }
-    if (auth.auth.principal.role !== "admin") {
-      res
-        .status(403)
-        .json(
-          dbToolError(
-            "SCOPE_DENIED",
-            "only admin may trigger semantic re-indexing",
-          ),
-        );
+    const scopeError = requireScope(auth.auth.principal, "data:read");
+    if (scopeError !== null) {
+      res.status(403).json(scopeError);
       return;
     }
     try {

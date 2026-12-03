@@ -215,8 +215,7 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
             update = budgetTripUpdate(state, budget, pre.reason, startCalls, startTokens);
             mode = "budget_trip";
           } else {
-            const role = (rt.config.configurable as Record<string, unknown> | undefined)?.["roleScope"];
-            const prompt = buildAnswerPrompt(state, prepared, typeof role === "string" ? role : "authorized");
+            const prompt = buildAnswerPrompt(state, prepared);
             try {
               const out = await invokeJsonWithUsage(model, AnswerDraftSchema, prompt, {
                 budget,

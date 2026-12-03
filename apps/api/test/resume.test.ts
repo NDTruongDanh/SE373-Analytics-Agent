@@ -60,10 +60,7 @@ function eventsOf(events: Record<string, unknown>[], type: string): Record<strin
 }
 
 const stubEnv = {
-  MCP_TOKEN_SALES_SOUTH: "stub-sales",
-  MCP_TOKEN_MARKETING: "stub-marketing",
-  MCP_TOKEN_HR: "stub-hr",
-  MCP_TOKEN_ADMIN: "stub-admin",
+  MCP_TOKEN_APP: "stub-app",
 } as unknown as NodeJS.ProcessEnv;
 
 /** UC handler that pauses for approval, then answers from the resume value. */
@@ -140,18 +137,9 @@ describe("buildApp resume", () => {
   it("returns 404 for unknown runIds", async () => {
     const out = await post("/api/runs/does-not-exist/resume", {
       value: "approve",
-      persona: "sales_south",
       checkpointId: "ckpt-1",
     });
     expect(out.status).toBe(404);
-  });
-
-  it("rejects missing or unknown persona on /resume with 400", async () => {
-    const missing = await post("/api/runs/does-not-exist/resume", {
-      value: "approve",
-      checkpointId: "ckpt-1",
-    });
-    expect(missing.status).toBe(400);
   });
 
   it("rejects a non-object resume body with 400", async () => {
@@ -187,7 +175,7 @@ describe("buildApp resume", () => {
   });
 
   it("pauses on interrupt then resumes on the same thread without re-running", async () => {
-    const asked = await post("/api/ask", { question: "please review", persona: "sales_south" });
+    const asked = await post("/api/ask", { question: "please review" });
     expect(asked.status).toBe(200);
     const askBlocks = parseSse(asked.text);
     expect(askBlocks.map((b) => b.event)).toEqual(["intent_parsed", "interrupt_waiting"]);
@@ -196,33 +184,31 @@ describe("buildApp resume", () => {
     const checkpointId = askBlocks[1].data["checkpointId"] as string;
     expect(typeof checkpointId).toBe("string");
     expect(checkpointId.length).toBeGreaterThan(0);
-    expect(threadId.startsWith("chat:sales_south:")).toBe(true);
+    expect(threadId.startsWith("chat:analytics_app:")).toBe(true);
 
     // Stale checkpointId must fail 409 JSON before opening SSE stream
     const staleRes = await post(`/api/runs/${runId}/resume`, {
       value: "approve",
-      persona: "sales_south",
       checkpointId: "stale-checkpoint-id",
     });
     expect(staleRes.status).toBe(409);
 
-    // Another role/user (including data_admin) cannot approve or resume someone else's run
-    const otherRoleRes = await post(`/api/runs/${runId}/resume`, {
+    // Another user cannot approve or resume someone else's run
+    const otherUserBodyRes = await post(`/api/runs/${runId}/resume`, {
       value: "approve",
-      persona: "marketing",
+      userId: "other_user",
       checkpointId,
     });
-    expect(otherRoleRes.status).toBe(403);
-    const adminRoleRes = await post(`/api/runs/${runId}/resume`, {
-      value: "approve",
-      persona: "data_admin",
-      checkpointId,
+    expect(otherUserBodyRes.status).toBe(403);
+    const otherUserHeaderRes = await fetch(`${apiBase}/api/runs/${runId}/resume`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-user-id": "other_user" },
+      body: JSON.stringify({ value: "approve", checkpointId }),
     });
-    expect(adminRoleRes.status).toBe(403);
+    expect(otherUserHeaderRes.status).toBe(403);
 
     const resumed = await post(`/api/runs/${runId}/resume`, {
       value: "approve",
-      persona: "sales_south",
       checkpointId,
     });
     expect(resumed.status).toBe(200);
@@ -245,7 +231,6 @@ describe("buildApp resume", () => {
     // Resuming an already completed thread with no active interrupt returns 409
     const doubleResumed = await post(`/api/runs/${runId}/resume`, {
       value: "approve",
-      persona: "sales_south",
       checkpointId,
     });
     expect(doubleResumed.status).toBe(409);
@@ -254,7 +239,6 @@ describe("buildApp resume", () => {
   it("rejects invalid approvalMode on /ask with 400", async () => {
     const bad = await post("/api/ask", {
       question: "please review",
-      persona: "sales_south",
       approvalMode: "auto_all",
     });
     expect(bad.status).toBe(400);
@@ -263,7 +247,6 @@ describe("buildApp resume", () => {
   it("auto-approves operation interrupts in yolo mode while still pausing for clarifications", async () => {
     const yoloAsk = await post("/api/ask", {
       question: "please review",
-      persona: "sales_south",
       approvalMode: "yolo",
     });
     expect(yoloAsk.status).toBe(200);
@@ -280,12 +263,11 @@ describe("buildApp resume", () => {
       decision: "approve",
       mode: "yolo",
       autoApproved: true,
-      reviewer: "sales_south",
+      reviewer: "analytics_app",
     });
 
     const clarifyAsk = await post("/api/ask", {
       question: "please clarify",
-      persona: "sales_south",
       approvalMode: "yolo",
     });
     expect(clarifyAsk.status).toBe(200);
@@ -294,7 +276,7 @@ describe("buildApp resume", () => {
   });
 
   it("labels a direct UC clarification interrupt in its SSE and trace metadata", async () => {
-    const asked = await post("/api/ask", { question: "please clarify", persona: "sales_south" });
+    const asked = await post("/api/ask", { question: "please clarify" });
     expect(asked.status).toBe(200);
     const blocks = parseSse(asked.text);
     expect(blocks.map((b) => b.event)).toEqual(["intent_parsed", "interrupt_waiting"]);
@@ -311,7 +293,7 @@ describe("buildApp resume", () => {
   });
 
   it("rehydrates the thread from the trace file after a host restart", async () => {
-    const asked = await post("/api/ask", { question: "please review", persona: "marketing" });
+    const asked = await post("/api/ask", { question: "please review" });
     expect(asked.status).toBe(200);
     const askBlocks = parseSse(asked.text);
     const runId = askBlocks[0].data["runId"] as string;
@@ -319,11 +301,11 @@ describe("buildApp resume", () => {
     const checkpointId = askBlocks[1].data["checkpointId"] as string;
 
     // Seed the trace header line the rehydrator consumes: the first event a
-    // real run writes before pausing (runId, threadId, userId, role).
+    // real run writes before pausing (runId, threadId, userId).
     mkdirSync(tracesDir, { recursive: true });
     writeFileSync(
       `${tracesDir}/${runId}.jsonl`,
-      `${JSON.stringify({ runId, threadId, userId: "marketing", role: "marketing", node: "understand", type: "node_done", durationMs: 1, spanId: "seed-span" })}\n`,
+      `${JSON.stringify({ runId, threadId, userId: "analytics_app", node: "understand", type: "node_done", durationMs: 1, spanId: "seed-span" })}\n`,
       "utf8",
     );
 
@@ -347,7 +329,7 @@ describe("buildApp resume", () => {
       const res = await fetch(`${base}/api/runs/${runId}/resume`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ value: "approve", persona: "marketing", checkpointId }),
+        body: JSON.stringify({ value: "approve", checkpointId }),
       });
       expect(res.status).toBe(200);
       const blocks = parseSse(await res.text());
@@ -368,7 +350,6 @@ describe("buildApp resume", () => {
     writeFileSync(`${tracesDir}/bad-run.jsonl`, "not json at all\n", "utf8");
     const out = await post("/api/runs/bad-run/resume", {
       value: "approve",
-      persona: "sales_south",
       checkpointId: "ckpt-1",
     });
     expect(out.status).toBe(404);
@@ -412,7 +393,6 @@ describe("buildApp resume", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           question: "Vì sao doanh thu tháng 9 giảm?",
-          persona: "sales_south",
         }),
       });
       const text = await asked.text();
@@ -448,7 +428,7 @@ describe("buildApp resume", () => {
       const resumed = await fetch(`http://127.0.0.1:${port}/api/runs/${runId}/resume`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ value: { action: "APPROVE" }, persona: "sales_south", checkpointId }),
+        body: JSON.stringify({ value: { action: "APPROVE" }, checkpointId }),
       });
       const resText = await resumed.text();
       const resBlocks = parseSse(resText);
@@ -460,7 +440,7 @@ describe("buildApp resume", () => {
   });
 
   it("emits one approval_requested plus one approval_decided with metadata only", async () => {
-    const asked = await post("/api/ask", { question: "please review", persona: "sales_south" });
+    const asked = await post("/api/ask", { question: "please review" });
     expect(asked.status).toBe(200);
     const askBlocks = parseSse(asked.text);
     expect(askBlocks.map((b) => b.event)).toEqual(["intent_parsed", "interrupt_waiting"]);
@@ -482,7 +462,6 @@ describe("buildApp resume", () => {
     const secret = "s3cr3t-resume-canary-9zqx";
     const resumed = await post(`/api/runs/${runId}/resume`, {
       value: secret,
-      persona: "sales_south",
       checkpointId,
     });
     expect(resumed.status).toBe(200);
@@ -496,7 +475,7 @@ describe("buildApp resume", () => {
     const payload = decided[0]["payload"] as Record<string, unknown>;
     expect(payload["kind"]).toBe("approval");
     expect(payload["decision"]).toBe("provided");
-    expect(payload["reviewer"]).toBe("sales_south");
+    expect(payload["reviewer"]).toBe("analytics_app");
     expect(typeof payload["waitedMs"]).toBe("number");
     expect(payload["waitedMs"] as number).toBeGreaterThanOrEqual(0);
     expect(payload["valueLength"]).toBe(secret.length);
@@ -508,14 +487,13 @@ describe("buildApp resume", () => {
   });
 
   it("records allowlisted resume verdicts verbatim", async () => {
-    const asked = await post("/api/ask", { question: "please review", persona: "sales_south" });
+    const asked = await post("/api/ask", { question: "please review" });
     expect(asked.status).toBe(200);
     const askBlocks = parseSse(asked.text);
     const runId = askBlocks[0].data["runId"] as string;
     const checkpointId = askBlocks[1].data["checkpointId"] as string;
     const resumed = await post(`/api/runs/${runId}/resume`, {
       value: "approve",
-      persona: "sales_south",
       checkpointId,
     });
     expect(resumed.status).toBe(200);
@@ -530,9 +508,8 @@ describe("buildApp resume", () => {
 
 describe("buildResumeInvokeOptions", () => {
   const stored = {
-    threadId: "chat:sales_south:t1",
-    userId: "sales_south",
-    roleScope: "sales_south",
+    threadId: "chat:analytics_app:t1",
+    userId: "analytics_app",
     approvalMode: "default" as const,
     token: "stub-token",
     mcpUrl: "http://127.0.0.1:1/mcp",
@@ -550,7 +527,6 @@ describe("buildResumeInvokeOptions", () => {
         runId,
         threadId: stored.threadId,
         userId: stored.userId,
-        role: stored.roleScope,
         route: "text-to-sql",
         maskedColumns: [],
       },
@@ -598,10 +574,7 @@ describe("buildResumeInvokeOptions", () => {
   it("keeps the JSONL runId stable across ask and resume", async () => {
     const localDir = mkdtempSync(path.join(tmpdir(), "fullhost-resume-meta-"));
     const localEnv = {
-      MCP_TOKEN_SALES_SOUTH: "stub-sales",
-      MCP_TOKEN_MARKETING: "stub-marketing",
-      MCP_TOKEN_HR: "stub-hr",
-      MCP_TOKEN_ADMIN: "stub-admin",
+      MCP_TOKEN_APP: "stub-app",
     } as unknown as NodeJS.ProcessEnv;
     const seenConfigurable: Record<string, unknown>[] = [];
     const capturing: UcEntryHandler = async (state, rt) => {
@@ -635,7 +608,7 @@ describe("buildResumeInvokeOptions", () => {
       const askRes = await fetch(`${base}/api/ask`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "please review", persona: "sales_south" }),
+        body: JSON.stringify({ question: "please review" }),
       });
       expect(askRes.status).toBe(200);
       const askBlocks = parseSse(await askRes.text());
@@ -645,7 +618,7 @@ describe("buildResumeInvokeOptions", () => {
       const resumeRes = await fetch(`${base}/api/runs/${runId}/resume`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ value: "approve", persona: "sales_south", checkpointId }),
+        body: JSON.stringify({ value: "approve", checkpointId }),
       });
       expect(resumeRes.status).toBe(200);
       expect(parseSse(await resumeRes.text()).at(-1)?.event).toBe("completed");
@@ -723,11 +696,11 @@ describe("API Host Concurrency & Checkpoint Lifecycle (Issue #135)", () => {
     await new Promise<void>((resolve) => server.on("listening", resolve));
     const port = (server.address() as AddressInfo).port;
     try {
-      const threadId = "chat:sales_south:locked-thread";
+      const threadId = "chat:analytics_app:locked-thread";
       const firstReq = fetch(`http://127.0.0.1:${port}/api/ask`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "first", persona: "sales_south", threadId }),
+        body: JSON.stringify({ question: "first", threadId }),
       });
 
       // Wait briefly for first request to acquire lock
@@ -736,7 +709,7 @@ describe("API Host Concurrency & Checkpoint Lifecycle (Issue #135)", () => {
       const secondRes = await fetch(`http://127.0.0.1:${port}/api/ask`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "second", persona: "sales_south", threadId }),
+        body: JSON.stringify({ question: "second", threadId }),
       });
       expect(secondRes.status).toBe(409);
 
@@ -947,7 +920,7 @@ describe("API Host Concurrency & Checkpoint Lifecycle (Issue #135)", () => {
       const r1 = await fetch(`${localBase}/api/ask`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: "double interrupt", persona: "sales_south" }),
+        body: JSON.stringify({ question: "double interrupt" }),
       });
       const b1 = parseSse(await r1.text());
       const i1 = b1.find((b) => b.event === "interrupt_waiting");
@@ -957,7 +930,7 @@ describe("API Host Concurrency & Checkpoint Lifecycle (Issue #135)", () => {
       const r2 = await fetch(`${localBase}/api/runs/${runId}/resume`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ value: "approve", persona: "sales_south", checkpointId: ckpt1 }),
+        body: JSON.stringify({ value: "approve", checkpointId: ckpt1 }),
       });
       expect(r2.status).toBe(200);
       const b2 = parseSse(await r2.text());
@@ -968,14 +941,14 @@ describe("API Host Concurrency & Checkpoint Lifecycle (Issue #135)", () => {
       const stale = await fetch(`${localBase}/api/runs/${runId}/resume`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ value: "approve", persona: "sales_south", checkpointId: ckpt1 }),
+        body: JSON.stringify({ value: "approve", checkpointId: ckpt1 }),
       });
       expect(stale.status).toBe(409);
 
       const r3 = await fetch(`${localBase}/api/runs/${runId}/resume`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ value: "approve", persona: "sales_south", checkpointId: ckpt2 }),
+        body: JSON.stringify({ value: "approve", checkpointId: ckpt2 }),
       });
       expect(r3.status).toBe(200);
       const b3 = parseSse(await r3.text());

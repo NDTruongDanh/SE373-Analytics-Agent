@@ -9,7 +9,6 @@ import {
   sqlGuard,
   type AccessPolicy,
   type Principal,
-  type RowScopeApplied,
   type SqlIdentifierAliases,
 } from "@shared/access-policy";
 import {
@@ -18,7 +17,7 @@ import {
   type ScopeName,
 } from "./auth.js";
 import type { ResolvedClient } from "./config.js";
-import { executeReadOnly, sessionContextFor, type SessionFactory } from "./executor.js";
+import { executeReadOnly, type SessionFactory } from "./executor.js";
 import { sanitizeError } from "./errors.js";
 import { auditCall } from "./audit.js";
 import { findTable, type BuiltCatalog } from "./catalog.js";
@@ -87,7 +86,6 @@ export async function executeToolCall(
   const started = Date.now();
   let runId = "unknown";
   let userId = "";
-  let role = "";
   let clientId = "";
   let scopes: string[] = [];
   let params: unknown = req.args ?? {};
@@ -95,14 +93,11 @@ export async function executeToolCall(
   let piiHits = 0;
   let explainCost: number | null = null;
   let maskedColumns: string[] = [];
-  let rowScopeApplied: RowScopeApplied[] = [];
 
   const finishPolicy = (info: {
     maskedColumns: string[];
-    rowScopeApplied: RowScopeApplied[];
   }): void => {
     maskedColumns = info.maskedColumns;
-    rowScopeApplied = info.rowScopeApplied;
   };
 
   const finish = async (result: PipelineResult): Promise<PipelineResult> => {
@@ -112,7 +107,6 @@ export async function executeToolCall(
           ts: new Date().toISOString(),
           runId,
           userId,
-          role,
           clientId,
           scopes,
           tool: req.tool,
@@ -129,14 +123,12 @@ export async function executeToolCall(
           explainCost,
           piiHits,
           maskedColumns,
-          rowScopeApplied,
         });
       } else {
         await auditCall({
           ts: new Date().toISOString(),
           runId,
           userId,
-          role,
           clientId,
           scopes,
           tool: req.tool,
@@ -151,7 +143,6 @@ export async function executeToolCall(
           errorCode: result.error.code,
           piiHits,
           maskedColumns,
-          rowScopeApplied,
         });
       }
       return result;
@@ -179,22 +170,17 @@ export async function executeToolCall(
     const principal: Principal = auth.auth.principal;
     runId = auth.auth.runId;
     userId = auth.auth.userId;
-    role = principal.role;
-    clientId =
-      deps.clients.find((candidate) => candidate.role === principal.role)
-        ?.clientId ?? principal.role;
+    clientId = auth.auth.clientId;
     scopes = [...principal.scopes];
 
     const finishCounts = (counts: {
       rowCount: number;
       piiHits: number;
       maskedColumns?: string[];
-      rowScopeApplied?: RowScopeApplied[];
     }): void => {
       rowCount = counts.rowCount;
       piiHits = counts.piiHits;
       if (counts.maskedColumns !== undefined) maskedColumns = counts.maskedColumns;
-      if (counts.rowScopeApplied !== undefined) rowScopeApplied = counts.rowScopeApplied;
     };
 
     const scopeError = requireScope(principal, TOOL_SCOPES[tool] as ScopeName);
@@ -289,13 +275,11 @@ export async function executeToolCall(
         if (!policy.allowed) return finish(deny(policy.error));
         finishPolicy({
           maskedColumns: policy.maskedColumns,
-          rowScopeApplied: policy.rowScopeApplied,
         });
         const explained = await executeReadOnly(
           `EXPLAIN (FORMAT JSON) ${policy.sql}`,
           50,
           deps.sessionFactory,
-          sessionContextFor(principal),
         );
         if ("error" in explained) return finish(deny(explained.error));
         const plan = parseExplainPlan(explained.rows);
@@ -348,7 +332,6 @@ async function runSqlStages(
     rowCount: number;
     piiHits: number;
     maskedColumns?: string[];
-    rowScopeApplied?: RowScopeApplied[];
   }) => void,
 ): Promise<PipelineResult> {
   const guard = await sqlGuard(sql, deps.catalog.catalog, { aliases: deps.identifierAliases });
@@ -364,7 +347,6 @@ async function runSqlStages(
     policy.sql,
     maxRows,
     deps.sessionFactory,
-    sessionContextFor(principal),
   );
   if ("error" in executed) return { ok: false, error: executed.error };
   let hits = 0;
@@ -377,7 +359,6 @@ async function runSqlStages(
     rowCount: executed.rowCount,
     piiHits: hits,
     maskedColumns: policy.maskedColumns,
-    rowScopeApplied: policy.rowScopeApplied,
   });
   return {
     ok: true,
@@ -387,7 +368,6 @@ async function runSqlStages(
       rowCount: executed.rowCount,
       truncated: executed.truncated,
       maskedColumns: policy.maskedColumns,
-      rowScopeApplied: policy.rowScopeApplied,
       durationMs: executed.durationMs,
     },
   };
@@ -424,7 +404,6 @@ export async function executeResourceRead(
         ts: new Date().toISOString(),
         runId: "unknown",
         userId: "",
-        role: "",
         clientId: "",
         scopes: [],
         tool: `resource:${uri}`,
@@ -435,7 +414,6 @@ export async function executeResourceRead(
         errorCode: auth.error.code,
         piiHits: 0,
         maskedColumns: [],
-        rowScopeApplied: [],
       });
     } catch (error) {
       return { ok: false, error: sanitizeError(error) };
@@ -448,10 +426,7 @@ export async function executeResourceRead(
     ts: new Date().toISOString(),
     runId: auth.auth.runId,
     userId: auth.auth.userId,
-    role: principal.role,
-    clientId:
-      deps.clients.find((candidate) => candidate.role === principal.role)
-        ?.clientId ?? principal.role,
+    clientId: auth.auth.clientId,
     scopes: [...principal.scopes],
     tool: `resource:${uri}`,
     params: {},
@@ -459,7 +434,6 @@ export async function executeResourceRead(
     durationMs: Date.now() - started,
     piiHits: 0,
     maskedColumns: [] as string[],
-    rowScopeApplied: [] as RowScopeApplied[],
   };
   if (scopeError !== null) {
     try {

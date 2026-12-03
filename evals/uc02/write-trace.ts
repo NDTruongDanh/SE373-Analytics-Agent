@@ -51,7 +51,6 @@ async function main(): Promise<void> {
     runId: RUN_ID,
     threadId: THREAD_ID,
     userId: "eval",
-    role: "sales_south",
     tracesDir: TRACES_DIR,
   });
   const rt = {
@@ -61,7 +60,6 @@ async function main(): Promise<void> {
       configurable: {
         runId: RUN_ID,
         userId: "eval",
-        roleScope: "sales_south",
         threadId: THREAD_ID,
         mcpUrl: "http://127.0.0.1:1/mcp",
         token: "eval-token",

@@ -108,7 +108,6 @@ describe("tracer slice remnants", () => {
         runId,
         threadId: "t1",
         userId: "demo-user",
-        role: "sales_south",
         node: "run",
         type: "tool_call",
         durationMs: 1,

@@ -13,7 +13,6 @@ import {
   flushLangSmith,
 } from "@shared/agent/telemetry";
 import { dbToolError } from "@shared/contracts";
-import { resolveRequestPersona } from "../middleware/persona.js";
 import { SSE_HEADERS } from "../middleware/security.js";
 import {
   approvalDecision,
@@ -59,11 +58,6 @@ export function createRunsRouter(ctx: AppContext): Router {
       res.status(400).json(dbToolError("INVALID_PARAMS", "resume body must carry a non-empty checkpointId"));
       return;
     }
-    const resolved = resolveRequestPersona(req, res, ctx.registry, ctx.env, {
-      allowHeader: true,
-    });
-    if (!resolved) return;
-
     const stored =
       ctx.runs.get(runId) ??
       rehydrateRun(runId, ctx.registry, ctx.env, ctx.options.mcpUrl, ctx.tracesDir);
@@ -73,10 +67,13 @@ export function createRunsRouter(ctx: AppContext): Router {
     }
     if (!ctx.runs.has(runId)) ctx.runs.set(runId, stored);
 
-    if (
-      resolved.principal.userId !== stored.userId ||
-      resolved.principal.role !== stored.roleScope
-    ) {
+    const claimedUserId =
+      typeof req.body["userId"] === "string" && req.body["userId"].trim().length > 0
+        ? req.body["userId"].trim()
+        : typeof req.header("x-user-id") === "string" && req.header("x-user-id")!.trim().length > 0
+          ? req.header("x-user-id")!.trim()
+          : undefined;
+    if (claimedUserId !== undefined && claimedUserId !== stored.userId) {
       res.status(403).json(
         dbToolError(
           "SCOPE_DENIED",
@@ -138,7 +135,6 @@ export function createRunsRouter(ctx: AppContext): Router {
             runId,
             threadId: stored.threadId,
             userId: stored.userId,
-            role: stored.roleScope,
             route: savedRoute === RCA_ROUTE ? RCA_ROUTE : TEXT_TO_SQL_ROUTE,
             maskedColumns: [],
           })
@@ -155,7 +151,7 @@ export function createRunsRouter(ctx: AppContext): Router {
           checkpointId,
           decision: verdict.decision,
           mode: stored.approvalMode,
-          reviewer: resolved.principal.userId,
+          reviewer: stored.userId,
           waitedMs: lastApproval
             ? Math.max(0, Date.now() - lastApproval.tsMs)
             : 0,

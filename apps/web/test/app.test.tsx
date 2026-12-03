@@ -8,7 +8,7 @@ import { ResultDrawer } from "../src/drawer.js";
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 function sse(event: string, data: unknown): Response {
-  const envelope = { event, runId: "run-1", threadId: "chat:sales_south:thread-1", data };
+  const envelope = { event, runId: "run-1", threadId: "chat:thread-1", data };
   return new Response(`event: ${event}\ndata: ${JSON.stringify(envelope)}\n\n`, { headers: { "content-type": "text/event-stream" } });
 }
 
@@ -62,11 +62,11 @@ describe("chat interface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
     expect(await screen.findByText("Chọn vùng?")).toBeTruthy();
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/ask");
-    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ question: "Có bao nhiêu đơn?", persona: "sales_south", approvalMode: "default" });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({ question: "Có bao nhiêu đơn?", approvalMode: "default" });
     fireEvent.click(screen.getByRole("button", { name: "Nam" }));
     expect(await screen.findByText("Có 12 đơn hàng.")).toBeTruthy();
     expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/runs/run-1/resume");
-    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ value: "Nam", persona: "sales_south" });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ value: "Nam" });
     expect(screen.getByText("Mình cần bạn làm rõ trước khi tiếp tục.")).toBeTruthy();
     expect(screen.getByText("Đã hoàn tất câu trả lời.")).toBeTruthy();
   });
@@ -80,7 +80,7 @@ describe("chat interface", () => {
         const data = terminal === "interrupt_waiting"
           ? { pendingClarification: { question: "Chọn vùng?", options: ["Nam", "Bắc"] } }
           : { answerText: "Xong", message: "Failed" };
-        controller.enqueue(new TextEncoder().encode(`event: ${terminal}\ndata: ${JSON.stringify({ event: terminal, runId: "run-1", threadId: "chat:sales_south:thread-1", data })}\n\n`));
+        controller.enqueue(new TextEncoder().encode(`event: ${terminal}\ndata: ${JSON.stringify({ event: terminal, runId: "run-1", threadId: "chat:thread-1", data })}\n\n`));
       },
     });
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementationOnce(async (_url, init) => {
@@ -100,7 +100,7 @@ describe("chat interface", () => {
     }
     expect(await screen.findByText("Next")).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    if (terminal !== "interrupt_waiting") expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).threadId).toBe("chat:sales_south:thread-1");
+    if (terminal !== "interrupt_waiting") expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)).threadId).toBe("chat:thread-1");
   });
 
   it("shows API failures without inventing results", async () => {
@@ -157,7 +157,7 @@ describe("chat interface", () => {
     const vizEvent = {
       event: "viz",
       runId: "run-1",
-      threadId: "chat:sales_south:thread-1",
+      threadId: "chat:thread-1",
       data: {
         kind: "insight_report",
         title: "Doanh thu theo khu vực?",
@@ -197,7 +197,7 @@ describe("chat interface", () => {
     const completedEvent = {
       event: "completed",
       runId: "run-1",
-      threadId: "chat:sales_south:thread-1",
+      threadId: "chat:thread-1",
       data: { answer, vizSpec: { kind: "insight_report", report, openuiLang, truncated: true } },
     };
     streamController.enqueue(

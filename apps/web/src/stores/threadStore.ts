@@ -66,7 +66,6 @@ function isValidRecord(value: unknown): value is StoredThreadRecord {
   const rec = value as Record<string, unknown>;
   return (
     typeof rec.id === "string" &&
-    typeof rec.persona === "string" &&
     typeof rec.title === "string" &&
     typeof rec.updatedAt === "string" &&
     typeof rec.messageCount === "number" &&
@@ -102,16 +101,12 @@ export function saveStoredThreads(records: StoredThreadRecord[]): void {
   }
 }
 
-export function toThreadSummaries(
-  records: StoredThreadRecord[],
-  persona: string,
-): SavedThreadSummary[] {
+export function toThreadSummaries(records: StoredThreadRecord[]): SavedThreadSummary[] {
   return records
-    .filter((rec) => rec.persona === persona && rec.messageCount > 0)
+    .filter((rec) => rec.messageCount > 0)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .map(({ id, persona: recPersona, title, updatedAt, messageCount, threadId }) => ({
+    .map(({ id, title, updatedAt, messageCount, threadId }) => ({
       id,
-      persona: recPersona,
       title,
       updatedAt,
       messageCount,
@@ -123,7 +118,6 @@ export function upsertStoredThread(
   records: StoredThreadRecord[],
   update: {
     id: string;
-    persona: string;
     title?: string;
     messageCount: number;
     threadId?: string;
@@ -137,7 +131,6 @@ export function upsertStoredThread(
     "Cuộc hội thoại mới";
   const nextRecord: StoredThreadRecord = {
     id: update.id,
-    persona: update.persona,
     title: nextTitle.slice(0, 96),
     updatedAt: new Date().toISOString(),
     messageCount: update.messageCount,

@@ -12,7 +12,7 @@ function fail(leg: string, detail: string): never {
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
-    console.log("Usage: MCP_PORT=8081 MCP_TOKEN=$MCP_TOKEN_SALES_SOUTH pnpm external-client");
+    console.log("Usage: MCP_PORT=8081 MCP_TOKEN=$MCP_TOKEN_APP pnpm external-client");
     console.log("Manual Inspector steps are in the header comment of scripts/externalClient.ts.");
     return;
   }

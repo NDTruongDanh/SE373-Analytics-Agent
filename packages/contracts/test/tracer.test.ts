@@ -6,7 +6,6 @@ import {
   ErrorCodes,
   REPAIRABLE_CODES,
   RETRYABLE_CODES,
-  RowScopeAppliedSchema,
   RunQueryOutputSchema,
   SchemaCatalogSchema,
   TraceEventSchema,
@@ -17,8 +16,8 @@ import {
 // 1.0.0 breaking release: version bumped, field renames applied.
 
 describe("tracer contracts delta", () => {
-  it("keeps CONTRACTS_VERSION at 1.3.0", () => {
-    expect(CONTRACTS_VERSION).toBe("1.3.0");
+  it("keeps CONTRACTS_VERSION at 2.0.0", () => {
+    expect(CONTRACTS_VERSION).toBe("2.0.0");
   });
 
   it("inserts SQL_EXECUTION_ERROR after SENSITIVE_COLUMN_DENIED", () => {
@@ -69,7 +68,6 @@ describe("tracer contracts delta", () => {
       runId: "r1",
       threadId: "t1",
       userId: "u1",
-      role: "sales_south",
       node: "run",
       type: "tool_call",
       ts: new Date().toISOString(),
@@ -106,7 +104,7 @@ describe("tracer contracts delta", () => {
     expect(parsed.tables[0].columns[0].sensitive).toBe(true);
   });
 
-  it("carries the additive 1.1.0 rowScopeApplied on run_query output", () => {
+  it("parses run_query output with default maskedColumns", () => {
     const base = {
       columns: ["status", "n"],
       rows: [{ status: "completed", n: 7 }],
@@ -114,20 +112,12 @@ describe("tracer contracts delta", () => {
       truncated: false,
       durationMs: 2,
     };
-    // Pre-1.1.0 payloads without the field still parse, defaulting to [].
-    expect(RunQueryOutputSchema.parse(base).rowScopeApplied).toEqual([]);
-    const scoped = RunQueryOutputSchema.parse({
+    expect(RunQueryOutputSchema.parse(base).maskedColumns).toEqual([]);
+    const masked = RunQueryOutputSchema.parse({
       ...base,
       maskedColumns: ["customers.phone"],
-      rowScopeApplied: [{ table: "orders", column: "region" }],
     });
-    expect(scoped.maskedColumns).toEqual(["customers.phone"]);
-    expect(scoped.rowScopeApplied).toEqual([{ table: "orders", column: "region" }]);
-    // Scope records are column names only: empty or extra keys fail closed.
-    expect(() => RowScopeAppliedSchema.parse({ table: "", column: "region" })).toThrow();
-    expect(() =>
-      RowScopeAppliedSchema.parse({ table: "orders", column: "region", value: "south" }),
-    ).toThrow();
+    expect(masked.maskedColumns).toEqual(["customers.phone"]);
   });
 });
 
@@ -142,7 +132,6 @@ describe("tracer redaction contract", () => {
       runId: "r1",
       threadId: "t1",
       userId: "u1",
-      role: "sales_south",
       node: "run",
       type: "tool_call",
       ts: new Date().toISOString(),

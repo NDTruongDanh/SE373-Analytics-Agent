@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 function sse(event: string, data: unknown): Response {
-  const envelope = { event, runId: "run-uc05", threadId: "chat:sales_south:thread-uc05", data };
+  const envelope = { event, runId: "run-uc05", threadId: "chat:thread-uc05", data };
   return new Response(`event: ${event}\ndata: ${JSON.stringify(envelope)}\n\n`, {
     headers: { "content-type": "text/event-stream" },
   });
@@ -157,7 +157,7 @@ describe("PlanReviewPanel (UC-05 HITL plan review & editor)", () => {
       <PlanReviewPanel
         plan={makeSamplePlan()}
         runId="run-uc05"
-        threadId="chat:sales_south:thread-uc05"
+        threadId="chat:thread-uc05"
         checkpointId="ckpt-901"
         asOf="2026-10-01T07:00:00Z"
       />,

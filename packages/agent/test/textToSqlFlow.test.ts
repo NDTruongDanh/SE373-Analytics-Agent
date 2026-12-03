@@ -69,7 +69,6 @@ function runConfig(threadId = "t-flow", runId = "r-flow") {
       threadId,
       runId,
       userId: "u-flow",
-      roleScope: "sales_south",
       mcpUrl: "http://127.0.0.1:1/mcp",
       token: "tok",
     },

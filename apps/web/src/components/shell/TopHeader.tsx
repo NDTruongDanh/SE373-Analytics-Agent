@@ -1,18 +1,13 @@
-import { Tag } from "@openuidev/react-ui";
 import { Menu, PanelRight, Search } from "lucide-react";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
 export interface TopHeaderProps {
   currentTitle: string;
-  personaSwitchDisabled: boolean;
 }
 
-export function TopHeader({ currentTitle, personaSwitchDisabled }: TopHeaderProps) {
+export function TopHeader({ currentTitle }: TopHeaderProps) {
   const {
-    persona,
-    setPersona,
-    personas,
     setMobileNavOpen,
     setCommandMenuOpen,
     inspectorPayload,
@@ -23,7 +18,6 @@ export function TopHeader({ currentTitle, personaSwitchDisabled }: TopHeaderProp
     activeThreadKey,
   } = useWorkspace();
 
-  const activePersona = personas.find((item) => item.value === persona) ?? personas[0]!;
   const activeThread = threads.find((item) => item.id === activeThreadKey);
   const headingText =
     currentTitle === "Trợ lý phân tích" && activeThread ? activeThread.title : currentTitle;
@@ -57,28 +51,9 @@ export function TopHeader({ currentTitle, personaSwitchDisabled }: TopHeaderProp
           <span className="truncate text-sm font-medium text-foreground">{headingText}</span>
         </div>
 
-        <div className="hidden shrink-0 sm:block">
-          <Tag text={activePersona.shortLabel} size="sm" variant="info" />
-        </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="hidden sm:inline">Vai trò</span>
-          <select
-            value={persona}
-            disabled={personaSwitchDisabled}
-            onChange={(event) => setPersona(event.target.value)}
-            aria-label="Vai trò"
-            className="h-8 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:border-ring focus:border-primary focus:outline-none disabled:opacity-50"
-          >
-            {personas.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
 
         {inspectorPayload && (
           <button

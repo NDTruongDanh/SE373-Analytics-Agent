@@ -18,21 +18,18 @@ interface SeenCall {
   runId: string;
   auth: string;
   userId: string;
-  roleScope: string;
 }
 
 const PRINCIPAL_A: RunIdentity = {
   token: "tok-A",
   runId: "run-A",
   userId: "user-a",
-  roleScope: "sales_south",
 };
 
 const PRINCIPAL_B: RunIdentity = {
   token: "tok-B",
   runId: "run-B",
   userId: "user-b",
-  roleScope: "marketing",
 };
 
 describe("resolveCallHeaders", () => {
@@ -41,7 +38,6 @@ describe("resolveCallHeaders", () => {
       authorization: "Bearer tok-A",
       "x-run-id": "run-A",
       "x-user-id": "user-a",
-      "x-role-scope": "sales_south",
     });
   });
 
@@ -64,10 +60,9 @@ describe("identityFromConfigurable", () => {
         token: "t",
         runId: "r",
         userId: "u",
-        roleScope: "s",
         thread_id: "chat:u:s",
       }),
-    ).toEqual({ token: "t", runId: "r", userId: "u", roleScope: "s" });
+    ).toEqual({ token: "t", runId: "r", userId: "u" });
   });
 
   it("fails closed on missing or empty fields", () => {
@@ -77,7 +72,6 @@ describe("identityFromConfigurable", () => {
         token: "t",
         runId: "",
         userId: "u",
-        roleScope: "s",
       }),
     ).toThrow(/runId/);
     expect(() =>
@@ -85,7 +79,6 @@ describe("identityFromConfigurable", () => {
         token: "t",
         runId: "r",
         userId: 42,
-        roleScope: "s",
       }),
     ).toThrow(/userId/);
   });
@@ -163,7 +156,6 @@ describe("per-call identity on the wire", () => {
           runId: String(req.headers["x-run-id"] ?? ""),
           auth: String(req.headers["authorization"] ?? ""),
           userId: String(req.headers["x-user-id"] ?? ""),
-          roleScope: String(req.headers["x-role-scope"] ?? ""),
         });
         sse(res, body.id ?? 0, {
           content: [
@@ -213,14 +205,12 @@ describe("per-call identity on the wire", () => {
         runId: "run-A",
         auth: "Bearer tok-A",
         userId: "user-a",
-        roleScope: "sales_south",
       });
       expect(seen[1]).toMatchObject({
         tool: "run_query",
         runId: "run-B",
         auth: "Bearer tok-B",
         userId: "user-b",
-        roleScope: "marketing",
       });
     } finally {
       await client.close();

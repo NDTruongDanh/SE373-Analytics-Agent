@@ -73,7 +73,6 @@ describe("contract surface", () => {
         runId: "",
         threadId: "t1",
         userId: "u1",
-        role: "sales_lead",
         node: "generate",
         type: "tool_call",
         ts: "2026-10-25T12:00:00Z",

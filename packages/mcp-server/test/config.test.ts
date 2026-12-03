@@ -11,12 +11,10 @@ import {
 const YAML = `
 version: 1
 clients:
-  - clientId: hr
-    role: hr
-    tokenEnv: MCP_TOKEN_HR
+  - clientId: analytics_app
+    tokenEnv: MCP_TOKEN_APP
     scopes: [schema:read, data:read]
   - clientId: eval_probe
-    role: eval_probe
     tokenEnv: MCP_TOKEN_EVAL_PROBE
     scopes: [schema:read]
     evalOnly: true
@@ -25,33 +23,33 @@ clients:
 describe("resolveClientTokens evalOnly opt-in", () => {
   it("skips eval-only clients by default, so their token is not required", () => {
     const resolved = resolveClientTokens(loadMcpClients(YAML), {
-      MCP_TOKEN_HR: "hr-token",
+      MCP_TOKEN_APP: "app-token",
     } as NodeJS.ProcessEnv);
-    expect(resolved.map((c) => c.clientId)).toEqual(["hr"]);
+    expect(resolved.map((c) => c.clientId)).toEqual(["analytics_app"]);
   });
 
   it("does not opt in on any value other than \"1\"", () => {
     const resolved = resolveClientTokens(loadMcpClients(YAML), {
-      MCP_TOKEN_HR: "hr-token",
+      MCP_TOKEN_APP: "app-token",
       MCP_TOKEN_EVAL_PROBE: "eval-token",
       [EVAL_CLIENTS_ENV]: "true",
     } as NodeJS.ProcessEnv);
-    expect(resolved.map((c) => c.clientId)).toEqual(["hr"]);
+    expect(resolved.map((c) => c.clientId)).toEqual(["analytics_app"]);
   });
 
   it("loads eval-only clients when the flag is \"1\"", () => {
     const resolved = resolveClientTokens(loadMcpClients(YAML), {
-      MCP_TOKEN_HR: "hr-token",
+      MCP_TOKEN_APP: "app-token",
       MCP_TOKEN_EVAL_PROBE: "eval-token",
       [EVAL_CLIENTS_ENV]: "1",
     } as NodeJS.ProcessEnv);
-    expect(resolved.map((c) => c.clientId)).toEqual(["hr", "eval_probe"]);
+    expect(resolved.map((c) => c.clientId)).toEqual(["analytics_app", "eval_probe"]);
   });
 
   it("fails closed when opted in without the eval token", () => {
     expect(() =>
       resolveClientTokens(loadMcpClients(YAML), {
-        MCP_TOKEN_HR: "hr-token",
+        MCP_TOKEN_APP: "app-token",
         [EVAL_CLIENTS_ENV]: "1",
       } as NodeJS.ProcessEnv),
     ).toThrow(/MCP_TOKEN_EVAL_PROBE/);
@@ -60,7 +58,7 @@ describe("resolveClientTokens evalOnly opt-in", () => {
   it("still requires every regular client token", () => {
     expect(() =>
       resolveClientTokens(loadMcpClients(YAML), {} as NodeJS.ProcessEnv),
-    ).toThrow(/MCP_TOKEN_HR/);
+    ).toThrow(/MCP_TOKEN_APP/);
   });
 
   it("rejects a non-boolean evalOnly flag", () => {

@@ -27,25 +27,6 @@ import {
 } from "@/contexts/WorkspaceContext";
 import { postStream, StreamHttpError } from "@/stream";
 
-const FALLBACK_PERSONA_META: Record<string, { label: string; scopeNote: string }> = {
-  sales_south: {
-    label: "Kinh doanh miền Nam",
-    scopeNote: "Phạm vi: Khu vực miền Nam",
-  },
-  marketing: {
-    label: "Marketing",
-    scopeNote: "Phạm vi: Kênh & chiến dịch",
-  },
-  hr: {
-    label: "Nhân sự",
-    scopeNote: "Phạm vi: Vận hành & đơn hàng",
-  },
-  data_admin: {
-    label: "Quản trị dữ liệu",
-    scopeNote: "Phạm vi: Toàn hệ thống (Read-only)",
-  },
-};
-
 export interface ChatMessageItem {
   id?: string;
   role: "user" | "assistant";
@@ -61,7 +42,6 @@ export interface ChatMessageItem {
 }
 
 export interface ChatPageProps {
-  persona: string;
   state: ChatState;
   dispatch: (action: ChatAction) => void;
   history: ChatMessageItem[];
@@ -92,7 +72,7 @@ function isSavedChatMessage(value: unknown): value is ChatMessageItem {
   );
 }
 
-export function ChatPage({ persona, state, dispatch, history, setHistory }: ChatPageProps) {
+export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps) {
   const workspace = useOptionalWorkspace();
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
@@ -104,13 +84,6 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
   const restoredThreadIdRef = useRef<string | null>(null);
   const prevThreadKeyRef = useRef<string | undefined>(workspace?.activeThreadKey);
 
-  const personaInfo = workspace?.personas.find((item) => item.value === persona);
-  const fallbackPersona = FALLBACK_PERSONA_META[persona] ?? {
-    label: persona,
-    scopeNote: "Phạm vi dữ liệu theo vai trò",
-  };
-  const personaLabel = personaInfo?.label ?? fallbackPersona.label;
-  const scopeNote = personaInfo?.scopeNote ?? fallbackPersona.scopeNote;
   const activePromptDraft = workspace?.activePromptDraft ?? "";
   const setActivePromptDraft = workspace?.setActivePromptDraft;
   const activeThreadKey = workspace?.activeThreadKey;
@@ -312,7 +285,6 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
       currentWorkspace.upsertSessionTrace({
         runId,
         ...(threadId ? { threadId } : {}),
-        persona,
         question: questionTitle,
         status,
         startedAt,
@@ -491,7 +463,6 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
     dispatch({ type: "start" });
     void run("/api/ask", {
       question: text,
-      persona,
       approvalMode,
       ...(threadId ? { threadId } : {}),
     });
@@ -536,7 +507,6 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
       `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
       {
         value: trimmed,
-        persona,
         ...(state.checkpointId ? { checkpointId: state.checkpointId } : {}),
       },
       identity,
@@ -560,7 +530,6 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
       `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
       {
         value: submission.value,
-        persona,
         ...(checkpointId ? { checkpointId } : {}),
       },
       identity,
@@ -584,7 +553,6 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
       `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
       {
         value: decision,
-        persona,
         ...(checkpointId ? { checkpointId } : {}),
       },
       identity,
@@ -615,9 +583,6 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
     >
       {isEmpty ? (
         <EmptyChatHome
-          persona={persona}
-          personaLabel={personaLabel}
-          scopeNote={scopeNote}
           approvalMode={approvalMode}
           onApprovalModeChange={setApprovalMode}
           question={question}
@@ -633,7 +598,6 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
           <MessageThread
             history={history}
             state={state}
-            persona={persona}
             activeEvidence={activeEvidence}
             onSelectEvidence={setActiveEvidence}
             onChooseClarification={choose}
@@ -650,8 +614,6 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
             onChange={setQuestion}
             onSubmit={() => submitQuestion(question)}
             onStop={handleStop}
-            persona={persona}
-            personaLabel={personaLabel}
             approvalMode={approvalMode}
             onApprovalModeChange={setApprovalMode}
             threadId={activeThreadId}

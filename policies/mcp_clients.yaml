@@ -1,45 +1,27 @@
-# MCP client registry (MCP-04, D-11): role → scope mapping with row-scope
-# predicates. Secrets live ONLY in the environment variables named by
-# `tokenEnv` — never in this file. The gateway fails boot when the file is
-# malformed or any referenced token variable is missing or empty.
+# MCP client registry (MCP-04, D-11): client → scope mapping. Secrets live ONLY
+# in the environment variables named by `tokenEnv` — never in this file. The
+# gateway fails boot when the file is malformed or any referenced token variable
+# is missing or empty.
 version: 1
 clients:
-  - clientId: sales_south
-    role: sales_south
-    tokenEnv: MCP_TOKEN_SALES_SOUTH
+  - clientId: analytics_app
+    tokenEnv: MCP_TOKEN_APP
     scopes:
       - schema:read
       - data:read
-    rowScope:
-      column: region_group
-      value: Nam
-  - clientId: marketing
-    role: marketing
-    tokenEnv: MCP_TOKEN_MARKETING
-    scopes:
-      - schema:read
-      - data:read
-  - clientId: hr
-    role: hr
-    tokenEnv: MCP_TOKEN_HR
+  # Eval-only scope probes (UC-09):
+  # - eval_sensitive: carries data:sensitive for raw-value masking proof.
+  # - eval_schema_only: carries only schema:read for SCOPE_DENIED proof.
+  # evalOnly: the gateway registers them only when MCP_ENABLE_EVAL_CLIENTS=1
+  # (set by `pnpm eval` for its own gateway child); the API host never serves them.
+  - clientId: eval_sensitive
+    tokenEnv: MCP_TOKEN_EVAL_SENSITIVE
+    evalOnly: true
     scopes:
       - schema:read
       - data:read
       - data:sensitive
-  - clientId: admin
-    role: admin
-    tokenEnv: MCP_TOKEN_ADMIN
-    scopes:
-      - schema:read
-      - data:read
-      - data:sensitive
-  # Eval-only scope probe (issue #39): the single client carrying only
-  # schema:read, so the SCOPE_DENIED case proves the scope stage live.
-  # evalOnly: the gateway registers it only when MCP_ENABLE_EVAL_CLIENTS=1
-  # (set by `pnpm eval` for its own gateway child); the API host never
-  # serves it. MCP_TOKEN_EVAL_SCOPE is needed for `pnpm eval` only.
   - clientId: eval_schema_only
-    role: eval_schema_only
     tokenEnv: MCP_TOKEN_EVAL_SCOPE
     evalOnly: true
     scopes:

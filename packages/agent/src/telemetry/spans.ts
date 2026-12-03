@@ -1,7 +1,6 @@
 import { appendTraceEvent } from "../traces/writer.js";
 import type { SpanEmitter, SpanEvent } from "../state.js";
 import type { ExecutorSpan, SpanSink } from "../queryExecutor/executor.js";
-import type { RowScopeApplied } from "@shared/access-policy";
 
 export {
   buildLangSmithRunConfig,
@@ -47,7 +46,6 @@ export interface SpanContext {
   runId: string;
   threadId: string;
   userId: string;
-  role: string;
   tracesDir?: string;
 }
 
@@ -97,7 +95,6 @@ export interface AgentSpanEmitter extends SpanEmitter, SpanSink {
       rowCount?: number;
       columns?: string[];
       maskedColumns?: string[];
-      rowScopeApplied?: RowScopeApplied[];
       parentSpanId?: string;
       attempt?: number;
     },
@@ -167,7 +164,6 @@ export function createSpanEmitter(ctx: SpanContext): AgentSpanEmitter {
         runId: ctx.runId,
         threadId: ctx.threadId,
         userId: ctx.userId,
-        role: ctx.role,
         node: event.node,
         type: event.type,
         durationMs: event.durationMs ?? 0,
@@ -294,7 +290,6 @@ export function createSpanEmitter(ctx: SpanContext): AgentSpanEmitter {
       rowCount?: number;
       columns?: string[];
       maskedColumns?: string[];
-      rowScopeApplied?: RowScopeApplied[];
       ok?: boolean;
       /** Contract error code only — never message or PII. */
       code?: string;
@@ -313,9 +308,6 @@ export function createSpanEmitter(ctx: SpanContext): AgentSpanEmitter {
         ...(opts.rowCount !== undefined ? { rowCount: opts.rowCount } : {}),
         ...(opts.columns !== undefined ? { columns: opts.columns } : {}),
         ...(opts.maskedColumns !== undefined ? { maskedColumns: opts.maskedColumns } : {}),
-        ...(opts.rowScopeApplied !== undefined
-          ? { rowScopeApplied: opts.rowScopeApplied }
-          : {}),
       },
       parentSpanId: opts.parentSpanId,
       attempt: opts.attempt,

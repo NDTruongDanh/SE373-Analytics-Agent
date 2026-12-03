@@ -39,9 +39,8 @@ function readTransport(rt: RootRuntime): TracerRunConfig | null {
   const token = read("token");
   const runId = read("runId");
   const userId = read("userId");
-  const roleScope = read("roleScope");
-  if (!mcpUrl || !token || !runId || !userId || !roleScope) return null;
-  return { mcpUrl, token, runId, userId, roleScope, callbacks: rt.config.callbacks };
+  if (!mcpUrl || !token || !runId || !userId) return null;
+  return { mcpUrl, token, runId, userId, callbacks: rt.config.callbacks };
 }
 
 export function toStateChunk(

@@ -2,10 +2,7 @@ process.loadEnvFile();
 
 const required = [
   "AGENT_RO_DATABASE_URL",
-  "MCP_TOKEN_ADMIN",
-  "MCP_TOKEN_SALES_SOUTH",
-  "MCP_TOKEN_MARKETING",
-  "MCP_TOKEN_HR",
+  "MCP_TOKEN_APP",
 ] as const;
 const missing = required.filter((key) => !process.env[key]);
 if (missing.length > 0) {
@@ -51,10 +48,9 @@ try {
       config: {
         configurable: {
           mcpUrl: `http://127.0.0.1:${address.port}/mcp`,
-          token: process.env["MCP_TOKEN_ADMIN"],
+          token: process.env["MCP_TOKEN_APP"],
           runId: `uc05-live-${Date.now()}`,
           userId: "uc05-live-test",
-          roleScope: "admin",
         },
       },
     },

@@ -71,21 +71,12 @@ export const RunQueryInputSchema = z.object({
 
 export type RunQueryInput = z.infer<typeof RunQueryInputSchema>;
 
-// Column names only, never the scoped value (single source re-exported by @shared/access-policy).
-export const RowScopeAppliedSchema = z.strictObject({
-  table: z.string().min(1),
-  column: z.string().min(1),
-});
-
-export type RowScopeApplied = z.infer<typeof RowScopeAppliedSchema>;
-
 export const RunQueryOutputSchema = z.object({
   columns: z.array(z.string()),
   rows: z.array(z.record(z.string(), z.unknown())),
   rowCount: z.number().int().nonnegative(),
   truncated: z.boolean(),
   maskedColumns: z.array(z.string()).default([]),
-  rowScopeApplied: z.array(RowScopeAppliedSchema).default([]),
   durationMs: z.number().nonnegative(),
 });
 

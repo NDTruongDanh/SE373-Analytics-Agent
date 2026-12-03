@@ -3,23 +3,15 @@ import { createHash } from "node:crypto";
 export interface SemanticCacheContext {
   analysisState: unknown;
   semanticChunks: readonly unknown[];
-  role: string;
-  /** `null` is the explicit full-row scope; `undefined` disables caching. */
-  rowScope: unknown;
 }
 
 export function createSemanticCacheContext(args: {
   analysisState: unknown;
   semanticChunks: readonly unknown[];
-  role: string | null | undefined;
-  rowScope: unknown;
-}): SemanticCacheContext | undefined {
-  if (!args.role || args.rowScope === undefined) return undefined;
+}): SemanticCacheContext {
   return {
     analysisState: args.analysisState,
     semanticChunks: args.semanticChunks,
-    role: args.role,
-    rowScope: args.rowScope,
   };
 }
 
@@ -131,17 +123,6 @@ function stableJson(value: unknown): string {
   return JSON.stringify(stableValue(value));
 }
 
-function exactValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(exactValue);
-  if (typeof value !== "object" || value === null) return value;
-  const record = value as Record<string, unknown>;
-  return Object.fromEntries(
-    Object.keys(record)
-      .sort()
-      .map((key) => [key, exactValue(record[key])]),
-  );
-}
-
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
@@ -177,11 +158,7 @@ function cacheKeyFor(
     request: sha256(bodyText),
     providerSignature,
   });
-  // Preserve authorization values byte-for-byte; whitespace in a row-scope
-  // value may distinguish two different database predicates.
-  return sha256(
-    `${normalizedDimensions}\u0000${JSON.stringify(context.role)}\u0000${JSON.stringify(exactValue(context.rowScope))}`,
-  );
+  return sha256(normalizedDimensions);
 }
 
 function getCachedResponse(key: string, now: number): Response | null {
@@ -329,12 +306,7 @@ export function createProviderFetch(options: ProviderFetchOptions): typeof fetch
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const secondary = options.secondary;
   const cacheContext = options.cacheContext;
-  const cacheEnabled = Boolean(
-    cacheContext &&
-      cacheContext.role.trim().length > 0 &&
-      cacheContext.rowScope !== undefined &&
-      Object.hasOwn(cacheContext, "rowScope"),
-  );
+  const cacheEnabled = Boolean(cacheContext);
   const ttlMs = cacheTtlMs(env);
   const primaryURL = resolvedBaseURL(options.primaryBaseURL).toString().replace(/\/$/, "");
   const secondaryURL = secondary

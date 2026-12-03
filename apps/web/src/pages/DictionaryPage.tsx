@@ -32,7 +32,6 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { z } from "zod";
-import { useOptionalWorkspace } from "@/contexts/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
 const ReindexResultSchema = z.object({
@@ -43,10 +42,6 @@ const ReindexResultSchema = z.object({
 });
 
 type ReindexResult = z.infer<typeof ReindexResultSchema>;
-
-export interface DictionaryPageProps {
-  persona?: string;
-}
 
 type HubSectionId = "tables" | "metrics" | "policies" | "skills";
 
@@ -101,14 +96,13 @@ const HUB_ITEMS: ContextHubItem[] = [
       "SELECT status, COUNT(*) AS order_count\nFROM orders\nWHERE purchase_date >= '2026-09-01'\nGROUP BY status\nORDER BY order_count DESC;",
     fields: [
       { name: "order_id", type: "TEXT (PK)", role: "Khóa chính", notes: "Định danh duy nhất của đơn hàng" },
-      { name: "customer_id", type: "TEXT (FK)", role: "Join → customers", notes: "Truyền phạm vi hàng region_group qua khách hàng" },
+      { name: "customer_id", type: "TEXT (FK)", role: "Join → customers", notes: "Liên kết thông tin khách hàng và khu vực" },
       { name: "channel_id", type: "TEXT (FK)", role: "Join → channels", notes: "Kênh bán (Shopee, Lazada, TikTok, Website)" },
       { name: "status", type: "TEXT", role: "Dimension", notes: "Trạng thái đơn (delivered, returned, cancelled...)" },
       { name: "purchase_date", type: "DATE", role: "Time axis", notes: "Ngày phát sinh giao dịch" },
     ],
-    accessSummary: "Phạm vi hàng (row_scope): gián tiếp qua customers.customer_id → region_group.",
+    accessSummary: "Truy vấn read-only qua MCP role agent_ro với statement_timeout.",
     accessRules: [
-      "Vai trò sales_south / regional_manager_south tự động giới hạn theo customers.region_group = 'Nam'.",
       "Chỉ cho phép SELECT / WITH qua role agent_ro với statement_timeout.",
       "Đếm số đơn dùng COUNT(DISTINCT order_id) khi đã join order_items hoặc payments.",
     ],
@@ -128,13 +122,13 @@ const HUB_ITEMS: ContextHubItem[] = [
       "SELECT p.category_id, SUM(oi.price_vnd) AS revenue_vnd, SUM(oi.freight_vnd) AS freight_vnd\nFROM order_items oi\nJOIN orders o ON oi.order_id = o.order_id\nJOIN products p ON oi.product_id = p.product_id\nWHERE o.purchase_date >= '2026-09-01'\nGROUP BY p.category_id;",
     fields: [
       { name: "order_item_id", type: "TEXT (PK)", role: "Khóa chính", notes: "Định danh dòng hàng" },
-      { name: "order_id", type: "TEXT (FK)", role: "Join → orders", notes: "Truyền row_scope từ orders → customers" },
+      { name: "order_id", type: "TEXT (FK)", role: "Join → orders", notes: "Liên kết tới đơn hàng" },
       { name: "product_id", type: "TEXT (FK)", role: "Join → products", notes: "Liên kết SKU sản phẩm" },
       { name: "seller_id", type: "TEXT (FK)", role: "Join → sellers", notes: "Cửa hàng cung cấp" },
       { name: "price_vnd", type: "NUMERIC", role: "Measure", notes: "Giá trị hàng hóa (VNĐ)" },
       { name: "freight_vnd", type: "NUMERIC", role: "Measure", notes: "Phí vận chuyển dòng hàng (VNĐ)" },
     ],
-    accessSummary: "Phạm vi hàng (row_scope): gián tiếp qua orders.order_id → customers.region_group.",
+    accessSummary: "Truy vấn qua MCP run_query với kiểm soát chi phí query_cost.",
     accessRules: [
       "Bắt buộc có điều kiện lọc hoặc giới hạn khi quét bảng lớn (query_cost policy).",
       "Tổng doanh thu sản phẩm phải tính từ SUM(order_items.price_vnd), không nhân products.price_vnd với số đơn.",
@@ -145,10 +139,10 @@ const HUB_ITEMS: ContextHubItem[] = [
     section: "tables",
     name: "products",
     subtitle: "Danh mục SKU sản phẩm và thuộc tính vật lý",
-    badge: "Global",
+    badge: "Catalog",
     badgeVariant: "success",
     description:
-      "Bảng tra cứu dùng chung toàn hệ thống (global) chứa thông tin sản phẩm, ngành hàng và kích thước đóng gói.",
+      "Bảng tra cứu danh mục chứa thông tin sản phẩm, ngành hàng và kích thước đóng gói.",
     aliases: ["sản phẩm", "product", "SKU"],
     grain: "1 dòng / product_id",
     sqlSnippet:
@@ -160,7 +154,7 @@ const HUB_ITEMS: ContextHubItem[] = [
       { name: "price_vnd", type: "NUMERIC", role: "Catalog price", notes: "Giá niêm yết (không dùng thay order_items.price_vnd)" },
       { name: "weight_g", type: "INTEGER", role: "Attribute", notes: "Khối lượng đóng gói (gram)" },
     ],
-    accessSummary: "Phạm vi hàng (row_scope): global — mọi persona được phép tra cứu.",
+    accessSummary: "Bảng tra cứu công khai qua MCP schema:read / data:read.",
     accessRules: [
       "Bảng lookup dùng chung, không chứa cột PII.",
       "Doanh thu theo sản phẩm bắt buộc đi qua order_items.",
@@ -174,7 +168,7 @@ const HUB_ITEMS: ContextHubItem[] = [
     badge: "PII Protected",
     badgeVariant: "danger",
     description:
-      "Chứa thông tin khách hàng và cột region_group làm gốc cho chính sách row_scope. Các cột liên hệ nhạy cảm được che hoặc từ chối tùy phạm vi truy cập.",
+      "Chứa thông tin phân vùng khách hàng và các cột liên hệ nhạy cảm được che hoặc từ chối tùy phạm vi truy cập (scope).",
     aliases: ["khách hàng", "customer", "buyer"],
     grain: "1 dòng / customer_id",
     sqlSnippet:
@@ -182,10 +176,10 @@ const HUB_ITEMS: ContextHubItem[] = [
     fields: [
       { name: "customer_id", type: "TEXT (PK)", role: "Khóa chính", notes: "Mã tài khoản khách hàng" },
       { name: "province", type: "TEXT (FK)", role: "Join → regions", notes: "Tỉnh / thành phố trực thuộc TW" },
-      { name: "region_group", type: "TEXT", role: "Row-scope key", notes: "Bắc / Trung / Nam (dùng ép predicate)" },
+      { name: "region_group", type: "TEXT", role: "Dimension", notes: "Bắc / Trung / Nam" },
       { name: "name, phone, email, address", type: "TEXT", role: "Sensitive PII", notes: "Che khi chiếu (projection), chặn trong WHERE/GROUP BY" },
     ],
-    accessSummary: "Phạm vi hàng (row_scope): direct trên cột region_group.",
+    accessSummary: "Bảo vệ cột PII nhạy cảm dựa trên MCP scope (data:sensitive).",
     accessRules: [
       "4 cột nhạy cảm (name, phone, email, address) bị che tự động và chặn lọc/nhóm nếu thiếu quyền data:sensitive.",
       "Trace và câu trả lời luôn đi qua bộ quét PII trước khi phát SSE.",
@@ -209,7 +203,7 @@ const HUB_ITEMS: ContextHubItem[] = [
       { name: "Loại chỉ số", type: "Additive", role: "UC-05 RCA", notes: "Hỗ trợ Waterfall cộng tính & LMDI-I (Orders × AOV)" },
       { name: "Đơn vị", type: "VNĐ", role: "Format", notes: "Hiển thị triệu / tỷ VNĐ" },
     ],
-    accessSummary: "Thừa hưởng row_scope từ orders → customers.region_group.",
+    accessSummary: "Truy vấn đọc tổng hợp theo đơn hàng đã giao.",
     accessRules: [
       "Chống fan-out: không cộng lặp price_vnd khi join thêm bảng payments.",
       "Trong UC-05 RCA, biến động doanh thu phân rã theo chiều ngang (Region → Channel → Category → Product) và chiều dọc (Orders × AOV).",
@@ -232,7 +226,7 @@ const HUB_ITEMS: ContextHubItem[] = [
       { name: "Mẫu số", type: "COUNT(DISTINCT orders.order_id)", role: "Denominator", notes: "Số đơn hàng duy nhất" },
       { name: "Loại chỉ số", type: "Ratio", role: "UC-05 RCA", notes: "Phân rã Rate + Mix Effects (chống nghịch lý Simpson)" },
     ],
-    accessSummary: "Áp dụng đồng bộ row_scope cho cả tử số và mẫu số.",
+    accessSummary: "Áp dụng đồng bộ bộ lọc thời gian và trạng thái cho cả tử số và mẫu số.",
     accessRules: [
       "Luôn dùng NULLIF(..., 0) để tránh chia cho 0.",
       "Không tính trung bình cộng của các AOV phân đoạn mà không có trọng số đơn hàng.",
@@ -255,33 +249,31 @@ const HUB_ITEMS: ContextHubItem[] = [
       { name: "Đơn vị", type: "Phần trăm (%)", role: "Format", notes: "Giá trị gốc [0, 1], hiển thị × 100%" },
       { name: "Ngưỡng giám sát", type: "z-score + WoW%", role: "UC-10", notes: "Yêu cầu min_support để tránh nhiễu mẫu nhỏ" },
     ],
-    accessSummary: "Phạm vi hàng theo orders → customers.region_group.",
+    accessSummary: "Truy vấn trực tiếp trên orders qua MCP agent_ro.",
     accessRules: [
       "Kiểm tra min_support trước khi phát cảnh báo đột biến.",
       "Phân rã nguyên nhân bằng Rate + Mix Effects khi so sánh hai kỳ.",
     ],
   },
   {
-    id: "policy:row_scope",
+    id: "policy:pii_and_scope",
     section: "policies",
-    name: "region_group Row-Scope",
-    subtitle: "Chính sách phân vùng hàng theo vai trò MCP",
+    name: "MCP Scope & PII Policy",
+    subtitle: "Kiểm soát phạm vi client MCP và che dữ liệu nhạy cảm",
     badge: "AccessPolicy",
     badgeVariant: "danger",
     description:
-      "Định nghĩa trong policies/row_scope.yaml: mọi bảng mà role bị giới hạn theo vùng đọc được phải có đường dẫn lineage tới region_group (direct, via, hoặc global), nếu không gateway sẽ chặn truy vấn (fail-closed).",
-    aliases: ["row_scope", "region_group", "sales_south", "RLS"],
+      "Định nghĩa trong policies/mcp_clients.yaml và policies/sensitive_columns.yaml: gateway xác thực client token, kiểm tra scope (schema:read, data:read, data:sensitive), chặn truy vấn không hợp lệ và tự động che cột PII.",
+    aliases: ["AccessPolicy", "PII", "scope", "data:sensitive"],
     sqlSnippet:
-      "-- Ví dụ predicate do AccessPolicy tự động kiểm chứng / áp dụng:\nWHERE customers.region_group = 'Nam'",
+      "-- Client ứng dụng mặc định (analytics_app: schema:read, data:read)\n-- Cột PII bị che hoặc chặn nếu thiếu scope data:sensitive",
     fields: [
-      { name: "customers, sellers, regions", type: "direct", role: "Trực tiếp", notes: "Có sẵn cột region_group" },
-      { name: "orders", type: "via customers", role: "Gián tiếp", notes: "orders.customer_id = customers.customer_id" },
-      { name: "order_items, payments, reviews", type: "via orders", role: "Gián tiếp", notes: "Liên kết qua order_id → orders → customers" },
-      { name: "products, categories, channels, promotions", type: "global", role: "Dùng chung", notes: "Bảng danh mục chung toàn quốc" },
+      { name: "analytics_app", type: "schema:read, data:read", role: "App Client", notes: "Client mặc định của ứng dụng phân tích" },
+      { name: "customers, employees", type: "sensitive_columns", role: "PII Mask", notes: "Che giá trị thô và chặn lọc/nhóm theo PII khi thiếu data:sensitive" },
+      { name: "sqlGuard + query_cost", type: "AST + EXPLAIN", role: "Safety", notes: "Chỉ cho SELECT/WITH trên agent_ro với statement_timeout" },
     ],
     accessSummary: "Fail-closed tại mcp-server: auth → scope → zod → sqlGuard → AccessPolicy → executor → PII scan → audit.",
     accessRules: [
-      "sales_south và regional_manager_south chỉ nhìn thấy dữ liệu region_group = 'Nam'.",
       "Bảng employees và cột customers PII bị chặn nếu thiếu quyền data:sensitive.",
       "Không bao giờ truy cập trực tiếp pg từ agent hoặc web; mọi truy vấn đi qua MCP run_query.",
     ],
@@ -310,11 +302,11 @@ const HUB_ITEMS: ContextHubItem[] = [
   },
 ];
 
-async function triggerReindex(persona: string): Promise<ReindexResult> {
+async function triggerReindex(): Promise<ReindexResult> {
   const response = await fetch("/api/semantic/reindex", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ persona }),
+    body: JSON.stringify({}),
   });
   if (!response.ok) {
     const body = await response.text().catch(() => "");
@@ -323,9 +315,7 @@ async function triggerReindex(persona: string): Promise<ReindexResult> {
   return ReindexResultSchema.parse(await response.json());
 }
 
-export function DictionaryPage({ persona: personaProp }: DictionaryPageProps) {
-  const workspace = useOptionalWorkspace();
-  const persona = personaProp ?? workspace?.persona ?? "sales_south";
+export function DictionaryPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string>(HUB_ITEMS[0]!.id);
   const [collapsedSections, setCollapsedSections] = useState<Record<HubSectionId, boolean>>({
@@ -336,10 +326,8 @@ export function DictionaryPage({ persona: personaProp }: DictionaryPageProps) {
   });
 
   const reindex = useMutation({
-    mutationFn: () => triggerReindex(persona),
+    mutationFn: () => triggerReindex(),
   });
-
-  const isAdmin = persona === "data_admin";
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -379,8 +367,8 @@ export function DictionaryPage({ persona: personaProp }: DictionaryPageProps) {
             Từ điển dữ liệu &amp; Chỉ số
           </h1>
           <p className="m-0 text-sm text-muted-foreground">
-            Khám phá bảng dữ liệu, định nghĩa chỉ số, quy tắc nối bảng, chính sách row-scope và đồng bộ
-            chỉ mục vector ngữ nghĩa.
+            Khám phá bảng dữ liệu, định nghĩa chỉ số, quy tắc nối bảng, chính sách bảo vệ PII và đồng
+            bộ chỉ mục vector ngữ nghĩa.
           </p>
         </div>
       </header>
@@ -395,16 +383,16 @@ export function DictionaryPage({ persona: personaProp }: DictionaryPageProps) {
           }
           subtitle={
             <span>
-              Chỉ vai trò Quản trị dữ liệu (<code>data_admin</code>) mới có quyền gọi{" "}
+              Đồng bộ các chunk từ <code>semantic/*.yaml</code> qua{" "}
               <code>POST /api/semantic/reindex</code>.
             </span>
           }
           actions={
             <Button
               type="button"
-              variant={isAdmin ? "primary" : "secondary"}
+              variant="primary"
               size="small"
-              disabled={!isAdmin || reindex.isPending}
+              disabled={reindex.isPending}
               iconLeft={
                 <RefreshCw
                   className={cn("size-3.5", reindex.isPending && "animate-spin")}
@@ -417,14 +405,6 @@ export function DictionaryPage({ persona: personaProp }: DictionaryPageProps) {
             </Button>
           }
         />
-
-        {!isAdmin && (
-          <Callout
-            variant="info"
-            title="Cần quyền Quản trị dữ liệu"
-            description="Hãy chuyển vai trò ở góc trên bên phải sang Quản trị dữ liệu (data_admin) để kích hoạt đồng bộ chỉ mục ngữ nghĩa."
-          />
-        )}
 
         {reindex.isError && (
           <Callout

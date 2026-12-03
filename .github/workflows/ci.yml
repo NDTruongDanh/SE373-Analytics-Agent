@@ -118,11 +118,8 @@ jobs:
       AGENT_RO_DATABASE_URL: postgresql://agent_ro:chosen_agent_ro_dev@127.0.0.1:5433/chosen
       INDEXER_DATABASE_URL: postgresql://indexer:chosen_indexer_dev@127.0.0.1:5433/chosen
       HARNESS_STATE_DATABASE_URL: postgresql://harness_state:chosen_harness_state_dev@127.0.0.1:5433/chosen
-      # Fake CI-only MCP tokens (test fixtures, not secrets).
-      MCP_TOKEN_SALES_SOUTH: ci-sales-south-token
-      MCP_TOKEN_MARKETING: ci-marketing-token
-      MCP_TOKEN_HR: ci-hr-token
-      MCP_TOKEN_ADMIN: ci-admin-token
+      # Fake CI-only MCP token (test fixture, not a secret).
+      MCP_TOKEN_APP: ci-app-token
     steps:
       - name: Check out repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4

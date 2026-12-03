@@ -39,7 +39,6 @@ async function main(): Promise<void> {
     runId: RUN_ID,
     threadId: THREAD_ID,
     userId: "eval",
-    role: "sales_south",
     tracesDir: TRACES_DIR,
   });
   const rt = {

@@ -77,7 +77,7 @@ describe("withMcpToolRun", () => {
     const out = await withMcpToolRun(
       [tracer],
       "run_query",
-      { sql: "SELECT name FROM public.customers", maxRows: 5, runId: "r-1", userId: "u-1", roleScope: "sales_south" },
+      { sql: "SELECT name FROM public.customers", maxRows: 5, runId: "r-1", userId: "u-1" },
       async () => ({ text: ROW_RESULT }),
     );
     await flushLangSmith();

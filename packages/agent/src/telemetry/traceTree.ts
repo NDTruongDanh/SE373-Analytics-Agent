@@ -27,7 +27,6 @@ export interface TreeAuditLine {
   rowCount?: number;
   durationMs?: number;
   maskedColumns: string[];
-  rowScopeApplied: { table: string; column: string }[];
   errorCode?: string;
 }
 
@@ -68,18 +67,6 @@ function asStringArray(value: unknown): string[] {
   return Array.isArray(value)
     ? value.filter((entry): entry is string => typeof entry === "string")
     : [];
-}
-
-function asScopeArray(value: unknown): { table: string; column: string }[] {
-  if (!Array.isArray(value)) return [];
-  const out: { table: string; column: string }[] = [];
-  for (const entry of value) {
-    const record = asRecord(entry);
-    if (typeof record["table"] === "string" && typeof record["column"] === "string") {
-      out.push({ table: record["table"], column: record["column"] });
-    }
-  }
-  return out;
 }
 
 function asFiniteNumber(value: unknown): number | null {
@@ -158,7 +145,6 @@ export function joinAudits(
       ...(rowCount !== null ? { rowCount } : {}),
       ...(durationMs !== null ? { durationMs } : {}),
       maskedColumns: asStringArray(record["maskedColumns"]),
-      rowScopeApplied: asScopeArray(record["rowScopeApplied"]),
       ...(typeof errorCode === "string" ? { errorCode } : {}),
     });
   }

@@ -1,13 +1,10 @@
 import { Card, Tag } from "@openuidev/react-ui";
 import type { ApprovalMode } from "@shared/contracts";
-import { BarChart3, CornerDownRight, Database, GitBranch, MessageSquare, Shield } from "lucide-react";
+import { BarChart3, CornerDownRight, Database, GitBranch, MessageSquare } from "lucide-react";
 import type { RefObject } from "react";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 
 export interface EmptyChatHomeProps {
-  persona: string;
-  personaLabel: string;
-  scopeNote: string;
   approvalMode?: ApprovalMode;
   onApprovalModeChange?: (mode: ApprovalMode) => void;
   question: string;
@@ -19,32 +16,12 @@ export interface EmptyChatHomeProps {
   textareaRef?: RefObject<HTMLTextAreaElement>;
 }
 
-const PERSONA_SUGGESTIONS: Record<string, string[]> = {
-  sales_south: [
-    "Số lượng đơn hàng theo trạng thái trong khu vực miền Nam là bao nhiêu?",
-    "Doanh thu thuần theo từng kênh bán trong quý gần nhất như thế nào?",
-    "Vì sao doanh thu thuần tháng 9/2026 giảm so với tháng 8/2026?",
-    "Top 5 ngành hàng có giá trị đơn hàng cao nhất và tỷ lệ hoàn trả tương ứng?",
-  ],
-  marketing: [
-    "Doanh thu và số đơn hàng theo từng kênh marketing trong 6 tháng gần đây?",
-    "Tỷ lệ chuyển đổi và giá trị đơn hàng trung bình (AOV) giữa Shopee và Website chênh lệch ra sao?",
-    "Vì sao tỷ lệ hoàn trả đơn hàng tăng đột biến trong tháng vừa qua?",
-    "Ngành hàng nào đóng góp tăng trưởng đơn hàng mới tốt nhất theo tháng?",
-  ],
-  hr: [
-    "Thống kê số lượng đơn hàng được xử lý theo nhóm vận hành và trạng thái giao hàng?",
-    "Tỷ lệ giao hàng đúng hạn theo khu vực trong quý gần nhất là bao nhiêu?",
-    "So sánh khối lượng xử lý đơn hàng giữa các tháng gần đây?",
-    "Phân bổ trạng thái đơn hàng theo từng kênh bán hiện nay?",
-  ],
-  data_admin: [
-    "So sánh tổng doanh thu thuần giữa các khu vực Bắc, Trung, Nam theo tháng?",
-    "Số lượng đơn hàng theo trạng thái trên toàn hệ thống hiện nay là bao nhiêu?",
-    "Vì sao doanh thu thuần tháng 9/2026 giảm so với tháng 8/2026?",
-    "Top 10 sản phẩm có doanh thu cao nhất và tỷ trọng đóng góp toàn sàn?",
-  ],
-};
+const DEFAULT_SUGGESTIONS: string[] = [
+  "Số lượng đơn hàng theo trạng thái là bao nhiêu?",
+  "So sánh tổng doanh thu thuần giữa các khu vực Bắc, Trung, Nam theo tháng?",
+  "Vì sao doanh thu thuần tháng 9/2026 giảm so với tháng 8/2026?",
+  "Top 5 ngành hàng có giá trị đơn hàng cao nhất và tỷ lệ hoàn trả tương ứng?",
+];
 
 const CAPABILITIES = [
   {
@@ -86,9 +63,6 @@ const CAPABILITIES = [
 ];
 
 export function EmptyChatHome({
-  persona,
-  personaLabel,
-  scopeNote,
   approvalMode,
   onApprovalModeChange,
   question,
@@ -99,9 +73,6 @@ export function EmptyChatHome({
   waiting,
   textareaRef,
 }: EmptyChatHomeProps) {
-  const suggestions = PERSONA_SUGGESTIONS[persona] ?? PERSONA_SUGGESTIONS.sales_south;
-  const isAdmin = persona === "data_admin";
-
   return (
     <div className="nao-scrollbar relative flex min-h-full flex-1 flex-col items-center overflow-x-hidden overflow-y-auto px-4 py-8 md:py-14">
       <svg
@@ -119,13 +90,6 @@ export function EmptyChatHome({
       </svg>
 
       <div className="relative z-10 mx-auto my-auto flex w-full max-w-3xl flex-col items-center">
-        <Tag
-          size="sm"
-          variant={isAdmin ? "warning" : "info"}
-          icon={<Shield className="size-3" aria-hidden="true" />}
-          text={`${personaLabel} · ${scopeNote}`}
-        />
-
         <h1 className="mt-4 mb-6 text-center font-display text-2xl font-semibold tracking-tight text-foreground md:text-3xl">
           Bạn muốn phân tích dữ liệu gì?
         </h1>
@@ -134,8 +98,6 @@ export function EmptyChatHome({
           value={question}
           onChange={onQuestionChange}
           onSubmit={onSubmit}
-          persona={persona}
-          personaLabel={personaLabel}
           approvalMode={approvalMode}
           onApprovalModeChange={onApprovalModeChange}
           busy={busy}
@@ -149,7 +111,7 @@ export function EmptyChatHome({
             Gợi ý phân tích từ dữ liệu của bạn
           </p>
           <div className="stagger-children flex flex-col gap-0.5">
-            {suggestions.map((prompt) => (
+            {DEFAULT_SUGGESTIONS.map((prompt) => (
               <button
                 key={prompt}
                 type="button"

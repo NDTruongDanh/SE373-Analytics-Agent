@@ -41,22 +41,13 @@ function isChatHistoryArray(value: unknown[] | null): value is ChatMessageItem[]
 
 function WorkspaceShell() {
   const [state, dispatch] = useReducer(chatReducer, initialChat);
-  const [persona, setPersonaState] = useState("sales_south");
   const [history, setHistory] = useState<ChatMessageItem[]>([]);
   const location = useLocation();
 
-  const busy = state.phase === "streaming";
-  const personaSwitchDisabled = busy || state.phase === "waiting";
   const currentTitle =
     ROUTE_TITLES.find((item) =>
       item.end ? location.pathname === item.to : location.pathname.startsWith(item.to),
     )?.label ?? "Trợ lý phân tích";
-
-  const handlePersonaChange = useCallback((next: string) => {
-    setPersonaState(next);
-    setHistory([]);
-    dispatch({ type: "reset" });
-  }, []);
 
   const handleSelectThread = useCallback((_id: string, restored: unknown[] | null) => {
     setHistory(isChatHistoryArray(restored) ? restored : []);
@@ -70,19 +61,14 @@ function WorkspaceShell() {
 
   return (
     <WorkspaceProvider
-      persona={persona}
-      onPersonaChange={handlePersonaChange}
       onSelectThread={handleSelectThread}
       onStartNewChat={handleStartNewChat}
     >
       <div className="flex h-screen overflow-hidden bg-background text-foreground">
         <Sidebar />
-        <CommandMenu personaSwitchDisabled={personaSwitchDisabled} />
+        <CommandMenu />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <TopHeader
-            currentTitle={currentTitle}
-            personaSwitchDisabled={personaSwitchDisabled}
-          />
+          <TopHeader currentTitle={currentTitle} />
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <main className="nao-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto">
               <Routes>
@@ -90,7 +76,6 @@ function WorkspaceShell() {
                   path="/"
                   element={
                     <ChatPage
-                      persona={persona}
                       state={state}
                       dispatch={dispatch}
                       history={history}
@@ -99,7 +84,7 @@ function WorkspaceShell() {
                   }
                 />
                 <Route path="/alerts" element={<AlertsPage />} />
-                <Route path="/dictionary" element={<DictionaryPage persona={persona} />} />
+                <Route path="/dictionary" element={<DictionaryPage />} />
                 <Route path="/evals" element={<EvalTracesPage />} />
               </Routes>
             </main>

@@ -12,7 +12,6 @@ function fakeRuntime(): RootRuntime {
       configurable: {
         runId: "r",
         userId: "u",
-        roleScope: "sales_south",
         mcpUrl: "http://127.0.0.1:1/mcp",
         token: "t",
       },

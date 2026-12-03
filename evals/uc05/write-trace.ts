@@ -25,7 +25,6 @@ async function main(): Promise<void> {
     runId: RUN_ID,
     threadId: THREAD_ID,
     userId: "eval",
-    role: "sales_south",
     tracesDir: TRACES_DIR,
   });
 
@@ -95,7 +94,6 @@ async function main(): Promise<void> {
       configurable: {
         runId: RUN_ID,
         userId: "eval",
-        roleScope: "sales_south",
         threadId: THREAD_ID,
       },
     },

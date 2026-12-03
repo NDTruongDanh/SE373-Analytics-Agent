@@ -94,7 +94,6 @@ describe("traceTree audit join", () => {
         rowCount: 4,
         durationMs: 12,
         maskedColumns: ["customers.phone"],
-        rowScopeApplied: [{ table: "orders", column: "region" }],
       },
       {
         runId: "run-other",
@@ -103,7 +102,6 @@ describe("traceTree audit join", () => {
         rowCount: 9,
         durationMs: 3,
         maskedColumns: [],
-        rowScopeApplied: [],
       },
       { runId: RUN_ID, tool: "run_query" },
     ]);
@@ -114,7 +112,6 @@ describe("traceTree audit join", () => {
       rowCount: 4,
       durationMs: 12,
       maskedColumns: ["customers.phone"],
-      rowScopeApplied: [{ table: "orders", column: "region" }],
     });
   });
 });
@@ -198,7 +195,6 @@ describe("traceTree summary", () => {
         rowCount: 4,
         durationMs: 12,
         maskedColumns: [],
-        rowScopeApplied: [],
       },
     ]);
     expect(tree.runId).toBe(RUN_ID);

@@ -108,8 +108,6 @@ export function configurableForRun(
     threadId: run.threadId,
     runId,
     userId: run.userId,
-    roleScope: run.roleScope,
-    rowScope: run.rowScope ?? null,
     approvalMode: run.approvalMode,
     token: run.token,
     mcpUrl: run.mcpUrl,
@@ -149,7 +147,6 @@ export function buildRunGraph(
     runId,
     threadId: run.threadId,
     userId: run.userId,
-    role: run.roleScope,
     tracesDir: run.tracesDir,
   });
   const sent = new Set<string>();

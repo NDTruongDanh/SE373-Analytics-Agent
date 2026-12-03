@@ -18,7 +18,6 @@ import { escapedIlikePattern, isHighCardinalityDiagnosticColumn } from "../src/q
 const PRINCIPAL = {
   runId: "run-repair-1",
   userId: "demo-user",
-  roleScope: "sales_south",
 };
 
 const ORDERS_COLUMNS = [

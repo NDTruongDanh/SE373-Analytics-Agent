@@ -160,7 +160,6 @@ export function EvalTracesPage() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>Run ID</TableHead>
-                      <TableHead>Vai trò</TableHead>
                       <TableHead>Câu hỏi</TableHead>
                       <TableHead>Trạng thái</TableHead>
                       <TableHead>Bảng sử dụng</TableHead>
@@ -175,9 +174,6 @@ export function EvalTracesPage() {
                         <TableRow key={trace.runId}>
                           <TableCell className="font-mono text-[11px] text-foreground">
                             {trace.runId}
-                          </TableCell>
-                          <TableCell>
-                            <Tag variant="neutral" size="sm" text={trace.persona} />
                           </TableCell>
                           <TableCell className="max-w-xs truncate font-medium text-foreground">
                             {trace.question}
@@ -248,7 +244,6 @@ export function EvalTracesPage() {
                       size="sm"
                       text={traceStatusTag(selectedTrace.status).label}
                     />
-                    <Tag variant="neutral" size="sm" text={selectedTrace.persona} />
                   </div>
                 </div>
 

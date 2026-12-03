@@ -2,15 +2,10 @@ import { walk } from "@pgsql/traverse";
 import type { NodePath } from "@pgsql/traverse";
 import { deparse, parse } from "pgsql-parser";
 import type { DbToolError, ErrorCode, SchemaCatalog } from "@shared/contracts";
-import { dbToolError, type RowScopeApplied } from "@shared/contracts";
+import { dbToolError } from "@shared/contracts";
 import { sqlGuard } from "./guard.js";
 import type { GuardAst } from "./guard.js";
 import { DEFAULT_SENSITIVE_COLUMNS } from "./sensitive-columns.js";
-import {
-  DEFAULT_ROW_SCOPE_LINEAGE,
-  type LineageEntry,
-  type RowScopeLineage,
-} from "./row-scope-lineage.js";
 
 export type Clause =
   | "projection"
@@ -33,9 +28,7 @@ export type SensitiveEntry = { table: string; column: string };
 
 export type Principal = {
   userId: string;
-  role: string;
   scopes: string[];
-  rowScope?: { table?: string; column: string; value: string } | null;
 };
 
 export type PolicyResult =
@@ -43,11 +36,8 @@ export type PolicyResult =
       allowed: true;
       sql: string;
       maskedColumns: string[];
-      rowScopeApplied: RowScopeApplied[];
     }
   | { allowed: false; error: DbToolError };
-
-export { RowScopeAppliedSchema, type RowScopeApplied } from "@shared/contracts";
 
 export interface AccessPolicy {
   readonly name: string;
@@ -1069,59 +1059,6 @@ function fragmentVal(fragmentSql: string): Promise<unknown> {
   );
 }
 
-function sqlLiteral(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
-function lineageEntry(
-  tables: Record<string, LineageEntry>,
-  table: string,
-): LineageEntry | undefined {
-  if (table in tables) return tables[table];
-  const lowered = table.toLowerCase();
-  for (const [name, entry] of Object.entries(tables)) {
-    if (name.toLowerCase() === lowered) return entry;
-  }
-  return undefined;
-}
-
-function scopedKeySubquery(
-  table: string,
-  keyColumn: string,
-  tables: Record<string, LineageEntry>,
-  rowScope: NonNullable<Principal["rowScope"]>,
-): string {
-  const entry = lineageEntry(tables, table);
-  const select = `SELECT ${quoteIdent(keyColumn)} FROM ${quoteIdent(table)}`;
-  if (entry === "direct") {
-    return `${select} WHERE ${quoteIdent(rowScope.column)} = ${sqlLiteral(rowScope.value)}`;
-  }
-  if (entry === undefined || entry === "global") {
-    throw new PolicyError("FORBIDDEN_STATEMENT", `Row-scope lineage is broken at ${table}`);
-  }
-  return `${select} WHERE ${quoteIdent(entry.column)} IN (${scopedKeySubquery(entry.via, entry.parentColumn, tables, rowScope)})`;
-}
-
-async function whereFragment(predicateSql: string): Promise<unknown> {
-  let parsed: unknown;
-  try {
-    parsed = await parse(`SELECT 1 WHERE ${predicateSql}`);
-  } catch (error) {
-    throw new PolicyError(
-      "FORBIDDEN_STATEMENT",
-      `Row-scope predicate failed to parse: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  const select = asSelectStmt(
-    (parsed as { stmts?: { stmt?: unknown }[] }).stmts?.[0]?.stmt,
-  );
-  const where = select?.["whereClause"];
-  if (where === undefined) {
-    throw new PolicyError("FORBIDDEN_STATEMENT", "Row-scope predicate failed to parse");
-  }
-  return where;
-}
-
 function andWhere(node: Record<string, unknown>, key: "whereClause" | "havingClause", predicate: unknown): void {
   const existing = node[key] as unknown;
   node[key] =
@@ -1135,15 +1072,12 @@ export const MIN_GROUP_SIZE = 5;
 export class ColumnScopePolicy implements AccessPolicy {
   readonly name = "ColumnScopePolicy";
   private readonly extra: SensitiveEntry[];
-  private readonly lineage: RowScopeLineage;
 
   constructor(
     extraSensitive: SensitiveEntry[] = DEFAULT_SENSITIVE_COLUMNS.columns,
-    lineage: RowScopeLineage = DEFAULT_ROW_SCOPE_LINEAGE,
   ) {
     this.extra = extraSensitive.map((e) => ({ ...e }));
     Object.freeze(this.extra);
-    this.lineage = structuredClone(lineage);
   }
 
   async check(input: {
@@ -1199,24 +1133,8 @@ export class ColumnScopePolicy implements AccessPolicy {
       }
     }
 
-    // Inject server-minted row-scope predicates per level and record table/column only (never values).
-    const rowScopeApplied: RowScopeApplied[] = [];
     try {
-      if (principal.rowScope !== undefined && principal.rowScope !== null) {
-        const lineage = Object.entries(this.lineage.scopes).find(
-          ([column]) => column.toLowerCase() === principal.rowScope?.column.toLowerCase(),
-        )?.[1];
-        if (lineage === undefined) {
-          throw new PolicyError(
-            "FORBIDDEN_STATEMENT",
-            `No row-scope lineage declared for ${principal.rowScope.column}`,
-          );
-        }
-        if (await this.injectRowScopes(analysis.levels, principal.rowScope, lineage.tables, rowScopeApplied)) {
-          mutated = true;
-        }
-      }
-      // Small groups can re-identify people, so roles without data:sensitive only see groups of MIN_GROUP_SIZE+.
+      // Small groups can re-identify people, so clients without data:sensitive only see groups of MIN_GROUP_SIZE+.
       if (!hasSensitive && (await this.applyGroupSizeFloor(analysis.levels[0]?.node))) {
         mutated = true;
       }
@@ -1228,7 +1146,7 @@ export class ColumnScopePolicy implements AccessPolicy {
     }
 
     if (!mutated) {
-      return { allowed: true, sql, maskedColumns: [], rowScopeApplied: [] };
+      return { allowed: true, sql, maskedColumns: [] };
     }
 
     let finalSql: string;
@@ -1254,13 +1172,10 @@ export class ColumnScopePolicy implements AccessPolicy {
       return { allowed: false, error: reguard.error };
     }
     void reparsed;
-    const byScope = (a: RowScopeApplied, b: RowScopeApplied): number =>
-      a.table < b.table ? -1 : a.table > b.table ? 1 : a.column < b.column ? -1 : a.column > b.column ? 1 : 0;
     return {
       allowed: true,
       sql: finalSql,
       maskedColumns: [...maskedColumns].sort(),
-      rowScopeApplied: [...rowScopeApplied].sort(byScope),
     };
   }
 
@@ -1339,53 +1254,6 @@ export class ColumnScopePolicy implements AccessPolicy {
         `${ref.resolved.table.toLowerCase()}.${ref.resolved.column.toLowerCase()}`,
       );
     }
-  }
-
-  private async injectRowScopes(
-    levels: LevelScope[],
-    rowScope: NonNullable<Principal["rowScope"]>,
-    tables: Record<string, LineageEntry>,
-    applied: RowScopeApplied[],
-  ): Promise<boolean> {
-    let injected = false;
-    for (const level of levels) {
-      const direct = new Map<string, number>();
-      for (const entry of level.entries) {
-        if (entry.kind !== "table") continue;
-        const lineage = lineageEntry(tables, entry.tableName);
-        if (lineage === undefined) {
-          deny("FORBIDDEN_STATEMENT", `Table has no row-scope lineage: ${entry.tableName}`);
-        }
-        // A pass-through CTE is scoped inside its own query level and may not expose the scope column.
-        if (lineage === "global" || entry.cte === true) continue;
-        const table = entry.tableName.toLowerCase();
-        let predicateSql: string;
-        if (lineage === "direct") {
-          direct.set(table, (direct.get(table) ?? 0) + 1);
-          if ((direct.get(table) ?? 0) > 1) {
-            deny("FORBIDDEN_STATEMENT", "Row-scope placement is ambiguous");
-          }
-          predicateSql = `${quoteIdent(entry.qualifier)}.${quoteIdent(rowScope.column)} = ${sqlLiteral(rowScope.value)}`;
-        } else {
-          predicateSql =
-            `${quoteIdent(entry.qualifier)}.${quoteIdent(lineage.column)} IN ` +
-            `(${scopedKeySubquery(lineage.via, lineage.parentColumn, tables, rowScope)})`;
-        }
-        applied.push({ table, column: rowScope.column });
-        andWhere(level.node, "whereClause", await whereFragment(predicateSql));
-        injected = true;
-      }
-      // A non-enumerable derived source over a scoped table hides where the predicate must go.
-      for (const entry of level.entries) {
-        if (entry.kind !== "derived" || entry.outputs !== null) continue;
-        for (const rel of collectRangeVars(entry.sourceNode)) {
-          if (lineageEntry(tables, rel) !== "global") {
-            deny("FORBIDDEN_STATEMENT", "Row-scope table is referenced opaquely");
-          }
-        }
-      }
-    }
-    return injected;
   }
 
   private async applyGroupSizeFloor(node: Record<string, unknown> | undefined): Promise<boolean> {

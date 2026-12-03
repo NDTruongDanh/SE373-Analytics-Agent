@@ -9,12 +9,7 @@ import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { warmupSqlGuard, ColumnScopePolicy } from "@shared/access-policy";
 import type { SearchSemanticLayerChunk } from "@shared/contracts";
 import { setAuditDestinationForTests } from "../src/audit.js";
-import {
-  sessionContextFor,
-  UNSCOPED_ROW_SCOPE,
-  type SessionContext,
-  type SessionFactory,
-} from "../src/executor.js";
+import { type SessionFactory } from "../src/executor.js";
 import {
   executeResourceRead,
   executeToolCall,
@@ -27,24 +22,18 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const CLIENTS: ResolvedClient[] = [
   {
-    clientId: "sales_south",
-    role: "sales_south",
+    clientId: "analytics_app",
     scopes: ["schema:read", "data:read"],
-    rowScope: { column: "region_group", value: "Nam" },
     token: "sales-token",
   },
   {
-    clientId: "hr",
-    role: "hr",
+    clientId: "eval_sensitive",
     scopes: ["schema:read", "data:read", "data:sensitive"],
-    rowScope: null,
     token: "hr-token",
   },
   {
     clientId: "meta",
-    role: "meta",
     scopes: ["schema:read"],
-    rowScope: null,
     token: "meta-token",
   },
 ];
@@ -99,7 +88,6 @@ interface StubBehavior {
 
 interface StubCall {
   began: boolean;
-  context?: SessionContext;
   bodies: string[];
   rolledBack: boolean;
   released: boolean;
@@ -107,8 +95,8 @@ interface StubCall {
 
 function stubFactory(behavior: StubBehavior, calls: StubCall[]): SessionFactory {
   return async () => ({
-    async beginReadOnly(context: SessionContext): Promise<void> {
-      calls.push({ began: true, context, bodies: [], rolledBack: false, released: false });
+    async beginReadOnly(): Promise<void> {
+      calls.push({ began: true, bodies: [], rolledBack: false, released: false });
     },
     async readBounded(body: string, maxRows: number) {
       void maxRows;
@@ -321,11 +309,8 @@ describe("pipeline policy stage", () => {
     const audit = lastAudit();
     expect(audit["decision"]).toBe("allow");
     expect(audit["piiHits"]).toBe(1);
-    // G5: the allow line carries the server-minted RBAC record.
+    // G5: the allow line carries the server-minted masking record.
     expect(audit["maskedColumns"]).toEqual(["customers.phone"]);
-    expect(audit["rowScopeApplied"]).toEqual([
-      { table: "customers", column: "region_group" },
-    ]);
   });
 
   it("denies a sensitive column in a WHERE clause without data:sensitive", async () => {
@@ -338,38 +323,15 @@ describe("pipeline policy stage", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.code).toBe("SENSITIVE_COLUMN_DENIED");
     expect(calls).toHaveLength(0);
-    // G5: the deny line carries the RBAC fields (empty — nothing applied)
+    // G5: the deny line carries the masking fields (empty — nothing applied)
     // plus the error code.
     const audit = lastAudit();
     expect(audit["decision"]).toBe("deny");
     expect(audit["errorCode"]).toBe("SENSITIVE_COLUMN_DENIED");
     expect(audit["maskedColumns"]).toEqual([]);
-    expect(audit["rowScopeApplied"]).toEqual([]);
   });
 
-  it("injects the sales_south row-scope predicate on a scoped table", async () => {
-    const { deps, calls } = makeDeps({ rows: [{ id: "1" }], columns: ["id"] });
-    const result = await executeToolCall(deps, {
-      headers: headers("sales-token"),
-      tool: "run_query",
-      args: { sql: "SELECT id FROM sellers", maxRows: 10 },
-    });
-    expect(result.ok).toBe(true);
-    const body = calls[0]?.bodies[0] ?? "";
-    expect(body).toContain("region_group");
-    expect(body).toContain("Nam");
-    // G5: the allow line records the applied scope by table/column only —
-    // never the scoped value.
-    const audit = lastAudit();
-    expect(audit["decision"]).toBe("allow");
-    expect(audit["maskedColumns"]).toEqual([]);
-    expect(audit["rowScopeApplied"]).toEqual([
-      { table: "sellers", column: "region_group" },
-    ]);
-    expect(JSON.stringify(audit)).not.toContain("Nam");
-  });
-
-  it("leaves SQL untouched when the principal carries no row-scope", async () => {
+  it("leaves non-sensitive SQL untouched", async () => {
     const { deps, calls } = makeDeps({ rows: [{ id: "1" }], columns: ["id"] });
     const result = await executeToolCall(deps, {
       headers: headers("hr-token"),
@@ -602,47 +564,5 @@ describe("deployment guardrails", () => {
       .join("\n");
     expect(stripped).toContain("127.0.0.1");
     expect(stripped).not.toContain("0.0.0.0");
-  });
-});
-
-describe("engine row-level security session context", () => {
-  it("passes the row-scope value of a scoped principal to run_query and explain_query", async () => {
-    const { deps, calls } = makeDeps({ rows: [{ id: "1" }], columns: ["id"] });
-    await executeToolCall(deps, {
-      headers: headers("sales-token"),
-      tool: "run_query",
-      args: { sql: "SELECT id FROM sellers", maxRows: 10 },
-    });
-    await executeToolCall(deps, {
-      headers: headers("sales-token"),
-      tool: "explain_query",
-      args: { sql: "SELECT id FROM sellers" },
-    });
-    expect(calls.map((call) => call.context)).toEqual([
-      { role: "sales_south", rowScope: "Nam" },
-      { role: "sales_south", rowScope: "Nam" },
-    ]);
-  });
-
-  it("marks an unscoped principal with the unscoped sentinel", async () => {
-    const { deps, calls } = makeDeps({ rows: [{ id: "1" }], columns: ["id"] });
-    await executeToolCall(deps, {
-      headers: headers("hr-token"),
-      tool: "run_query",
-      args: { sql: "SELECT id FROM orders", maxRows: 10 },
-    });
-    expect(calls[0]?.context).toEqual({ role: "hr", rowScope: UNSCOPED_ROW_SCOPE });
-  });
-});
-
-describe("sessionContextFor", () => {
-  it("fails closed for a row scope the engine policies do not cover", () => {
-    expect(
-      sessionContextFor({ role: "x", rowScope: { column: "province", value: "HCM" } }),
-    ).toEqual({ role: "x", rowScope: "" });
-    expect(sessionContextFor({ role: "x", rowScope: null })).toEqual({
-      role: "x",
-      rowScope: UNSCOPED_ROW_SCOPE,
-    });
   });
 });

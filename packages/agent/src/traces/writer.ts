@@ -8,7 +8,6 @@ export interface TracerTraceEvent {
   runId: string;
   threadId: string;
   userId: string;
-  role: string;
   node: string;
   type: string;
   durationMs: number;
