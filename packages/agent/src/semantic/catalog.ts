@@ -22,6 +22,7 @@ let cachedAliases: SqlIdentifierAliases | null = null;
 let cachedChunkAliases: ReadonlyMap<string, readonly string[]> | null = null;
 let cachedJoinEdges: readonly (readonly [string, string])[] | null = null;
 let cachedJoinRules: readonly SemanticJoinRuleMeta[] | null = null;
+let cachedRestrictedColumns: readonly { column: string; aliases: readonly string[] }[] | null = null;
 
 export interface SemanticJoinRuleMeta {
   chunkId: string;
@@ -149,6 +150,44 @@ export function loadSqlIdentifierAliases(
   return aliases;
 }
 
+function normalizedWords(value: string): string {
+  return value.normalize("NFD").replace(/\p{M}/gu, "")
+    .replace(/[đĐ]/g, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** Detect a requested protected field even when its semantic chunk is withheld. */
+export function findRestrictedColumnMention(
+  question: string,
+  semanticDir: string = DEFAULT_SEMANTIC_DIR,
+): string | null {
+  let columns = semanticDir === DEFAULT_SEMANTIC_DIR ? cachedRestrictedColumns : null;
+  if (columns === null) {
+    const file = path.join(semanticDir, "columns.yaml");
+    columns = existsSync(file)
+      ? entriesFromYaml(readFileSync(file, "utf8"))
+          .filter((entry) => entry["sensitivity"] === "restricted_pii" &&
+            typeof entry["column"] === "string")
+          .map((entry) => ({
+            column: entry["column"] as string,
+            aliases: [entry["column"] as string, ...(
+              Array.isArray(entry["aliases"])
+                ? entry["aliases"].filter((alias): alias is string => typeof alias === "string")
+                : []
+            )],
+          }))
+      : [];
+    if (semanticDir === DEFAULT_SEMANTIC_DIR) cachedRestrictedColumns = columns;
+  }
+  const words = ` ${normalizedWords(question)} `;
+  for (const { column, aliases } of columns) {
+    if (aliases.some((alias) => {
+      const normalized = normalizedWords(alias);
+      return normalized.length > 0 && words.includes(` ${normalized} `);
+    })) return column;
+  }
+  return null;
+}
+
 export function loadSemanticJoinEdges(
   semanticDir: string = DEFAULT_SEMANTIC_DIR,
 ): readonly (readonly [string, string])[] {
@@ -243,4 +282,5 @@ export function resetSemanticCatalogCacheForTests(): void {
   cachedChunkAliases = null;
   cachedJoinEdges = null;
   cachedJoinRules = null;
+  cachedRestrictedColumns = null;
 }

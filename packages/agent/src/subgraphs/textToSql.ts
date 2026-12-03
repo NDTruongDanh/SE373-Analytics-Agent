@@ -60,7 +60,7 @@ import {
   type UcEntryHandler,
   type PendingClarification,
 } from "../state.js";
-import { loadSemanticCatalogIds, loadSemanticJoinEdges } from "../semantic/catalog.js";
+import { findRestrictedColumnMention, loadSemanticCatalogIds, loadSemanticJoinEdges } from "../semantic/catalog.js";
 import {
   buildCannotAnswer,
   checkUnknownTerms,
@@ -1116,12 +1116,20 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     });
     const failedCalls = budget.llmCalls - startCalls;
     const resolvedIntent = resolveMultiTurnIntent(state, intent);
+    const restrictedColumn = findRestrictedColumnMention(state.question);
     const groundedQuery = resolvedIntent.kind === "intent" && resolvedIntent.followUp
       ? buildGroundedSearchQuery(state.question, resolvedIntent.intent)
       : state.question;
     return {
       budgetExceeded: false,
-      ...(resolvedIntent.kind === "intent"
+      ...(restrictedColumn
+        ? {
+            status: "restricted" as const,
+            sql: null,
+            pendingClarification: null,
+            answerText: `Truy vấn này cần quyền truy cập cột nhạy cảm ${restrictedColumn}; không thể trả lời bằng dữ liệu khác.`,
+          }
+        : resolvedIntent.kind === "intent"
         ? {
             status: "no_data" as const,
             answerText: "",
