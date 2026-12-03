@@ -168,6 +168,49 @@ function chunkMatchesTerm(
   return false;
 }
 
+function joinRuleMatchesTerm(
+  term: string,
+  chunk: GroundingChunk,
+  aliases: readonly string[],
+): boolean {
+  const needle = term.normalize("NFC").toLowerCase().trim();
+  if (!needle) return true;
+  const needleFolded = foldAscii(needle).trim();
+  const body = (chunk.content ?? chunk.text ?? "").normalize("NFC").toLowerCase();
+  const foldedBody = foldAscii(body);
+  if (
+    body.includes(needle) ||
+    (needleFolded.length > 0 && foldedBody.includes(needleFolded)) ||
+    chunk.chunkId.toLowerCase().includes(needle)
+  ) {
+    return true;
+  }
+  for (const rawAlias of aliases) {
+    const alias = rawAlias.normalize("NFC").toLowerCase().trim();
+    if (alias.length < 2) continue;
+    const aliasFolded = foldAscii(alias).trim();
+    if (
+      alias === needle ||
+      needle.includes(alias) ||
+      alias.includes(needle) ||
+      (needleFolded.length > 0 &&
+        aliasFolded.length >= 2 &&
+        (aliasFolded === needleFolded ||
+          needleFolded.includes(aliasFolded) ||
+          aliasFolded.includes(needleFolded)))
+    ) {
+      return true;
+    }
+  }
+  const identifiers = term.match(/[a-z][a-z0-9]*(?:_[a-z0-9]+)+/gi) ?? [];
+  for (const rawId of identifiers) {
+    const id = rawId.toLowerCase();
+    const idRe = new RegExp(`(?:^|[^a-z0-9_])${id}(?:$|[^a-z0-9_])`);
+    if (idRe.test(body)) return true;
+  }
+  return false;
+}
+
 // Multi-metric queries require chunk text overlap so one matched KPI cannot ground an unknown sibling;
 // single-metric queries skip overlap because contract chunks omit the alias list that aliasMatched used.
 export function isMetricGrounded(
@@ -205,7 +248,7 @@ export function isMetricGrounded(
   }
   if (joinRuleTrusted.length > 0) {
     return joinRuleTrusted.some((chunk) =>
-      chunkMatchesTerm(needle, chunk, aliasMap.get(chunk.chunkId) ?? []),
+      joinRuleMatchesTerm(needle, chunk, aliasMap.get(chunk.chunkId) ?? []),
     );
   }
   return false;

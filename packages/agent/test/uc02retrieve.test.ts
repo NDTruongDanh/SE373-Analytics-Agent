@@ -526,5 +526,22 @@ describe("UC-02 unknown-term gate", () => {
     ]);
     expect(checkUnknownTerms(["doanh thu thuần", "NPS"], chunks).ungrounded).toEqual(["NPS"]);
     expect(checkUnknownTerms(["tổng tiền hàng", "NPS"], joinChunks).ungrounded).toEqual(["NPS"]);
+
+    const orderJoinChunks: GroundingChunk[] = [
+      {
+        chunkId: "join_rule:orders_order_items",
+        docType: "join_rule",
+        aliasMatched: true,
+        denseScore: 0.88,
+        content:
+          "Join rule for orders to order_items: 1 row per order item (đơn hàng và dòng đơn). Use COUNT(DISTINCT o.order_id).",
+      },
+    ];
+    expect(checkUnknownTerms(["NPS per order"], orderJoinChunks).ungrounded).toEqual([
+      "NPS per order",
+    ]);
+    expect(
+      checkUnknownTerms(["tỷ suất lợi nhuận đơn hàng"], orderJoinChunks).ungrounded,
+    ).toEqual(["tỷ suất lợi nhuận đơn hàng"]);
   });
 });
