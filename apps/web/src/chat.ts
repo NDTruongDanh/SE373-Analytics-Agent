@@ -11,9 +11,72 @@ import {
   type PlanStep,
   type RootCauseAnswer,
   type SQLAnswer,
+  type SseEventName,
   type SseProgressEvent,
   type TimePeriod,
 } from "@shared/contracts";
+
+export const SSE_STAGE_LABELS: Record<SseEventName, string> = {
+  intent_parsed: "Mình đã nhận câu hỏi và đang bắt đầu phân tích.",
+  schema_retrieved: "Mình đã tìm được thông tin về nguồn dữ liệu.",
+  sql_generated: "Model đã đề xuất truy vấn SQL; truy vấn này chưa được kiểm tra.",
+  sql_repaired: "Mình đã điều chỉnh truy vấn.",
+  query_running: "Mình đang kiểm tra và truy vấn dữ liệu.",
+  viz: "Mình đang chuẩn bị biểu đồ.",
+  completed: "Đã hoàn tất câu trả lời.",
+  failed: "Mình chưa thể hoàn tất yêu cầu.",
+  interrupt_waiting: "Mình cần bạn làm rõ trước khi tiếp tục.",
+};
+
+export interface DescribedSseEvent {
+  label: string;
+  tables: string[];
+  statementType?: string;
+  attempt?: number;
+  sql?: string;
+  withheld?: boolean;
+}
+
+export function describeSseEvent(event: SseProgressEvent): DescribedSseEvent {
+  const data = record(event.data);
+  const label =
+    event.event === "intent_parsed" && data?.phase === "resuming"
+      ? "Mình đang tiếp tục xử lý câu trả lời của bạn."
+      : event.event === "interrupt_waiting" && data?.action === "review_analysis_plan"
+        ? "Mình đã lập kế hoạch phân tích và đang chờ bạn kiểm duyệt."
+        : event.event === "sql_generated" && data?.phase === "display"
+          ? data.withheld === true
+            ? "Truy vấn đã chạy; SQL chưa thể hiển thị an toàn trong bản demo."
+            : "Truy vấn đã chạy. Bạn có thể xem SQL đề xuất bên dưới."
+          : SSE_STAGE_LABELS[event.event];
+
+  const tables = Array.isArray(data?.tables)
+    ? data.tables.filter((value): value is string => typeof value === "string")
+    : Array.isArray(data?.tablesUsed)
+      ? data.tablesUsed.filter((value): value is string => typeof value === "string")
+      : [];
+
+  const statementType =
+    typeof data?.statementType === "string" && data.statementType.trim().length > 0
+      ? data.statementType
+      : undefined;
+  const attempt =
+    typeof data?.attempt === "number" && Number.isFinite(data.attempt)
+      ? data.attempt
+      : undefined;
+  const sql =
+    typeof data?.sql === "string" && data.sql.trim().length > 0 ? data.sql : undefined;
+  const withheld = data?.withheld === true ? true : undefined;
+
+  return {
+    label,
+    tables,
+    ...(statementType ? { statementType } : {}),
+    ...(attempt !== undefined ? { attempt } : {}),
+    ...(sql ? { sql } : {}),
+    ...(withheld ? { withheld } : {}),
+  };
+}
 
 export type Phase = "idle" | "streaming" | "waiting" | "completed" | "failed";
 export interface Clarification { question: string; options: string[] }
@@ -96,6 +159,8 @@ export interface ChatState {
   answerDetail: SQLAnswer | null;
   viz: ChatVizState | null;
   error: string | null;
+  errorRetryable: boolean;
+  errorCode: string | null;
   conflictError: string | null;
 }
 
@@ -112,6 +177,8 @@ export const initialChat: ChatState = {
   answerDetail: null,
   viz: null,
   error: null,
+  errorRetryable: false,
+  errorCode: null,
   conflictError: null,
 };
 
@@ -387,22 +454,31 @@ export type ChatAction =
   | { type: "resume" }
   | { type: "conflict"; message: string }
   | { type: "event"; event: SseProgressEvent }
-  | { type: "error"; message: string }
+  | { type: "error"; message: string; retryable?: boolean; code?: string | null }
   | { type: "reset" };
 
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case "start": return { ...initialChat, phase: "streaming" };
-    case "resume": return { ...state, phase: "streaming", error: null, conflictError: null };
+    case "resume": return { ...state, phase: "streaming", error: null, errorRetryable: false, errorCode: null, conflictError: null };
     case "conflict":
       return {
         ...state,
         phase: state.planReview || state.clarification ? "waiting" : "failed",
         conflictError: action.message,
         error: action.message,
+        errorRetryable: false,
+        errorCode: "CONFLICT",
       };
     case "reset": return initialChat;
-    case "error": return { ...state, phase: "failed", error: action.message };
+    case "error":
+      return {
+        ...state,
+        phase: "failed",
+        error: action.message,
+        errorRetryable: action.retryable ?? false,
+        errorCode: action.code ?? null,
+      };
     case "event": {
       const event = action.event;
       if ((state.runId && state.runId !== event.runId) || (state.threadId && state.threadId !== event.threadId)) {
@@ -458,7 +534,15 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             }
           : { ...next, phase: "failed", error: "Không nhận được lựa chọn làm rõ hợp lệ." };
       }
-      if (event.event === "failed") return { ...next, phase: "failed", error: typeof data?.message === "string" ? data.message : "Yêu cầu thất bại." };
+      if (event.event === "failed") {
+        return {
+          ...next,
+          phase: "failed",
+          error: typeof data?.message === "string" ? data.message : "Yêu cầu thất bại.",
+          errorRetryable: data?.retryable === true,
+          errorCode: typeof data?.code === "string" ? data.code : null,
+        };
+      }
       if (event.event === "viz") {
         const viz = extractVizPayload(event.data, state.viz?.title);
         return viz ? { ...next, viz } : next;
@@ -498,6 +582,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           clarification: null,
           planReview: null,
           conflictError: null,
+          error: null,
+          errorRetryable: false,
+          errorCode: null,
           rootCause,
           answer: answer.success
             ? answer.data.answerText

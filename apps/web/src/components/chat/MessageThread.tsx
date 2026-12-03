@@ -1,0 +1,651 @@
+import {
+  Button,
+  Callout,
+  Card,
+  FollowUpBlock,
+  FollowUpItem,
+  Input,
+  Tag,
+} from "@openuidev/react-ui";
+import type { EvidencePointer, SQLAnswer, SseProgressEvent } from "@shared/contracts";
+import {
+  BarChart3,
+  Check,
+  ChevronDown,
+  Copy,
+  CornerDownRight,
+  PanelRightOpen,
+  RotateCw,
+  Send,
+  Sparkles,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { InsightChart } from "@/charts";
+import type { ChatRootCauseState, ChatState, ChatVizState } from "@/chat";
+import { InsightPanel } from "@/components/InsightPanel";
+import { PlanReviewPanel, type PlanResumeSubmission } from "@/components/PlanReviewPanel";
+import { RootCauseView } from "@/components/RootCauseView";
+import { ReasoningAccordion } from "@/components/chat/ReasoningAccordion";
+import { SafeMarkdown } from "@/components/chat/SafeMarkdown";
+import type { InspectorPayload, InspectorTab } from "@/contexts/WorkspaceContext";
+import { ResultDrawer } from "@/drawer";
+import type { ChatMessageItem } from "@/pages/ChatPage";
+
+export interface TurnInspectorInput {
+  turnId: string;
+  title: string;
+  events: SseProgressEvent[];
+  answerDetail?: SQLAnswer | null;
+  viz?: ChatVizState | null;
+  resultPreview?: Record<string, unknown>[];
+  runId?: string | null;
+  threadId?: string | null;
+}
+
+export interface MessageThreadProps {
+  history: ChatMessageItem[];
+  state: ChatState;
+  persona: string;
+  activeEvidence: EvidencePointer | null;
+  onSelectEvidence: (pointer: EvidencePointer | null) => void;
+  onChooseClarification: (value: string) => void;
+  onResumePlan: (submission: PlanResumeSubmission) => void;
+  onResendPrompt: (prompt: string) => void;
+  onSelectFollowUp: (prompt: string) => void;
+  onRetryLast?: () => void;
+  onOpenInspector?: (payload: InspectorPayload, tab?: InspectorTab) => void;
+  buildInspectorForTurn: (input: TurnInspectorInput) => InspectorPayload;
+}
+
+function formatTime(iso?: string): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+}
+
+function copyTextSafe(text: string, onCopied: () => void): void {
+  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+  void navigator.clipboard.writeText(text).then(onCopied).catch(() => {});
+}
+
+function buildFollowUps(
+  lastMessage: ChatMessageItem | undefined,
+  persona: string,
+): string[] {
+  if (lastMessage?.rootCause) {
+    return [
+      "So sánh diễn biến chỉ số này với cùng kỳ năm trước để kiểm tra yếu tố mùa vụ",
+      "Phân rã chi tiết hơn theo phương thức thanh toán và tỷ lệ hoàn trả của phân khúc giảm mạnh nhất",
+      "Đề xuất 3 hành động ưu tiên dựa trên các nguyên nhân chính vừa xác định",
+    ];
+  }
+  if (lastMessage?.viz) {
+    return [
+      "Tách biểu đồ này theo từng tháng gần đây để xem xu hướng biến động",
+      "Phân tích nguyên nhân gốc rễ của phân khúc có mức chênh lệch lớn nhất",
+      "Hiển thị top 5 nhóm dẫn đầu cùng tỷ trọng đóng góp chi tiết",
+    ];
+  }
+  if (persona === "data_admin") {
+    return [
+      "So sánh chỉ số này giữa ba khu vực Bắc, Trung, Nam",
+      "Kiểm tra xu hướng theo tháng và phát hiện điểm bất thường gần nhất",
+      "Phân tích theo kênh bán hàng và ngành hàng đóng góp lớn nhất",
+    ];
+  }
+  return [
+    "Xem xu hướng biến động theo từng tháng trong quý gần nhất",
+    "Phân tách kết quả này theo kênh bán hàng và ngành hàng",
+    "Phân tích nguyên nhân nếu có phân khúc sụt giảm bất thường",
+  ];
+}
+
+export function MessageThread({
+  history,
+  state,
+  persona,
+  activeEvidence,
+  onSelectEvidence,
+  onChooseClarification,
+  onResumePlan,
+  onResendPrompt,
+  onSelectFollowUp,
+  onRetryLast,
+  onOpenInspector,
+  buildInspectorForTurn,
+}: MessageThreadProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [isNearBottom, setIsNearBottom] = useState(true);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [customClarification, setCustomClarification] = useState("");
+
+  const busy = state.phase === "streaming";
+  const waiting = state.phase === "waiting";
+
+  const lastAssistantIndex = useMemo(
+    () =>
+      history.reduce(
+        (lastIdx, item, idx) => (item.role === "assistant" ? idx : lastIdx),
+        -1,
+      ),
+    [history],
+  );
+
+  const lastUserTitle = useMemo(
+    () => [...history].reverse().find((item) => item.role === "user")?.text ?? "Kết quả phân tích",
+    [history],
+  );
+
+  useEffect(() => {
+    if (!state.clarification) {
+      setCustomClarification("");
+    }
+  }, [state.clarification]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container || !isNearBottom) return;
+    container.scrollTop = container.scrollHeight;
+  }, [history.length, state.events.length, state.phase, state.viz, isNearBottom]);
+
+  function handleScroll() {
+    const container = scrollRef.current;
+    if (!container) return;
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    setIsNearBottom(distanceFromBottom < 80);
+  }
+
+  function scrollToBottom() {
+    const container = scrollRef.current;
+    if (!container) return;
+    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    setIsNearBottom(true);
+  }
+
+  function handleCopy(key: string, text: string) {
+    copyTextSafe(text, () => {
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((current) => (current === key ? null : current));
+      }, 1500);
+    });
+  }
+
+  function handleClarificationFormSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = customClarification.trim();
+    if (!trimmed || busy) return;
+    setCustomClarification("");
+    onChooseClarification(trimmed);
+  }
+
+  const showLiveReasoning =
+    (state.events.length > 0 || busy) &&
+    (busy || state.phase === "waiting" || state.phase === "failed" || lastAssistantIndex < 0);
+
+  const activeInspectorPayload = useMemo(
+    () =>
+      buildInspectorForTurn({
+        turnId: state.runId ?? "active-run",
+        title: state.viz?.title ?? lastUserTitle,
+        events: state.events,
+        answerDetail: state.answerDetail,
+        viz: state.viz,
+        resultPreview: state.viz?.resultPreview ?? state.answerDetail?.resultPreview,
+        runId: state.runId,
+        threadId: state.threadId,
+      }),
+    [buildInspectorForTurn, state, lastUserTitle],
+  );
+
+  const followUps = useMemo(
+    () =>
+      buildFollowUps(
+        lastAssistantIndex >= 0 ? history[lastAssistantIndex] : undefined,
+        persona,
+      ),
+    [history, lastAssistantIndex, persona],
+  );
+
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="nao-scrollbar flex-1 overflow-y-auto"
+        aria-live="polite"
+      >
+        <div className="mx-auto w-full max-w-3xl space-y-6 px-4 pt-6 pb-8">
+          {history.map((message, index) => {
+            const key = message.id ?? `${message.role}-${index}`;
+            const timeLabel = formatTime(message.createdAt);
+
+            if (message.role === "user") {
+              return (
+                <div key={key} className="group flex flex-col items-end gap-1">
+                  <div className="max-w-[85%] rounded-2xl rounded-br-md bg-muted/80 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+                    {message.text}
+                  </div>
+                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                    {timeLabel && <span className="px-1 tabular-nums">{timeLabel}</span>}
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(key, message.text)}
+                      aria-label="Sao chép câu hỏi"
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-muted hover:text-foreground"
+                    >
+                      {copiedKey === key ? (
+                        <Check className="size-3 text-emerald-600" aria-hidden="true" />
+                      ) : (
+                        <Copy className="size-3" aria-hidden="true" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || waiting}
+                      onClick={() => onResendPrompt(message.text)}
+                      aria-label="Gửi lại câu hỏi"
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-muted hover:text-foreground disabled:opacity-40"
+                    >
+                      <RotateCw className="size-3" aria-hidden="true" />
+                      <span>Gửi lại</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+
+            const isLastAssistantMessage = index === lastAssistantIndex;
+            const turnViz: ChatVizState | null =
+              message.viz ?? (isLastAssistantMessage ? state.viz : null);
+            const turnRootCause: ChatRootCauseState | null =
+              message.rootCause ?? (isLastAssistantMessage ? state.rootCause : null);
+            const turnPreview =
+              message.resultPreview ??
+              turnViz?.resultPreview ??
+              (isLastAssistantMessage ? state.answerDetail?.resultPreview : undefined);
+            const turnEvents =
+              message.events && message.events.length > 0
+                ? message.events
+                : isLastAssistantMessage
+                  ? state.events
+                  : [];
+            const turnAnswerDetail =
+              message.answerDetail !== undefined
+                ? message.answerDetail
+                : isLastAssistantMessage
+                  ? state.answerDetail
+                  : null;
+            const precedingUser = history
+              .slice(0, index)
+              .reverse()
+              .find((item) => item.role === "user");
+            const turnPayload = buildInspectorForTurn({
+              turnId: key,
+              title: turnViz?.title ?? precedingUser?.text ?? "Kết quả phân tích",
+              events: turnEvents,
+              answerDetail: turnAnswerDetail,
+              viz: turnViz,
+              resultPreview: turnPreview,
+              runId: message.runId ?? (isLastAssistantMessage ? state.runId : null),
+              threadId: message.threadId ?? (isLastAssistantMessage ? state.threadId : null),
+            });
+            const showPlainMarkdown =
+              !turnRootCause ||
+              (!turnRootCause.falsePremise &&
+                message.text !== turnRootCause.answer?.finalReportMarkdown);
+            const renderTurnReasoning =
+              turnEvents.length > 0 && !(isLastAssistantMessage && showLiveReasoning);
+
+            return (
+              <article key={key} className="flex min-w-0 flex-col gap-3">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span className="grid size-6 place-items-center rounded-lg bg-primary/10 text-primary">
+                    <Sparkles className="size-3.5" aria-hidden="true" />
+                  </span>
+                  <strong className="font-semibold text-foreground">Trợ lý phân tích</strong>
+                  {timeLabel && <span className="tabular-nums">{timeLabel}</span>}
+                </div>
+
+                {renderTurnReasoning && (
+                  <ReasoningAccordion
+                    events={turnEvents}
+                    streaming={false}
+                    failed={false}
+                    isLatest={isLastAssistantMessage && !showLiveReasoning}
+                  />
+                )}
+
+                {showPlainMarkdown && (
+                  <div className="min-w-0 px-0.5">
+                    <SafeMarkdown content={message.text} />
+                  </div>
+                )}
+
+                {turnRootCause ? (
+                  <div className="space-y-3">
+                    <RootCauseView
+                      answer={turnRootCause.answer}
+                      plan={turnRootCause.plan}
+                      steps={turnRootCause.steps}
+                      status={turnRootCause.status}
+                      falsePremise={turnRootCause.falsePremise}
+                      message={turnRootCause.message}
+                      sql={turnRootCause.sql}
+                      metricName={turnRootCause.metricName}
+                      baselineVal={turnRootCause.baselineVal}
+                      currentVal={turnRootCause.currentVal}
+                      absDelta={turnRootCause.absDelta}
+                      pctDelta={turnRootCause.pctDelta}
+                      baselinePeriod={turnRootCause.baselinePeriod}
+                      currentPeriod={turnRootCause.currentPeriod}
+                      viz={
+                        turnViz
+                          ? {
+                              title: turnViz.title,
+                              report: turnViz.report,
+                              openuiLang: turnViz.openuiLang,
+                              streaming: false,
+                            }
+                          : null
+                      }
+                    />
+                    {turnViz && (
+                      <div className="space-y-2">
+                        {onOpenInspector && (
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/25 px-3 py-1.5">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                              <BarChart3 className="size-3.5 text-primary" aria-hidden="true" />
+                              {turnViz.title}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onOpenInspector(turnPayload, "chart")}
+                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10"
+                            >
+                              <PanelRightOpen className="size-3.5" aria-hidden="true" />
+                              <span>Mở Inspector</span>
+                            </button>
+                          </div>
+                        )}
+                        <InsightPanel
+                          report={turnViz.report}
+                          resultPreview={turnPreview}
+                          truncated={turnViz.truncated}
+                          activeEvidence={activeEvidence}
+                          onSelectEvidence={onSelectEvidence}
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  turnViz && (
+                    <div className="space-y-3 rounded-xl border border-border/80 bg-card/60 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                          <BarChart3 className="size-3.5 text-primary" aria-hidden="true" />
+                          <span>{turnViz.title}</span>
+                        </span>
+                        {onOpenInspector && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenInspector(turnPayload, "chart")}
+                            className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                          >
+                            <PanelRightOpen className="size-3.5" aria-hidden="true" />
+                            <span>Mở Inspector</span>
+                          </button>
+                        )}
+                      </div>
+                      <InsightChart
+                        title={turnViz.title}
+                        report={turnViz.report}
+                        lang={turnViz.openuiLang}
+                        streaming={false}
+                      />
+                      <InsightPanel
+                        report={turnViz.report}
+                        resultPreview={turnPreview}
+                        truncated={turnViz.truncated}
+                        activeEvidence={activeEvidence}
+                        onSelectEvidence={onSelectEvidence}
+                      />
+                    </div>
+                  )
+                )}
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs text-muted-foreground">
+                  {onOpenInspector && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenInspector(
+                          turnPayload,
+                          turnPayload.sql ? "sql" : turnPayload.viz ? "chart" : "data",
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                    >
+                      <PanelRightOpen className="size-3.5" aria-hidden="true" />
+                      <span>Mở bảng chi tiết</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(key, message.text)}
+                    aria-label="Sao chép câu trả lời"
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    {copiedKey === key ? (
+                      <>
+                        <Check className="size-3.5 text-emerald-600" aria-hidden="true" />
+                        <span>Đã sao chép</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="size-3.5" aria-hidden="true" />
+                        <span>Sao chép</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+
+          {busy && state.viz && (
+            <div
+              className="flex min-w-0 flex-col gap-3 rounded-xl border border-primary/25 bg-card/70 p-3"
+              data-testid="streaming-viz-turn"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="grid size-6 place-items-center rounded-lg bg-primary/10 text-primary">
+                    <Sparkles className="size-3.5" aria-hidden="true" />
+                  </span>
+                  <strong className="font-semibold text-foreground">Trợ lý phân tích</strong>
+                  <Tag size="sm" variant="info" text="Đang dựng biểu đồ" />
+                </div>
+                {onOpenInspector && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenInspector(activeInspectorPayload, "chart")}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:border-primary/40 hover:text-primary"
+                  >
+                    <PanelRightOpen className="size-3.5" aria-hidden="true" />
+                    <span>Mở Inspector</span>
+                  </button>
+                )}
+              </div>
+              <InsightChart
+                title={state.viz.title}
+                report={state.viz.report}
+                lang={state.viz.openuiLang}
+                streaming={true}
+              />
+              <InsightPanel
+                report={state.viz.report}
+                resultPreview={state.viz.resultPreview ?? state.answerDetail?.resultPreview}
+                truncated={state.viz.truncated}
+                activeEvidence={activeEvidence}
+                onSelectEvidence={onSelectEvidence}
+              />
+            </div>
+          )}
+
+          {showLiveReasoning && (
+            <ReasoningAccordion
+              events={state.events}
+              streaming={busy}
+              failed={state.phase === "failed"}
+              isLatest={true}
+            />
+          )}
+
+          {state.clarification && (waiting || state.phase === "failed" || busy) && (
+            <Card variant="card" width="full" className="space-y-3 border border-primary/30 p-4">
+              <Callout
+                variant="info"
+                title="Cần làm rõ trước khi truy vấn"
+                description={state.clarification.question}
+              />
+              <div className="flex flex-wrap gap-2">
+                {state.clarification.options.map((option) => (
+                  <Button
+                    key={option}
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={busy}
+                    onClick={() => onChooseClarification(option)}
+                  >
+                    {option}
+                  </Button>
+                ))}
+              </div>
+              <form
+                onSubmit={handleClarificationFormSubmit}
+                className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-3"
+              >
+                <Input
+                  size="small"
+                  value={customClarification}
+                  disabled={busy}
+                  onChange={(event) => setCustomClarification(event.target.value)}
+                  placeholder="Hoặc nhập nội dung làm rõ khác..."
+                  aria-label="Phản hồi làm rõ tùy chỉnh"
+                  className="min-w-[200px] flex-1"
+                />
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="small"
+                  disabled={busy || !customClarification.trim()}
+                  iconLeft={<Send className="size-3" aria-hidden="true" />}
+                >
+                  Gửi phản hồi
+                </Button>
+              </form>
+            </Card>
+          )}
+
+          {state.planReview && (waiting || state.phase === "failed" || busy) && (
+            <PlanReviewPanel
+              plan={state.planReview.plan}
+              runId={state.runId}
+              threadId={state.threadId}
+              checkpointId={state.planReview.checkpointId}
+              asOf={state.planReview.asOf}
+              busy={busy}
+              conflictError={state.conflictError}
+              onResume={onResumePlan}
+            />
+          )}
+
+          {state.error && !(state.planReview && state.conflictError) && (
+            <Callout
+              variant="danger"
+              role="alert"
+              title="Không thể hoàn tất yêu cầu"
+              description={
+                <div className="space-y-2">
+                  <p className="m-0">{state.error}</p>
+                  {state.errorRetryable && onRetryLast && (
+                    <div>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="small"
+                        onClick={onRetryLast}
+                        iconLeft={<RotateCw className="size-3" aria-hidden="true" />}
+                      >
+                        Thử lại
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              }
+            />
+          )}
+
+          {state.events.length > 0 && state.phase !== "idle" && (
+            <div className="space-y-2">
+              {onOpenInspector && (busy || waiting) && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenInspector(
+                        activeInspectorPayload,
+                        activeInspectorPayload.sql ? "sql" : "sources",
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
+                  >
+                    <PanelRightOpen className="size-3.5" aria-hidden="true" />
+                    <span>Mở bảng chi tiết</span>
+                  </button>
+                </div>
+              )}
+              <ResultDrawer
+                events={state.events}
+                answer={state.answerDetail ?? undefined}
+                highlightedEvidence={activeEvidence}
+              />
+            </div>
+          )}
+
+          {state.phase === "completed" && !busy && history.length > 0 && (
+            <div className="pt-2">
+              <FollowUpBlock className="stagger-children">
+                {followUps.map((prompt) => (
+                  <FollowUpItem
+                    key={prompt}
+                    type="button"
+                    text={prompt}
+                    icon={<CornerDownRight className="size-3.5" aria-hidden="true" />}
+                    onClick={() => onSelectFollowUp(prompt)}
+                  />
+                ))}
+              </FollowUpBlock>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {!isNearBottom && (
+        <button
+          type="button"
+          onClick={scrollToBottom}
+          aria-label="Cuộn xuống cuối cuộc trò chuyện"
+          className="absolute bottom-4 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-md backdrop-blur-sm transition-transform hover:scale-105"
+        >
+          <ChevronDown className="size-3.5" aria-hidden="true" />
+          <span>Xuống cuối</span>
+        </button>
+      )}
+    </div>
+  );
+}
