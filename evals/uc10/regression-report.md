@@ -2,9 +2,10 @@
 
 - **Suite:** `uc10` (`datasetVersion: "uc10-1"`, 8 acceptance cases covering seeded anomalies A1–A5, 7-day normal-week false-positive rate `<= 3/week`, `min_support >= 15` sparse-slice gating, 24h recipient-scoped deduplication, 5xx retry/queue + recovery write-after-send, query-time RBAC SQL injection, and 2nd-pass PII blocking)
 - **Commands:**
-  - `pnpm eval --uc uc10` (Run #2 -> `results/run2/uc10.json`)
+  - `pnpm eval --uc uc10` (Run #2 -> `results/run2/uc10.json`, synced on `main` `d4c5b68`)
   - `pnpm eval --compare results/run1/uc10.json results/run2/uc10.json`
   - Live DB + MCP CLI verification: `pnpm alert:run --manual --date <YYYY-MM-DD>`
+- **Full Vietnamese Verification Report:** [`docs/verification/uc10-verification-report.md`](../../docs/verification/uc10-verification-report.md)
 
 ## Summary (Automated Eval: Run #1 vs Run #2)
 
@@ -18,7 +19,7 @@
 | 24h Recipient-Scoped Dedup | Failed | Passed | Fixed |
 | 5xx Retry / Queue + Write-After-Send | Passed | Passed | 0 |
 | PII Leaks | 0 | 0 | 0 |
-| Mean Latency per Case (`avgMs`) | 7.625 ms | 76.375 ms | +68.75 ms |
+| Mean Latency per Case (`avgMs`) | 15.00 ms | 83.75 ms *(51.13 ms on `main` `d4c5b68`)* | +68.75 ms |
 | Mean Tokens / Cost (`avgTokens` / USD) | 0 / \$0 | 0 / \$0 | 0 |
 
 `pnpm eval --compare results/run1/uc10.json results/run2/uc10.json`:

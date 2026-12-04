@@ -61,7 +61,7 @@ import {
   type UcEntryHandler,
   type PendingClarification,
 } from "../state.js";
-import { loadSemanticCatalogIds, loadSemanticJoinEdges } from "../semantic/catalog.js";
+import { findRestrictedColumnMention, loadSemanticCatalogIds, loadSemanticJoinEdges } from "../semantic/catalog.js";
 import {
   buildCannotAnswer,
   checkUnknownTerms,
@@ -1123,12 +1123,20 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     });
     const failedCalls = budget.llmCalls - startCalls;
     const resolvedIntent = resolveMultiTurnIntent(state, intent);
+    const restrictedColumn = findRestrictedColumnMention(state.question);
     const groundedQuery = resolvedIntent.kind === "intent" && resolvedIntent.followUp
       ? buildGroundedSearchQuery(state.question, resolvedIntent.intent)
       : state.question;
     return {
       budgetExceeded: false,
-      ...(resolvedIntent.kind === "intent"
+      ...(restrictedColumn
+        ? {
+            status: "restricted" as const,
+            sql: null,
+            pendingClarification: null,
+            answerText: `Truy vấn này cần quyền truy cập cột nhạy cảm ${restrictedColumn}; không thể trả lời bằng dữ liệu khác.`,
+          }
+        : resolvedIntent.kind === "intent"
         ? {
             status: "no_data" as const,
             answerText: "",
@@ -1455,8 +1463,13 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       const clearlyUnsupported = resolved.unmappedEntities.some((entity) =>
         /\b(nps|ton kho|nha cung cap|weather|stock market)\b/.test(foldAscii(entity)),
       );
-      if (resolved.unmappedEntities.length > 0 &&
-        ((coverage.totalEntities > 0 && coverage.matchedCount === 0 && resolved.partialTables.length === 0) || clearlyUnsupported)) {
+      const outOfDomain = resolved.reason === "no_candidates" ||
+        (resolved.unmappedEntities.length > 0 &&
+          ((coverage.totalEntities > 0 && coverage.matchedCount === 0 && resolved.partialTables.length === 0) || clearlyUnsupported));
+      if (outOfDomain) {
+        const missingDetails = resolved.unmappedEntities.length > 0
+          ? ` cho: ${resolved.unmappedEntities.join(", ")}`
+          : " trong dữ liệu hiện có để trả lời câu hỏi";
         rt.emit({
           node: "describe",
           type: "node_done",
@@ -1471,7 +1484,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           sql: null,
           pendingClarification: null,
           toolsCalled: dedupeTools([...activeState.toolsCalled, ...entryPreTools]),
-          answerText: `Không có bảng hoặc chỉ số phù hợp cho: ${resolved.unmappedEntities.join(", ")}. ` +
+          answerText: `Không tìm thấy bảng hoặc chỉ số phù hợp${missingDetails}. ` +
             `Các bảng hiện có: ${effectiveCatalogTables.slice(0, 8).map((table) => table.name).join(", ")}.`,
         };
       }
