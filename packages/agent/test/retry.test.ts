@@ -581,4 +581,51 @@ describe("retryModelCall", () => {
     expect(budgetTripReasonFromError(err)).toBe("deadline");
     expect(budget.llmCalls).toBe(1);
   });
+
+  it("tags TimeoutError/AbortError firing 1-2ms early near budget.deadlineMs as deadline trip", async () => {
+    const clock = 1_000;
+    const budget = createBudgetState({ nowMs: clock, maxLlmCalls: 10, runDeadlineMs: 500 });
+    const nearDeadline = budget.deadlineMs - 2;
+
+    const err = await retryModelCall(
+      async () => {
+        const abortErr = new Error("Aborted");
+        abortErr.name = "AbortError";
+        throw abortErr;
+      },
+      {
+        node: "viz",
+        config: { maxRetries: 2, baseMs: 10, maxWaitMs: 100 },
+        budget,
+        now: () => nearDeadline,
+      },
+    ).catch((e: unknown) => e);
+
+    expect(budgetTripReasonFromError(err)).toBe("deadline");
+    expect(budget.llmCalls).toBe(1);
+  });
+
+  it("does not tag non-deadline TimeoutError as a budget trip when plenty of budget remains", async () => {
+    const clock = 1_000;
+    const budget = createBudgetState({ nowMs: clock, maxLlmCalls: 10, runDeadlineMs: 60_000 });
+
+    const err = await retryModelCall(
+      async () => {
+        const timeoutErr = new Error("Model stream stalled: no tokens for 30000ms");
+        timeoutErr.name = "TimeoutError";
+        throw timeoutErr;
+      },
+      {
+        node: "viz",
+        config: { maxRetries: 2, baseMs: 10, maxWaitMs: 100 },
+        budget,
+        now: () => clock + 30_000,
+      },
+    ).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).name).toBe("TimeoutError");
+    expect(budgetTripReasonFromError(err)).toBeUndefined();
+    expect(budget.llmCalls).toBe(1);
+  });
 });

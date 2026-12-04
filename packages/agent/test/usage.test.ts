@@ -15,7 +15,11 @@ import {
   type ExecutorSpan,
   type McpToolCaller,
 } from "../src/queryExecutor/executor.js";
-import { createBudgetState, recordLlmCall } from "../src/queryExecutor/budgets.js";
+import {
+  budgetTripReasonFromError,
+  createBudgetState,
+  recordLlmCall,
+} from "../src/queryExecutor/budgets.js";
 import { ModelRetryError } from "../src/telemetry/retry.js";
 import { loadModelPricing } from "../src/telemetry/pricing.js";
 import {
@@ -604,6 +608,44 @@ describe("invokeJsonWithUsage", () => {
     ).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).name).toBe("TimeoutError");
+  });
+
+  it("surfaces deadline-tagged TimeoutError when stream rejects with AbortError 1-2ms shy of budget.deadlineMs", async () => {
+    let clock = 1_000_000;
+    const budget = createBudgetState({
+      nowMs: clock,
+      maxLlmCalls: 10,
+      runDeadlineMs: 25,
+    });
+    const abortRejectingStream = (_prompt: string, cfg?: { signal?: AbortSignal }) =>
+      ({
+        async *[Symbol.asyncIterator]() {
+          await new Promise<void>((_resolve, reject) => {
+            cfg?.signal?.addEventListener("abort", () => {
+              clock = budget.deadlineMs - 2;
+              const err = new Error("Aborted");
+              err.name = "AbortError";
+              reject(err);
+            });
+          });
+          yield { content: "" };
+        },
+      }) as AsyncIterable<unknown>;
+
+    const err = await invokeJsonWithUsage(
+      { invoke: async () => ({}), stream: abortRejectingStream },
+      SqlProposalSchema,
+      "q",
+      {
+        budget,
+        idleMs: 30_000,
+        totalMs: 300_000,
+        now: () => clock,
+      },
+    ).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(Error);
+    expect(budgetTripReasonFromError(err)).toBe("deadline");
   });
 
   it("extracts JSON from prose with stray braces or earlier non-JSON fences", async () => {

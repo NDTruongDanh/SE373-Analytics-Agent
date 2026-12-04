@@ -54,6 +54,7 @@ import {
   pauseForApproval,
   pauseForClarification,
   requestClarification,
+  resolveResumedDeadlineMs,
 } from "../hitl.js";
 import {
   IntentSchema,
@@ -581,10 +582,11 @@ type ClarificationSelectionResult =
 function clarificationSelection(
   state: AgentState,
   request: PendingClarification,
+  budget?: Pick<BudgetState, "deadlineMs">,
 ): ClarificationSelectionResult {
   for (let attempt = clarificationAttemptsOf(state); attempt < 2; attempt += 1) {
     const pending = { ...request, attempts: attempt };
-    const value = pauseForClarification(pending);
+    const value = pauseForClarification(pending, budget ? { budget } : undefined);
     if (isTimeoutResumeValue(value)) {
       return { ok: false, reason: "timeout" };
     }
@@ -674,12 +676,13 @@ function tryTableClarificationSelection(
   state: AgentState,
   request: PendingClarification,
   catalogTables: readonly CatalogTable[],
+  budget?: Pick<BudgetState, "deadlineMs">,
 ): SafeTableClarificationSelection {
   const allowedNames = catalogTables.map((t) => t.name);
   try {
     for (let attempt = clarificationAttemptsOf(state); attempt < 2; attempt += 1) {
       const pending = { ...request, attempts: attempt };
-      const rawValue = pauseForClarification(pending);
+      const rawValue = pauseForClarification(pending, budget ? { budget } : undefined);
       if (
         typeof rawValue === "object" &&
         rawValue !== null &&
@@ -1225,10 +1228,25 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     if (activeState.status === "cannot_answer" || activeState.status === "error") {
       return {};
     }
+    const resolvedDeadlineMs = await resolveResumedDeadlineMs(
+      activeState.budget.deadlineMs,
+      rt.config,
+    );
+    const budget: BudgetState = {
+      llmCalls: activeState.budget.llmCalls,
+      tokensUsed: activeState.budget.tokensUsed,
+      deadlineMs: resolvedDeadlineMs,
+      maxLlmCalls: activeState.budget.maxLlmCalls,
+      maxTokens: activeState.budget.maxTokens,
+    };
     let clarificationUpdate: AgentUpdate = {};
     let regroundAfterClarification = false;
     if (activeState.status === "needs_clarification" && activeState.pendingClarification) {
-      const selected = clarificationSelection(activeState, activeState.pendingClarification);
+      const selected = clarificationSelection(
+        activeState,
+        activeState.pendingClarification,
+        budget,
+      );
       if (!selected.ok) {
         if (selected.reason === "timeout") {
           return {
@@ -1264,7 +1282,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       };
     }
     if (ambiguousMetric) {
-      const selected = clarificationSelection(activeState, ambiguousMetric);
+      const selected = clarificationSelection(activeState, ambiguousMetric, budget);
       if (!selected.ok) {
         if (selected.reason === "timeout") {
           return {
@@ -1329,16 +1347,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         entryPreTools.push("list_tables");
       }
     }
-    const budget: BudgetState = {
-      llmCalls: activeState.budget.llmCalls,
-      tokensUsed: activeState.budget.tokensUsed,
-      deadlineMs:
-        activeState.budget.deadlineMs > 0
-          ? activeState.budget.deadlineMs
-          : Date.now() + BUDGET_LIMITS.runDeadlineMs,
-      maxLlmCalls: activeState.budget.maxLlmCalls,
-      maxTokens: activeState.budget.maxTokens,
-    };
 
     const resolveCurrent = (
       targetState: AgentState,
@@ -1613,6 +1621,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         activeState,
         clarification.pendingClarification,
         effectiveCatalogTables,
+        budget,
       );
       if (!selection.ok) {
         if (selection.reason === "timeout") {
@@ -1777,7 +1786,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       sql: string;
       reason: string;
     }): boolean => {
-      const verdict = pauseForApproval(review, { approvalMode });
+      const verdict = pauseForApproval(review, { approvalMode, budget });
       if (approvalMode === "yolo") {
         rt.emit({
           node: "answer",
@@ -1847,7 +1856,11 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         options,
         activeState.clarificationAttempts,
       );
-      const selected = clarificationSelection(activeState, clarification.pendingClarification);
+      const selected = clarificationSelection(
+        activeState,
+        clarification.pendingClarification,
+        budget,
+      );
       if (!selected.ok) {
         if (selected.reason === "timeout") {
           return {

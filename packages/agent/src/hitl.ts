@@ -5,7 +5,12 @@ import {
   type LangGraphRunnableConfig,
 } from "@langchain/langgraph";
 import type { ApprovalMode } from "@shared/contracts";
-import { NO_MATCHING_TABLE_OPTION, THREAD_ID_MAX_LENGTH } from "./constants.js";
+import {
+  BUDGET_LIMITS,
+  NO_MATCHING_TABLE_OPTION,
+  THREAD_ID_MAX_LENGTH,
+} from "./constants.js";
+import type { BudgetState } from "./queryExecutor/budgets.js";
 import type {
   ClarificationField,
   PendingClarification,
@@ -74,8 +79,30 @@ export function requestClarification(
   };
 }
 
-export function pauseForClarification(request: PendingClarification): unknown {
-  return interrupt({ action: "clarify_then_query", pendingClarification: request });
+function withPauseMeta<T extends object>(
+  payload: T,
+  budget?: Pick<BudgetState, "deadlineMs">,
+): T & { pausedAtMs: number; budgetRemainingMs?: number } {
+  const pausedAtMs = Date.now();
+  return {
+    ...payload,
+    pausedAtMs,
+    ...(budget && budget.deadlineMs > 0
+      ? { budgetRemainingMs: Math.max(0, budget.deadlineMs - pausedAtMs) }
+      : {}),
+  };
+}
+
+export function pauseForClarification(
+  request: PendingClarification,
+  options?: { budget?: Pick<BudgetState, "deadlineMs"> },
+): unknown {
+  return interrupt(
+    withPauseMeta(
+      { action: "clarify_then_query", pendingClarification: request },
+      options?.budget,
+    ),
+  );
 }
 
 export function isClarificationOption(
@@ -156,7 +183,7 @@ export function getApprovalMode(config?: LangGraphRunnableConfig): ApprovalMode 
 
 export function pauseForApproval(
   review: ReviewPayload,
-  options?: { approvalMode?: ApprovalMode },
+  options?: { approvalMode?: ApprovalMode; budget?: Pick<BudgetState, "deadlineMs"> },
 ): unknown {
   if (options?.approvalMode === "yolo") {
     return {
@@ -168,7 +195,110 @@ export function pauseForApproval(
         : {}),
     };
   }
-  return interrupt(review);
+  return interrupt(withPauseMeta(review, options?.budget));
+}
+
+export function isResumingConfig(config?: LangGraphRunnableConfig): boolean {
+  const conf = (config?.configurable ?? {}) as Record<string, unknown>;
+  const scratch = conf["__pregel_scratchpad"] as
+    | { nullResume?: unknown; resume?: unknown[] }
+    | undefined;
+  return (
+    Boolean(conf["__pregel_resuming"]) ||
+    scratch?.nullResume !== undefined ||
+    (scratch?.resume?.length ?? 0) > 0
+  );
+}
+
+interface CheckpointTupleLike {
+  checkpoint?: { ts?: string };
+  pendingWrites?: unknown[];
+  parentConfig?: unknown;
+}
+
+interface CheckpointerLike {
+  getTuple?: (cfg: unknown) => Promise<CheckpointTupleLike | undefined>;
+}
+
+function extractInterruptPayloads(pendingWrites: unknown[] | undefined): Record<string, unknown>[] {
+  if (!Array.isArray(pendingWrites)) return [];
+  const payloads: Record<string, unknown>[] = [];
+  for (const write of pendingWrites) {
+    if (!Array.isArray(write) || write[1] !== "__interrupt__") continue;
+    const raw = write[2];
+    const items = Array.isArray(raw) ? raw : [raw];
+    for (const item of items) {
+      if (typeof item !== "object" || item === null) continue;
+      const val =
+        "value" in item && typeof (item as { value?: unknown }).value === "object"
+          ? (item as { value: unknown }).value
+          : item;
+      if (typeof val === "object" && val !== null) {
+        payloads.push(val as Record<string, unknown>);
+      }
+    }
+  }
+  return payloads;
+}
+
+export async function resolveResumedDeadlineMs(
+  currentDeadlineMs: number,
+  config?: LangGraphRunnableConfig,
+  nowMs: number = Date.now(),
+  defaultWindowMs: number = BUDGET_LIMITS.runDeadlineMs,
+): Promise<number> {
+  if (!isResumingConfig(config)) {
+    return currentDeadlineMs > 0 ? currentDeadlineMs : nowMs + defaultWindowMs;
+  }
+
+  const conf = (config?.configurable ?? {}) as Record<string, unknown>;
+  const checkpointer = conf["__pregel_checkpointer"] as CheckpointerLike | undefined;
+  const threadId = conf["thread_id"];
+
+  if (typeof checkpointer?.getTuple === "function" && typeof threadId === "string" && threadId.length > 0) {
+    try {
+      let tuple = await checkpointer.getTuple({ configurable: { thread_id: threadId } });
+      let payloads = extractInterruptPayloads(tuple?.pendingWrites);
+      if (payloads.length === 0 && tuple?.parentConfig) {
+        const parentTuple = await checkpointer.getTuple(tuple.parentConfig);
+        const parentPayloads = extractInterruptPayloads(parentTuple?.pendingWrites);
+        if (parentPayloads.length > 0) {
+          tuple = parentTuple;
+          payloads = parentPayloads;
+        }
+      }
+
+      for (let i = payloads.length - 1; i >= 0; i -= 1) {
+        const remaining = payloads[i]?.["budgetRemainingMs"];
+        if (typeof remaining === "number" && Number.isFinite(remaining) && remaining >= 0) {
+          return nowMs + Math.round(remaining);
+        }
+      }
+
+      if (currentDeadlineMs <= 0) {
+        return nowMs + defaultWindowMs;
+      }
+
+      for (let i = payloads.length - 1; i >= 0; i -= 1) {
+        const pausedAtMs = payloads[i]?.["pausedAtMs"];
+        if (typeof pausedAtMs === "number" && Number.isFinite(pausedAtMs) && pausedAtMs > 0) {
+          return currentDeadlineMs + Math.max(0, nowMs - pausedAtMs);
+        }
+      }
+
+      const checkpointTs = tuple?.checkpoint?.ts;
+      if (typeof checkpointTs === "string") {
+        const checkpointTsMs = Date.parse(checkpointTs);
+        if (Number.isFinite(checkpointTsMs)) {
+          return currentDeadlineMs + Math.max(0, nowMs - checkpointTsMs);
+        }
+      }
+    } catch {
+      // Fall back to existing deadline or default window if the checkpointer tuple is unreadable.
+    }
+  }
+
+  return currentDeadlineMs > 0 ? currentDeadlineMs : nowMs + defaultWindowMs;
 }
 
 /** Resume on the same thread_id via Command; fresh inputs re-run generation and can double-execute side effects. */

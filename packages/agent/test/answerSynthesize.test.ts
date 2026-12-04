@@ -309,6 +309,49 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     expect(out.answerText).toBeTruthy();
   });
 
+  it("skips redundant answer LLM synthesis when vizSpec carries timeout, abort, or unexpected failure caveats", async () => {
+    for (const caveat of [
+      "Insight synthesis timed out; showing the deterministic chart without synthesized insights.",
+      "Insight synthesis was aborted; showing the deterministic chart without synthesized insights.",
+      "Insight synthesis failed unexpectedly; showing the result table instead.",
+    ]) {
+      let calls = 0;
+      const model = {
+        invoke: async () => ({ content: "" }),
+        stream: async function* () {
+          calls += 1;
+          yield { content: "{}" };
+        },
+      };
+      const out = await createAnswerSynthesizer({ model })(
+        baseState({
+          question: "Doanh thu theo tháng?",
+          resultPreview: [{ month: "2026-08", revenue: 100 }],
+          columns: ["month", "revenue"],
+          rowCount: 1,
+          vizSpec: {
+            kind: "insight_report",
+            report: {
+              chartType: "bar",
+              chartSpec: {
+                chart: "BarChart",
+                labels: ["2026-08"],
+                series: [{ category: "revenue", values: [100] }],
+                variant: "grouped",
+              },
+              chartReason: "Monthly revenue.",
+              insights: [],
+              caveats: [caveat],
+            },
+          },
+        }),
+        { emit: () => "", config: {} } as RootRuntime,
+      );
+      expect(calls).toBe(0);
+      expect(out.answerText).toBeTruthy();
+    }
+  });
+
   it("allows benign substrings (Laptop, Đồng hồ, da nhờn), scaled float tolerance (2.01 triệu), and blocks null-to-'null' coercion", () => {
     const state = baseState({
       question: "Doanh số theo sản phẩm?",

@@ -1,5 +1,5 @@
 // UC-03 VIZ seam tests: deterministic path, live path, repairs, fallback.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentState, RootRuntime } from "../src/state.js";
 import { createUc03Viz, type Uc03VizSpec } from "../src/subgraphs/uc03/viz.js";
 import {
@@ -637,5 +637,202 @@ describe("UC-03 VIZ seam", () => {
     const cavSpec = cavOut.vizSpec as Uc03VizSpec;
     expect(cavSpec.narrativeDowngraded).toBe(true);
     expect(cavSpec.report.insights).toEqual([]);
+  });
+
+  it("classifies non-deadline TimeoutError and AbortError accurately without claiming 2 chart repairs or a table", async () => {
+    const timeoutModel: VizModelLike = {
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          const err = new Error("Model stream stalled: no tokens for 30000ms");
+          err.name = "TimeoutError";
+          throw err;
+        },
+      }),
+    };
+    const { rt } = harness();
+    const timeoutOut = await createUc03Viz({ model: timeoutModel })(
+      stateOf({
+        status: "ok",
+        ...BAR_BUFFER,
+        resultPreview: BAR_BUFFER.rows,
+        budget: {
+          llmCalls: 0,
+          tokensUsed: 0,
+          maxLlmCalls: 20,
+          maxTokens: 60000,
+          deadlineMs: Date.now() + 60_000,
+        },
+      }),
+      rt,
+    );
+    const timeoutSpec = timeoutOut.vizSpec as Uc03VizSpec;
+    expect(timeoutSpec.repairs).toBe(0);
+    expect(timeoutSpec.report.chartType).toBe("bar");
+    expect(timeoutSpec.report.chartSpec.chart).toBe("BarChart");
+    expect(timeoutSpec.report.caveats.join(" ")).toBe(
+      "Insight synthesis timed out; showing the deterministic chart without synthesized insights.",
+    );
+
+    const abortModel: VizModelLike = {
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          const err = new Error("Request aborted");
+          err.name = "AbortError";
+          throw err;
+        },
+      }),
+    };
+    const { rt: rtAbort } = harness();
+    const abortOut = await createUc03Viz({ model: abortModel })(
+      stateOf({
+        status: "ok",
+        ...BAR_BUFFER,
+        resultPreview: BAR_BUFFER.rows,
+        budget: {
+          llmCalls: 0,
+          tokensUsed: 0,
+          maxLlmCalls: 20,
+          maxTokens: 60000,
+          deadlineMs: Date.now() + 60_000,
+        },
+      }),
+      rtAbort,
+    );
+    const abortSpec = abortOut.vizSpec as Uc03VizSpec;
+    expect(abortSpec.repairs).toBe(0);
+    expect(abortSpec.report.chartType).toBe("bar");
+    expect(abortSpec.report.chartSpec.chart).toBe("BarChart");
+    expect(abortSpec.report.caveats.join(" ")).toBe(
+      "Insight synthesis was aborted; showing the deterministic chart without synthesized insights.",
+    );
+  });
+
+  it("treats a deadline-clamped stream abort firing 1-2ms early near deadlineMs as budgetExceeded", async () => {
+    const start = 1_700_000_000_000;
+    const deadlineMs = start + 25;
+    let currentNow = start;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => currentNow);
+    try {
+      const slowStreamModel: VizModelLike = {
+        withStructuredOutput: () => {
+          throw new Error("should use plain JSON stream");
+        },
+        invoke: async () => ({ content: "" }),
+        stream: (_prompt: string, cfg?: { signal?: AbortSignal }) =>
+          ({
+            async *[Symbol.asyncIterator]() {
+              await new Promise<void>((_resolve, reject) => {
+                cfg?.signal?.addEventListener("abort", () => {
+                  currentNow = deadlineMs - 2;
+                  const err = new Error("Aborted");
+                  err.name = "AbortError";
+                  reject(err);
+                });
+              });
+              yield { content: "" };
+            },
+          }) as AsyncIterable<unknown>,
+      };
+      const { rt } = harness();
+      const out = await createUc03Viz({ model: slowStreamModel })(
+        stateOf({
+          status: "ok",
+          ...BAR_BUFFER,
+          resultPreview: BAR_BUFFER.rows,
+          sql: "SELECT region, revenue FROM sales",
+          rowCount: 3,
+          tablesUsed: ["sales"],
+          budget: {
+            llmCalls: 0,
+            tokensUsed: 0,
+            maxLlmCalls: 20,
+            maxTokens: 60000,
+            deadlineMs,
+          },
+        }),
+        rt,
+      );
+      expect(out.status).toBe("error");
+      expect(out.budgetExceeded).toBe(true);
+      expect(out.answerText).toContain("budget_exceeded (runDeadlineMs)");
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("reports unexpected synthesis errors and genuine 2-repair chart validation failures accurately", async () => {
+    const crashModel: VizModelLike = {
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          throw new Error("socket hang up");
+        },
+      }),
+    };
+    const { rt } = harness();
+    const crashOut = await createUc03Viz({ model: crashModel })(
+      stateOf({ status: "ok", ...BAR_BUFFER, resultPreview: BAR_BUFFER.rows }),
+      rt,
+    );
+    const crashSpec = crashOut.vizSpec as Uc03VizSpec;
+    expect(crashSpec.repairs).toBe(0);
+    expect(crashSpec.report.chartType).toBe("bar");
+    expect(crashSpec.report.caveats.join(" ")).toBe(
+      "Insight synthesis failed unexpectedly; showing the deterministic chart without synthesized insights.",
+    );
+
+    // Mismatched chartSpec.series values trigger chart validation repairs (3 attempts -> 2 repairs)
+    const badBarDraft = {
+      chartType: "bar",
+      chartSpec: {
+        chart: "BarChart",
+        labels: ["Nam", "Trung", "Bac"],
+        series: [{ category: "revenue", values: [999, 999, 999] }],
+        variant: "grouped",
+      },
+      chartReason: "Mismatched values.",
+      insights: [],
+      caveats: [],
+    };
+    const { seen: seenBar, rt: rtBar } = harness();
+    const barFailOut = await createUc03Viz({
+      model: scriptedModel([badBarDraft, badBarDraft, badBarDraft], seenBar),
+    })(stateOf({ status: "ok", ...BAR_BUFFER, resultPreview: BAR_BUFFER.rows }), rtBar);
+    const barFailSpec = barFailOut.vizSpec as Uc03VizSpec;
+    expect(barFailSpec.repairs).toBe(2);
+    expect(barFailSpec.report.chartType).toBe("bar");
+    expect(barFailSpec.report.caveats.join(" ")).toBe(
+      "Draft validation failed after 2 chart repairs; showing the deterministic chart without synthesized insights.",
+    );
+
+    const tableBuffer = {
+      columns: ["region", "product", "revenue"],
+      rows: [
+        { region: "Nam", product: "Nồi cơm", revenue: 5200 },
+        { region: "Bac", product: "Áo thun", revenue: 2800 },
+      ],
+    };
+    const badTableDraft = {
+      chartType: "table",
+      chartSpec: {
+        chart: "Table",
+        columns: [
+          { label: "region", data: ["Wrong", "Row"] },
+          { label: "revenue", data: [1, 2] },
+        ],
+      },
+      chartReason: "Mismatched table.",
+      insights: [],
+      caveats: [],
+    };
+    const { seen: seenTable, rt: rtTable } = harness();
+    const tableFailOut = await createUc03Viz({
+      model: scriptedModel([badTableDraft, badTableDraft, badTableDraft], seenTable),
+    })(stateOf({ status: "ok", ...tableBuffer, resultPreview: tableBuffer.rows }), rtTable);
+    const tableFailSpec = tableFailOut.vizSpec as Uc03VizSpec;
+    expect(tableFailSpec.repairs).toBe(2);
+    expect(tableFailSpec.report.chartType).toBe("table");
+    expect(tableFailSpec.report.caveats.join(" ")).toBe(
+      "Draft validation failed after 2 chart repairs; showing the result table instead.",
+    );
   });
 });

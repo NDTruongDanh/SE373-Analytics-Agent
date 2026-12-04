@@ -97,17 +97,36 @@ export function formatBudgetTripTemplate(input: BudgetTripTemplateInput): string
 }
 
 export function budgetTripReasonFromError(error: unknown): BudgetTripReason | undefined {
-  if (typeof error !== "object" || error === null) return undefined;
-  const record = error as { budgetTripped?: unknown; tripReason?: unknown; message?: unknown };
-  if (
-    record.budgetTripped === true &&
-    (record.tripReason === "llm-calls" || record.tripReason === "tokens" || record.tripReason === "deadline")
-  ) {
-    return record.tripReason;
+  const seen = new Set<object>();
+  let current: unknown = error;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (typeof current !== "object" || current === null) return undefined;
+    if (seen.has(current)) return undefined;
+    seen.add(current);
+    const record = current as {
+      budgetTripped?: unknown;
+      tripReason?: unknown;
+      deadlineExceeded?: unknown;
+      message?: unknown;
+      cause?: unknown;
+      originalError?: unknown;
+    };
+    if (
+      record.budgetTripped === true &&
+      (record.tripReason === "llm-calls" || record.tripReason === "tokens" || record.tripReason === "deadline")
+    ) {
+      return record.tripReason;
+    }
+    if (record.deadlineExceeded === true) {
+      return "deadline";
+    }
+    if (typeof record.message === "string") {
+      const match = /^Run budget exceeded\s*\((llm-calls|tokens|deadline)\)/i.exec(record.message);
+      if (match?.[1]) return match[1] as BudgetTripReason;
+    }
+    current = record.cause ?? record.originalError;
   }
-  if (typeof record.message !== "string") return undefined;
-  const match = /^Run budget exceeded\s*\((llm-calls|tokens|deadline)\)/i.exec(record.message);
-  return match?.[1] as BudgetTripReason | undefined;
+  return undefined;
 }
 
 export type BudgetCheck =
