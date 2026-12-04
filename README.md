@@ -53,7 +53,8 @@ docker compose --profile data run --rm data
 DB only (for local `pnpm dev` iteration):
 
 ```sh
-pnpm db:up   # compose db service only
+pnpm db:up     # compose db service only
+pnpm db:init   # one-time clean schema/role init from docker/initdb/*.sql (drops and recreates schemas)
 ```
 
 | Service | URL                           | Notes                                                                                    |

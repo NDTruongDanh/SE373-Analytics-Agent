@@ -142,6 +142,9 @@ importers:
       '@shared/agent':
         specifier: workspace:*
         version: link:packages/agent
+      '@types/pg':
+        specifier: 'catalog:'
+        version: 8.23.1
       eslint:
         specifier: ^10.13.0
         version: 10.13.0(jiti@2.7.0)
@@ -154,6 +157,9 @@ importers:
       openwiki:
         specifier: 0.9.0
         version: 0.9.0(b4d9de7af93970f2f59fef886d894617)
+      pg:
+        specifier: 'catalog:'
+        version: 8.23.1
       tsx:
         specifier: ^4.23.15
         version: 4.23.15

@@ -187,7 +187,7 @@ async function checkDatabase(): Promise<CheckResult[]> {
         name: "db:harness_state_tables",
         severity: "required",
         ok: false,
-        detail: `${error instanceof Error ? error.message : String(error)} (run pnpm db:migrate)`,
+        detail: `${error instanceof Error ? error.message : String(error)} (run pnpm db:init)`,
       });
     } finally {
       await pool.end().catch(() => undefined);
