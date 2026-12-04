@@ -150,9 +150,59 @@ export function loadSqlIdentifierAliases(
   return aliases;
 }
 
-function normalizedWords(value: string): string {
-  return value.normalize("NFD").replace(/\p{M}/gu, "")
-    .replace(/[đĐ]/g, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const LUONG_MEASURE_PREFIXES = new Set([
+  "so", "chat", "khoi", "trong", "san", "luu", "nang", "dung",
+  "thoi", "ham", "ty", "dinh", "do", "uoc", "tong", "binh",
+  "trung", "dai", "tieu", "nhieu", "it", "tang", "giam",
+]);
+
+const LUONG_COMPENSATION_CONTEXT = new Set([
+  "nhan", "vien", "employee", "employees", "muc", "bang", "tra",
+  "thuong", "chi", "phi", "quy", "am", "cao", "thap", "che", "cong",
+]);
+
+function preservedTokens(value: string): string[] {
+  const cleaned = value
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  return cleaned.length > 0 ? cleaned.split(/\s+/) : [];
+}
+
+function foldToken(token: string): string {
+  return token.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d");
+}
+
+function matchesAliasTokens(
+  qTokens: readonly string[],
+  qFolded: readonly string[],
+  aliasTokens: readonly string[],
+): boolean {
+  if (aliasTokens.length === 0 || aliasTokens.length > qTokens.length) return false;
+  const aFolded = aliasTokens.map(foldToken);
+  for (let i = 0; i <= qTokens.length - aliasTokens.length; i += 1) {
+    let matched = true;
+    for (let j = 0; j < aliasTokens.length; j += 1) {
+      if (qFolded[i + j] !== aFolded[j]) {
+        matched = false;
+        break;
+      }
+      const qRaw = qTokens[i + j]!;
+      const aRaw = aliasTokens[j]!;
+      if (qRaw !== qFolded[i + j] && aRaw !== aFolded[j] && qRaw !== aRaw) {
+        matched = false;
+        break;
+      }
+    }
+    if (!matched) continue;
+    if (aliasTokens.length === 1 && aFolded[0] === "luong" && qTokens[i] === "luong") {
+      if (i > 0 && LUONG_MEASURE_PREFIXES.has(qFolded[i - 1]!)) continue;
+      if (!qFolded.some((t, idx) => idx !== i && LUONG_COMPENSATION_CONTEXT.has(t))) continue;
+    }
+    return true;
+  }
+  return false;
 }
 
 /** Detect a requested protected field even when its semantic chunk is withheld. */
@@ -178,12 +228,13 @@ export function findRestrictedColumnMention(
       : [];
     if (semanticDir === DEFAULT_SEMANTIC_DIR) cachedRestrictedColumns = columns;
   }
-  const words = ` ${normalizedWords(question)} `;
+  const qTokens = preservedTokens(question);
+  if (qTokens.length === 0) return null;
+  const qFolded = qTokens.map(foldToken);
   for (const { column, aliases } of columns) {
-    if (aliases.some((alias) => {
-      const normalized = normalizedWords(alias);
-      return normalized.length > 0 && words.includes(` ${normalized} `);
-    })) return column;
+    if (aliases.some((alias) => matchesAliasTokens(qTokens, qFolded, preservedTokens(alias)))) {
+      return column;
+    }
   }
   return null;
 }
