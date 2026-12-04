@@ -257,6 +257,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
     for (const block of blocks) {
       expect([...SSE_ALLOWLIST] as string[]).toContain(block.event);
     }
+    expect(blocks[blocks.length - 1]?.event).toBe("completed");
     const completed = blocks[blocks.length - 1].data["data"] as {
       status: string;
       toolsCalled: string[];

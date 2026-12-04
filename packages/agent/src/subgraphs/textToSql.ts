@@ -1719,6 +1719,8 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     }
 
     const candidateTables = resolved.tables;
+    const governedRequiredTables =
+      resolved.requiredTables.length > 0 ? resolved.requiredTables : candidateTables;
     rt.emit({
       node: "describe",
       type: "node_done",
@@ -1810,7 +1812,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     };
     const governedQuery = buildGovernedQueryFromIntent(
       activeState.intent,
-      candidateTables,
+      governedRequiredTables,
     );
     let result = await executor.run({
       question: activeState.question,
@@ -1886,7 +1888,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       clarificationUpdate = { ...clarificationUpdate, ...applied.update };
       const postClarificationGovernedQuery = buildGovernedQueryFromIntent(
         activeState.intent,
-        candidateTables,
+        governedRequiredTables,
       );
       result = await executor.run({
         question: activeState.question,
