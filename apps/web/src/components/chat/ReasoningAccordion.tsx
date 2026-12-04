@@ -18,6 +18,8 @@ const SHORT_LIVE_LABELS: Record<SseEventName, string> = {
   sql_repaired: "Đang tối ưu truy vấn SQL…",
   query_running: "Đang thực thi truy vấn…",
   viz: "Đang dựng biểu đồ…",
+  thought_summary: "Đang suy luận…",
+  answer_delta: "Đang viết câu trả lời…",
   interrupt_waiting: "Đang chờ xác nhận…",
   completed: "Đã hoàn tất",
   failed: "Gặp sự cố khi xử lý",

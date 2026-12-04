@@ -213,11 +213,19 @@ describe("buildApp resume", () => {
     });
     expect(resumed.status).toBe(200);
     const resumeBlocks = parseSse(resumed.text);
-    expect(resumeBlocks.map((b) => b.event)).toEqual([
+    expect(
+      resumeBlocks.filter((b) => b.event !== "answer_delta").map((b) => b.event),
+    ).toEqual([
       "intent_parsed",
       "viz",
       "completed",
     ]);
+    expect(
+      resumeBlocks
+        .filter((b) => b.event === "answer_delta")
+        .map((b) => (b.data["data"] as { delta: string }).delta)
+        .join(""),
+    ).toBe("decided:approve");
     expect(new Set(resumeBlocks.map((b) => b.data["threadId"]))).toEqual(new Set([threadId]));
     const completed = resumeBlocks[resumeBlocks.length - 1].data["data"] as {
       status: string;

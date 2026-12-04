@@ -3300,6 +3300,12 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
             }),
           }) as unknown as ChatModelLike),
           mcp: guardedMcp,
+          ...(rt.stream
+            ? {
+                onThoughtSummary: (data) =>
+                  rt.stream?.({ type: "thought_summary", node: "rca", data }),
+              }
+            : {}),
           emitSpan: (event) =>
             rt.emit({
               node: event.node,

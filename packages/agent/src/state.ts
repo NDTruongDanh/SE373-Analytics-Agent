@@ -8,6 +8,8 @@ import {
   AnalysisStateSchema,
   RootCauseAnswerSchema,
   SQLAnswerStatusSchema,
+  type SseAnswerDeltaData,
+  type SseThoughtSummaryData,
 } from "@shared/contracts";
 import { z } from "zod";
 import {
@@ -209,9 +211,16 @@ export interface SpanEvent {
 
 export type SpanEmitter = (event: SpanEvent) => string;
 
+export type AgentStreamEvent =
+  | { type: "thought_summary"; node: string; data: SseThoughtSummaryData }
+  | { type: "answer_delta"; node: string; data: SseAnswerDeltaData };
+
+export type StreamEmitter = (event: AgentStreamEvent) => void;
+
 export interface RootRuntime {
   emit: SpanEmitter;
   config: LangGraphRunnableConfig;
+  stream?: StreamEmitter;
 }
 
 export type RetrieveFn = (

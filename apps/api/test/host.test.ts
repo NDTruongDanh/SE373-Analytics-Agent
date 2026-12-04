@@ -390,7 +390,10 @@ describe("buildApp /api/ask", () => {
       expect(response.headers.get("x-run-id")).toMatch(/^[0-9a-f-]{36}$/);
       const text = await response.text();
       const blocks = parseSse(text);
-      expect(blocks.map((b) => b.event)).toEqual([
+      const nonDeltaEvents = blocks
+        .filter((b) => b.event !== "answer_delta")
+        .map((b) => b.event);
+      expect(nonDeltaEvents).toEqual([
         "intent_parsed",
         "sql_generated",
         "schema_retrieved",
@@ -399,6 +402,11 @@ describe("buildApp /api/ask", () => {
         "viz",
         "completed",
       ]);
+      const deltaBlocks = blocks.filter((b) => b.event === "answer_delta");
+      expect(deltaBlocks.length).toBeGreaterThan(0);
+      const streamedAnswerText = deltaBlocks
+        .map((b) => (b.data["data"] as { delta: string }).delta)
+        .join("");
       for (const block of blocks) {
         expect([...SSE_ALLOWLIST] as string[]).toContain(block.event);
       }
@@ -421,10 +429,94 @@ describe("buildApp /api/ask", () => {
       expect(completed.toolsCalled).toEqual(["list_tables", "run_query"]);
       expect(completed.total).toBe(12);
       expect(completed.answerText).toContain("3 status groups");
+      expect(streamedAnswerText).toBe(completed.answerText);
       expect((completed as typeof completed & { resultPreview: unknown[] }).resultPreview).toHaveLength(3);
       const viz = blocks.find((block) => block.event === "viz")?.data["data"] as { report?: unknown; resultPreview?: unknown[] };
       expect(viz.report).toBeTruthy();
       expect(viz.resultPreview).toHaveLength(3);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("streams thought_summary SSE events without leaking raw PII", async () => {
+    const app = buildApp({
+      checkpointer: new MemorySaver(),
+      mcpUrl: "http://127.0.0.1:1/mcp",
+      tracesDir,
+      env: stubEnv,
+      allowInMemoryLockForTests: true,
+      routes: {
+        "text-to-sql": async (_state, rt) => {
+          rt.stream?.({
+            type: "thought_summary",
+            node: "understand",
+            data: {
+              sectionId: "understand-1-0",
+              title: "Identifying metric and region filter",
+              index: 0,
+              phase: "streaming",
+            },
+          });
+          rt.stream?.({
+            type: "thought_summary",
+            node: "understand",
+            data: {
+              sectionId: "understand-1-1",
+              title: "Phone 0901234567 should be withheld",
+              index: 1,
+              phase: "streaming",
+            },
+          });
+          rt.stream?.({
+            type: "thought_summary",
+            node: "understand",
+            data: {
+              sectionId: "understand-1-0",
+              title: "Identifying metric and region filter",
+              index: 0,
+              phase: "done",
+            },
+          });
+          return {
+            status: "ok",
+            answerText: "Doanh thu đạt 100.",
+            toolsCalled: ["run_query"],
+            columns: ["revenue"],
+            resultPreview: [{ revenue: 100 }],
+          };
+        },
+      },
+    });
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.on("listening", resolve));
+    const address = server.address() as AddressInfo;
+    try {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question: "Doanh thu?" }),
+      });
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      const blocks = parseSse(text);
+      const thoughts = blocks.filter((b) => b.event === "thought_summary");
+      expect(thoughts).toHaveLength(2);
+      expect(thoughts.map((b) => b.data["data"])).toEqual([
+        {
+          sectionId: "understand-1-0",
+          title: "Identifying metric and region filter",
+          index: 0,
+          phase: "streaming",
+        },
+        {
+          sectionId: "understand-1-0",
+          title: "Identifying metric and region filter",
+          index: 0,
+          phase: "done",
+        },
+      ]);
+      expect(text).not.toContain("0901234567");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

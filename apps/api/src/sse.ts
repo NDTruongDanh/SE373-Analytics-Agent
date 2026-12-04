@@ -2,6 +2,7 @@ import type { Response } from "express";
 import type { AgentState, PendingClarification } from "@shared/agent";
 import {
   InsightReportSchema,
+  SseAnswerDeltaEventSchema,
   SseCompletedEventSchema,
   SseFailedEventSchema,
   SseIntentParsedEventSchema,
@@ -10,8 +11,11 @@ import {
   SseSchemaRetrievedEventSchema,
   SseSqlGeneratedEventSchema,
   SseSqlRepairedEventSchema,
+  SseThoughtSummaryEventSchema,
   SseVizEventSchema,
+  type SseAnswerDeltaData,
   type SseEventName,
+  type SseThoughtSummaryData,
 } from "@shared/contracts";
 import { SSE_ALLOWLIST } from "./constants.js";
 
@@ -24,6 +28,8 @@ const SCHEMAS = {
   sql_repaired: SseSqlRepairedEventSchema,
   query_running: SseQueryRunningEventSchema,
   viz: SseVizEventSchema,
+  thought_summary: SseThoughtSummaryEventSchema,
+  answer_delta: SseAnswerDeltaEventSchema,
   completed: SseCompletedEventSchema,
   failed: SseFailedEventSchema,
   interrupt_waiting: SseInterruptWaitingEventSchema,
@@ -101,6 +107,24 @@ export function sqlRepairedPayload(
 
 export function runningPayload(statusGroups: number): Record<string, unknown> {
   return { statusGroups };
+}
+
+export function thoughtSummaryPayload(data: SseThoughtSummaryData): SseThoughtSummaryData | null {
+  if (containsWirePii(data.title)) return null;
+  return {
+    sectionId: data.sectionId,
+    title: data.title,
+    index: data.index,
+    phase: data.phase,
+  };
+}
+
+export function answerDeltaPayload(data: SseAnswerDeltaData): SseAnswerDeltaData | null {
+  if (containsWirePii(data.delta)) return null;
+  return {
+    delta: data.delta,
+    ...(data.reset ? { reset: true } : {}),
+  };
 }
 
 export function completedPayload(input: {

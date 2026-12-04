@@ -29,6 +29,7 @@ import {
   type ThreadLockHandle,
 } from "../ports.js";
 import {
+  answerDeltaPayload,
   completionArtifacts,
   completedPayload,
   displayableSql,
@@ -37,6 +38,7 @@ import {
   interruptPayload,
   schemaPayload,
   sqlPayload,
+  thoughtSummaryPayload,
   vizPayload,
 } from "../sse.js";
 import type { BuildAppOptions, StoredRun } from "../types.js";
@@ -181,6 +183,18 @@ export function buildRunGraph(
     graph: buildRootGraph({
       checkpointer: options.checkpointer,
       emitSpan: progress,
+      onStream: (streamEvent) => {
+        const envelope = { runId, threadId: run.threadId, node: streamEvent.node };
+        if (streamEvent.type === "thought_summary") {
+          const data = thoughtSummaryPayload(streamEvent.data);
+          if (data) emitSseEvent(res, "thought_summary", { ...envelope, data });
+          return;
+        }
+        if (streamEvent.type === "answer_delta") {
+          const data = answerDeltaPayload(streamEvent.data);
+          if (data) emitSseEvent(res, "answer_delta", { ...envelope, data });
+        }
+      },
       ...(options.routes ? { routes: options.routes } : {}),
       ...(options.textToSql ? { textToSql: options.textToSql } : {}),
       retrieve:

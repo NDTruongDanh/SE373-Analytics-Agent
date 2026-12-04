@@ -1,5 +1,6 @@
 import {
   SQLAnswerSchema,
+  SseThoughtSummaryDataSchema,
   type EvidencePointer,
   type SQLAnswer,
   type SseProgressEvent,
@@ -10,10 +11,13 @@ import {
   extractAnswerArtifacts,
   extractRootCausePayload,
   extractVizPayload,
+  finishThoughtSections,
+  upsertThoughtSection,
   type ChatAction,
   type ChatRootCauseState,
   type ChatState,
   type ChatVizState,
+  type ThoughtSection,
 } from "@/chat";
 import type { PlanResumeSubmission } from "@/components/PlanReviewPanel";
 import { ChatComposer } from "@/components/chat/ChatComposer";
@@ -36,6 +40,7 @@ export interface ChatMessageItem {
   rootCause?: ChatRootCauseState | null;
   resultPreview?: Record<string, unknown>[];
   events?: SseProgressEvent[];
+  thoughtSections?: ThoughtSection[];
   answerDetail?: SQLAnswer | null;
   runId?: string | null;
   threadId?: string | null;
@@ -254,6 +259,9 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
     let terminal = false;
     let latestViz: ChatVizState | null = null;
     const capturedEvents: SseProgressEvent[] = identity ? [...state.events] : [];
+    let capturedThoughts: ThoughtSection[] = identity
+      ? finishThoughtSections(state.thoughtSections)
+      : [];
     const startedAt = new Date().toISOString();
     const traceSteps: SessionTraceEntry["steps"] = identity
       ? state.events.map((prior) => ({
@@ -311,6 +319,22 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
         runId = event.runId;
         threadId = event.threadId;
         restoredThreadIdRef.current = event.threadId;
+        if (event.event === "thought_summary") {
+          const parsed = SseThoughtSummaryDataSchema.safeParse(event.data);
+          if (parsed.success) {
+            capturedThoughts = upsertThoughtSection(capturedThoughts, {
+              ...parsed.data,
+              ...(event.node ? { node: event.node } : {}),
+            });
+          }
+          dispatch({ type: "event", event });
+          return;
+        }
+        if (event.event === "answer_delta") {
+          capturedThoughts = finishThoughtSections(capturedThoughts);
+          dispatch({ type: "event", event });
+          return;
+        }
         capturedEvents.push(event);
 
         const described = describeSseEvent(event);
@@ -392,6 +416,9 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
               text: answerText,
               createdAt: new Date().toISOString(),
               events: [...capturedEvents],
+              ...(capturedThoughts.length > 0
+                ? { thoughtSections: finishThoughtSections(capturedThoughts) }
+                : {}),
               answerDetail: detail.success ? detail.data : null,
               runId: event.runId,
               threadId: event.threadId,

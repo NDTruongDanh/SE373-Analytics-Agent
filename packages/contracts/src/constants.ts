@@ -34,6 +34,8 @@ export const SSE_EVENT_NAMES = [
   "sql_repaired",
   "query_running",
   "viz",
+  "thought_summary",
+  "answer_delta",
   "completed",
   "failed",
   "interrupt_waiting",

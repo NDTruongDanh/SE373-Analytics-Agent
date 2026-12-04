@@ -12,6 +12,7 @@ import {
   type SseEventName,
 } from "@shared/contracts";
 import {
+  answerDeltaPayload,
   completionArtifacts,
   completedPayload,
   containsWirePii,
@@ -19,6 +20,7 @@ import {
   emitSseEvent,
   interruptPayload,
   SSE_ALLOWLIST as HOST_ALLOWLIST,
+  thoughtSummaryPayload,
   vizPayload,
 } from "../src/sse.js";
 
@@ -101,7 +103,52 @@ describe("sse contracts-schema gate (D-20)", () => {
 
   it("keeps the host allowlist identical to the contracts event names", () => {
     expect([...HOST_ALLOWLIST]).toEqual([...SSE_EVENT_NAMES]);
-    expect(HOST_ALLOWLIST).toHaveLength(9);
+    expect(HOST_ALLOWLIST).toHaveLength(11);
+  });
+
+  it("validates and PII-filters thought_summary and answer_delta payloads", () => {
+    expect(
+      thoughtSummaryPayload({
+        sectionId: "understand-1-0",
+        title: "Analyzing revenue by region",
+        index: 0,
+        phase: "streaming",
+      }),
+    ).toEqual({
+      sectionId: "understand-1-0",
+      title: "Analyzing revenue by region",
+      index: 0,
+      phase: "streaming",
+    });
+    expect(
+      thoughtSummaryPayload({
+        sectionId: "understand-1-0",
+        title: "Check phone 0901234567",
+        index: 0,
+        phase: "streaming",
+      }),
+    ).toBeNull();
+    expect(answerDeltaPayload({ delta: "Doanh thu đạt 100.", reset: true })).toEqual({
+      delta: "Doanh thu đạt 100.",
+      reset: true,
+    });
+    expect(answerDeltaPayload({ delta: "Email alice@example.com" })).toBeNull();
+
+    const okThought = emit("thought_summary", {
+      runId: "run-1",
+      threadId: "chat:sales:run-1",
+      node: "understand",
+      data: { sectionId: "s-0", title: "Checking schema", index: 0, phase: "streaming" },
+    });
+    expect(okThought.events).toEqual(["thought_summary"]);
+
+    const badDelta = emit("answer_delta", {
+      runId: "run-1",
+      threadId: "chat:sales:run-1",
+      node: "answer",
+      data: { delta: "" },
+    });
+    expect(badDelta.events).toEqual(["failed"]);
   });
 
   it("formats interruptPayload with strict camelCase and scrubbed reason", () => {

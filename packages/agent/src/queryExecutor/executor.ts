@@ -8,6 +8,7 @@ import {
   type DbToolError,
   type ErrorCode,
   type SchemaCatalog,
+  type SseThoughtSummaryData,
 } from "@shared/contracts";
 import { sqlGuard } from "@shared/access-policy";
 import type { Callbacks } from "@langchain/core/callbacks/manager";
@@ -151,6 +152,7 @@ export interface ExecutorRunInput {
   budget?: BudgetState;
   maxAttempts?: number;
   signal?: AbortSignal;
+  onThoughtSummary?: (data: SseThoughtSummaryData) => void;
 }
 
 export interface TimeRangeOptionsInput {
@@ -228,6 +230,7 @@ export interface ExecutorDeps {
   emitSpan?: SpanSink;
   maxAttempts?: number;
   costPolicy?: QueryCostPolicy;
+  onThoughtSummary?: (data: SseThoughtSummaryData) => void;
 }
 
 function statusForError(code: ErrorCode): "restricted" | "error" {
@@ -617,6 +620,7 @@ export class ValidatedQueryExecutor {
   private readonly emitSpan: SpanSink;
   private readonly maxAttempts: number;
   private readonly costPolicy: QueryCostPolicy | undefined;
+  private readonly defaultOnThoughtSummary: ((data: SseThoughtSummaryData) => void) | undefined;
 
   constructor(deps: ExecutorDeps) {
     this.model = deps.model;
@@ -624,6 +628,7 @@ export class ValidatedQueryExecutor {
     this.emitSpan = deps.emitSpan ?? noopSpanSink;
     this.maxAttempts = deps.maxAttempts ?? MAX_ATTEMPTS;
     this.costPolicy = deps.costPolicy;
+    this.defaultOnThoughtSummary = deps.onThoughtSummary;
   }
 
   private span(
@@ -899,6 +904,7 @@ export class ValidatedQueryExecutor {
           const hasPlainTransport =
             typeof this.model.stream === "function" ||
             typeof this.model.invoke === "function";
+          const onThoughtSummary = input.onThoughtSummary ?? this.defaultOnThoughtSummary;
           const out =
             !hasPlainTransport &&
             typeof this.model.withStructuredOutput === "function"
@@ -912,7 +918,11 @@ export class ValidatedQueryExecutor {
                   this.model,
                   SqlProposalSchema,
                   prompt,
-                  { ...callOpts, fallbackParse: extractFencedSqlProposal },
+                  {
+                    ...callOpts,
+                    fallbackParse: extractFencedSqlProposal,
+                    ...(onThoughtSummary ? { onThoughtSummary } : {}),
+                  },
                 );
           proposal = out.parsed;
           usage = unaccountedUsage(out);

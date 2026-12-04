@@ -1,6 +1,7 @@
 import {
   dbToolError,
   ListTablesOutputSchema,
+  type SseThoughtSummaryData,
 } from "@shared/contracts";
 import { z } from "zod";
 import type { Callbacks } from "@langchain/core/callbacks/manager";
@@ -1016,6 +1017,12 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         budget,
         deadlineMs: budget.deadlineMs,
         emit: rt.emit,
+        ...(rt.stream
+          ? {
+              onThoughtSummary: (data: SseThoughtSummaryData) =>
+                rt.stream?.({ type: "thought_summary", node: "understand", data }),
+            }
+          : {}),
       };
       out = deps.intentModel && !deps.intentJsonModel
         ? await invokeWithUsage(deps.intentModel, IntentProposalSchema, prompt, invokeOpts)
@@ -1743,6 +1750,10 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           });
         },
       });
+    const onThoughtSummary = rt.stream
+      ? (data: SseThoughtSummaryData) =>
+          rt.stream?.({ type: "thought_summary", node: "propose", data })
+      : undefined;
     let result = await executor.run({
       question: activeState.question,
       timeRange: activeState.intent.timeRange,
@@ -1760,6 +1771,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       principal: identity,
       budget,
       callbacks: rt.config.callbacks,
+      ...(onThoughtSummary ? { onThoughtSummary } : {}),
     });
     if (result.status === "needs_clarification") {
       if (activeState.intent.timeRange !== null || activeState.clarificationAttempts >= 2) {
@@ -1825,6 +1837,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         principal: identity,
         budget,
         callbacks: rt.config.callbacks,
+        ...(onThoughtSummary ? { onThoughtSummary } : {}),
       });
     }
     const update = updateFromExecutor(result, activeState, catalogIds);
