@@ -123,8 +123,8 @@ describe("root graph seam", () => {
     );
 
     // Wired order: router -> budgetGuard -> understand -> retrieve ->
-    // textToSqlEntry -> statusCheck -> vizSeam -> answer.
-    expect(order).toEqual(["retrieve", "uc:orders", "vizSeam", "synthesize"]);
+    // textToSqlEntry -> statusCheck -> answer -> vizSeam.
+    expect(order).toEqual(["retrieve", "uc:orders", "synthesize", "vizSeam"]);
     expect(rcaCalled).toEqual([]);
     expect(out.route).toBe("text-to-sql");
     expect(out.status).toBe("ok");

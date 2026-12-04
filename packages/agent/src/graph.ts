@@ -43,6 +43,7 @@ export interface RootGraphDeps {
   synthesize?: SynthesizeFn;
   emitSpan?: SpanEmitter;
   onStream?: StreamEmitter;
+  vizSignal?: AbortSignal;
   textToSql?: TextToSqlRuntimeDeps;
 }
 
@@ -72,6 +73,7 @@ export function buildRootGraph(deps: RootGraphDeps = {}) {
         emit,
         config,
         ...(deps.onStream ? { stream: deps.onStream } : {}),
+        ...(deps.vizSignal ? { vizSignal: deps.vizSignal } : {}),
       });
       const budgetUpdate =
         update.budget && typeof update.budget === "object" && !("__overwrite__" in update.budget)
@@ -235,14 +237,15 @@ export function buildRootGraph(deps: RootGraphDeps = {}) {
     )
     .addEdge("textToSqlEntry", "statusCheck")
     .addEdge("rcaEntry", "statusCheck")
-    .addConditionalEdges("statusCheck", (state: AgentState) =>
+    .addEdge("statusCheck", "answer")
+    .addConditionalEdges("answer", (state: AgentState) =>
       (state.status === "ok" || state.status === "no_data") &&
+      !state.budgetExceeded &&
       state.intent.queryMode !== "definition_lookup"
         ? "vizSeam"
-        : "answer",
+        : END,
     )
-    .addEdge("vizSeam", "answer")
-    .addEdge("answer", END)
+    .addEdge("vizSeam", END)
     .compile({ checkpointer: deps.checkpointer ?? new MemorySaver() });
 
   return graph;

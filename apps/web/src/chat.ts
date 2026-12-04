@@ -96,6 +96,7 @@ export function describeSseEvent(event: SseProgressEvent): DescribedSseEvent {
 }
 
 export type Phase = "idle" | "streaming" | "waiting" | "completed" | "failed";
+export type VizPhase = "idle" | "creating" | "cancelling";
 export interface Clarification { question: string; options: string[] }
 
 export interface PlanReviewState {
@@ -172,6 +173,7 @@ export function extractAnswerArtifacts(value: unknown): ChatAnswerArtifacts | nu
 
 export interface ChatState {
   phase: Phase;
+  vizPhase: VizPhase;
   runId: string | null;
   threadId: string | null;
   checkpointId: string | null;
@@ -193,6 +195,7 @@ export interface ChatState {
 
 export const initialChat: ChatState = {
   phase: "idle",
+  vizPhase: "idle",
   runId: null,
   threadId: null,
   checkpointId: null,
@@ -512,6 +515,7 @@ export function extractRootCausePayload(
 export type ChatAction =
   | { type: "start" }
   | { type: "resume" }
+  | { type: "viz_cancelling" }
   | { type: "conflict"; message: string }
   | { type: "event"; event: SseProgressEvent }
   | { type: "error"; message: string; retryable?: boolean; code?: string | null }
@@ -552,6 +556,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return {
         ...state,
         phase: "streaming",
+        vizPhase: "idle",
         thoughtSections: finishThoughtSections(state.thoughtSections),
         streamingAnswer: "",
         error: null,
@@ -559,10 +564,16 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         errorCode: null,
         conflictError: null,
       };
+    case "viz_cancelling":
+      return {
+        ...state,
+        vizPhase: state.vizPhase === "creating" ? "cancelling" : state.vizPhase,
+      };
     case "conflict":
       return {
         ...state,
         phase: state.planReview || state.clarification || state.operationApproval ? "waiting" : "failed",
+        vizPhase: "idle",
         conflictError: action.message,
         error: action.message,
         errorRetryable: false,
@@ -573,6 +584,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return {
         ...state,
         phase: "failed",
+        vizPhase: "idle",
         thoughtSections: finishThoughtSections(state.thoughtSections),
         error: action.message,
         errorRetryable: action.retryable ?? false,
@@ -637,6 +649,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             thoughtSections: closedThoughts,
             checkpointId: planReview.checkpointId ?? rawCheckpointId,
             phase: "waiting",
+            vizPhase: "idle",
             planReview,
             clarification: null,
             operationApproval: null,
@@ -649,6 +662,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             ...next,
             thoughtSections: closedThoughts,
             phase: "failed",
+            vizPhase: "idle",
             error: "Không nhận được kế hoạch phân tích hợp lệ.",
           };
         }
@@ -659,6 +673,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             thoughtSections: closedThoughts,
             checkpointId: rawCheckpointId,
             phase: "waiting",
+            vizPhase: "idle",
             clarification,
             planReview: null,
             operationApproval: null,
@@ -679,6 +694,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
             thoughtSections: closedThoughts,
             checkpointId: operationApproval.checkpointId ?? rawCheckpointId,
             phase: "waiting",
+            vizPhase: "idle",
             operationApproval,
             clarification: null,
             planReview: null,
@@ -690,6 +706,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           ...next,
           thoughtSections: closedThoughts,
           phase: "failed",
+          vizPhase: "idle",
           error: "Không nhận được lựa chọn làm rõ hợp lệ.",
         };
       }
@@ -698,14 +715,22 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           ...next,
           thoughtSections: finishThoughtSections(state.thoughtSections),
           phase: "failed",
+          vizPhase: "idle",
           error: typeof data?.message === "string" ? data.message : "Yêu cầu thất bại.",
           errorRetryable: data?.retryable === true,
           errorCode: typeof data?.code === "string" ? data.code : null,
         };
       }
       if (event.event === "viz") {
+        if (data?.phase === "starting") {
+          return {
+            ...next,
+            thoughtSections: finishThoughtSections(state.thoughtSections),
+            vizPhase: "creating",
+          };
+        }
         const viz = extractVizPayload(event.data, state.viz?.title);
-        return viz ? { ...next, viz } : next;
+        return viz ? { ...next, viz, vizPhase: "idle" } : { ...next, vizPhase: "idle" };
       }
       if (event.event === "completed") {
         const answer = SQLAnswerSchema.safeParse(data?.answer ?? event.data);
@@ -738,6 +763,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         return {
           ...next,
           phase: "completed",
+          vizPhase: "idle",
           thoughtSections: finishThoughtSections(state.thoughtSections),
           streamingAnswer: "",
           checkpointId: null,

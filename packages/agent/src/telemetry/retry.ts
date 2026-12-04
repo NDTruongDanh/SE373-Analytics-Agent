@@ -792,6 +792,7 @@ export interface RetryModelCallOptions {
   config?: ModelRetryConfig;
   budget?: BudgetState;
   deadlineMs?: number;
+  disableTimeout?: boolean;
   signal?: AbortSignal;
   emit?: RetrySpanEmit;
   outerAttempt?: number;
@@ -840,12 +841,19 @@ export async function retryModelCall<T>(
   const now = opts.now ?? Date.now;
   const sleepFn = opts.sleep ?? sleepWithAbort;
   const cfg = opts.config ?? resolveModelRetryConfig();
-  const effectiveDeadlineMs =
-    opts.deadlineMs !== undefined && opts.deadlineMs > 0
+  const effectiveDeadlineMs = opts.disableTimeout
+    ? undefined
+    : opts.deadlineMs !== undefined && opts.deadlineMs > 0
       ? opts.deadlineMs
       : opts.budget?.deadlineMs !== undefined && opts.budget.deadlineMs > 0
         ? opts.budget.deadlineMs
         : undefined;
+
+  const checkCallBudget = (budget: BudgetState, currentNow: number) =>
+    checkBudget(
+      opts.disableTimeout ? { ...budget, deadlineMs: Number.MAX_SAFE_INTEGER } : budget,
+      currentNow,
+    );
 
   if (opts.signal?.aborted) {
     throw opts.signal.reason instanceof Error
@@ -861,7 +869,7 @@ export async function retryModelCall<T>(
     const spanAttempt = opts.outerAttempt ?? attemptsSoFar;
 
     if (opts.budget) {
-      const check = checkBudget(opts.budget, now());
+      const check = checkCallBudget(opts.budget, now());
       if (check.tripped) {
         if (retryAttempt > 0) {
           throw new ModelRetryError({
@@ -893,7 +901,7 @@ export async function retryModelCall<T>(
         ? effectiveDeadlineMs - now()
         : undefined;
     if (remainingMs !== undefined && remainingMs <= 0) {
-      const check = opts.budget ? checkBudget(opts.budget, now()) : { tripped: false as const };
+      const check = opts.budget ? checkCallBudget(opts.budget, now()) : { tripped: false as const };
       if (retryAttempt > 0) {
         throw new ModelRetryError({
           message: buildRateLimitMessage({
@@ -923,15 +931,17 @@ export async function retryModelCall<T>(
     }
 
     const isBudgetDeadlineBound =
+      !opts.disableTimeout &&
       opts.budget !== undefined &&
       opts.budget.deadlineMs > 0 &&
       (effectiveDeadlineMs === undefined || effectiveDeadlineMs === opts.budget.deadlineMs);
     const isDeadlineTimeout = (err: unknown, currentNow: number): boolean =>
-      budgetTripReasonFromError(err) === "deadline" ||
-      (effectiveDeadlineMs !== undefined && currentNow >= effectiveDeadlineMs) ||
-      (isBudgetDeadlineBound &&
-        opts.budget !== undefined &&
-        opts.budget.deadlineMs - currentNow <= DEADLINE_TIMER_JITTER_MS);
+      !opts.disableTimeout &&
+      (budgetTripReasonFromError(err) === "deadline" ||
+        (effectiveDeadlineMs !== undefined && currentNow >= effectiveDeadlineMs) ||
+        (isBudgetDeadlineBound &&
+          opts.budget !== undefined &&
+          opts.budget.deadlineMs - currentNow <= DEADLINE_TIMER_JITTER_MS));
 
     const attemptStarted = now();
     try {
@@ -953,7 +963,7 @@ export async function retryModelCall<T>(
       if (opts.signal?.aborted) {
         if (opts.budget) recordLlmCall(opts.budget, 0);
         if (opts.budget) {
-          const check = checkBudget(opts.budget, now());
+          const check = checkCallBudget(opts.budget, now());
           if (check.tripped) {
             throw Object.assign(new Error(`Run budget exceeded (${check.reason})`), {
               cause: error,
@@ -972,7 +982,7 @@ export async function retryModelCall<T>(
         isDeadlineTimeout(error, now())
       ) {
         if (opts.budget) recordLlmCall(opts.budget, 0);
-        const check = opts.budget ? checkBudget(opts.budget, now()) : { tripped: false as const };
+        const check = opts.budget ? checkCallBudget(opts.budget, now()) : { tripped: false as const };
         opts.emit?.({
           node: opts.node,
           type: "llm_call",
@@ -1051,7 +1061,7 @@ export async function retryModelCall<T>(
           });
         }
         if (opts.budget && (cls.reason === "timeout" || cls.reason === "aborted")) {
-          const check = checkBudget(opts.budget, now());
+          const check = checkCallBudget(opts.budget, now());
           if (check.tripped) {
             throw Object.assign(new Error(`Run budget exceeded (${check.reason})`), {
               cause: error,
@@ -1085,7 +1095,7 @@ export async function retryModelCall<T>(
       }
 
       if (opts.budget) {
-        const postCheck = checkBudget(opts.budget, now());
+        const postCheck = checkCallBudget(opts.budget, now());
         if (postCheck.tripped) {
           throw new ModelRetryError({
             message: buildRateLimitMessage({
@@ -1120,7 +1130,7 @@ export async function retryModelCall<T>(
       });
 
       if (!plan.shouldRetry) {
-        const check = opts.budget ? checkBudget(opts.budget, now()) : { tripped: false as const };
+        const check = opts.budget ? checkCallBudget(opts.budget, now()) : { tripped: false as const };
         throw new ModelRetryError({
           message: buildRateLimitMessage({
             status: cls.status,

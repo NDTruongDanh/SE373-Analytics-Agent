@@ -21,6 +21,7 @@ export interface InsightPanelProps {
   resultPreview?: Record<string, unknown>[];
   truncated?: boolean;
   narrativeDowngraded?: boolean;
+  hidePreviewTable?: boolean;
   activeEvidence?: EvidencePointer | null;
   onSelectEvidence?: (pointer: EvidencePointer | null) => void;
 }
@@ -134,6 +135,7 @@ export function InsightPanel({
   resultPreview,
   truncated = false,
   narrativeDowngraded = false,
+  hidePreviewTable = false,
   activeEvidence,
   onSelectEvidence,
 }: InsightPanelProps) {
@@ -301,7 +303,7 @@ export function InsightPanel({
           />
         )}
 
-        {previewRows.length > 0 && (
+        {!hidePreviewTable && previewRows.length > 0 && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-muted-foreground">
               <span className="tabular-nums">
