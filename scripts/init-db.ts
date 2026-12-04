@@ -36,7 +36,7 @@ export async function initDatabase(
   await client.connect();
   try {
     await client.query(
-      "DROP SCHEMA IF EXISTS app_state, langgraph, semantic, public CASCADE; CREATE SCHEMA public;",
+      "DROP SCHEMA IF EXISTS app_state, langgraph, semantic, public CASCADE; CREATE SCHEMA public; GRANT USAGE ON SCHEMA public TO PUBLIC;",
     );
     for (const file of files) {
       const sql = await readFile(join(initdbDir, file), "utf8");
