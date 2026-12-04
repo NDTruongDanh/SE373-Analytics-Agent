@@ -20,7 +20,6 @@ import type { BuiltCatalog } from "../src/catalog.js";
 import type { ResolvedClient } from "../src/config.js";
 import type { SessionFactory } from "../src/executor.js";
 import { executeToolCall, type GatewayDeps } from "../src/pipeline.js";
-import { migrateSemanticCorpusVersion } from "../../../scripts/migrate-state.js";
 
 function makeMockAuditPool(options?: { failOnInsert?: boolean }) {
   const queries: { text: string; params?: unknown[] }[] = [];
@@ -299,62 +298,6 @@ describe("audit canonicalization & hash chain", () => {
       ),
     ).toBe(true);
     expect(mock.queries.at(-1)?.text).toBe("COMMIT");
-  });
-
-  it("migrateSemanticCorpusVersion creates semantic.corpus_version idempotently on one client transaction", async () => {
-    const seen: string[] = [];
-    let releasedCount = 0;
-    let connectCalls = 0;
-    const pool = {
-      async connect() {
-        connectCalls += 1;
-        return {
-          async query(text: string) {
-            seen.push(text.trim());
-            return { rows: [] };
-          },
-          release() {
-            releasedCount += 1;
-          },
-        };
-      },
-    };
-    await migrateSemanticCorpusVersion(pool);
-
-    expect(connectCalls).toBe(1);
-    expect(releasedCount).toBe(1);
-    expect(seen[0]).toBe("BEGIN");
-    expect(seen.some((q) => q.includes("pg_advisory_xact_lock(hashtextextended('ddl:corpus_version', 0))"))).toBe(true);
-    expect(seen.some((q) => q.includes("CREATE TABLE IF NOT EXISTS semantic.corpus_version"))).toBe(true);
-    expect(seen.some((q) => q.includes("GRANT SELECT ON TABLE semantic.corpus_version TO agent_ro"))).toBe(true);
-    expect(
-      seen.some((q) => q.includes("GRANT SELECT, INSERT, UPDATE ON TABLE semantic.corpus_version TO indexer")),
-    ).toBe(true);
-    expect(seen.at(-1)).toBe("COMMIT");
-
-    const rollSeen: string[] = [];
-    let rollReleased = 0;
-    await expect(
-      migrateSemanticCorpusVersion({
-        async connect() {
-          return {
-            async query(text: string) {
-              rollSeen.push(text.trim());
-              if (text.includes("GRANT SELECT ON TABLE")) {
-                throw new Error("grant failed");
-              }
-              return { rows: [] };
-            },
-            release() {
-              rollReleased += 1;
-            },
-          };
-        },
-      }),
-    ).rejects.toThrow("grant failed");
-    expect(rollSeen[0]).toBe("BEGIN");
-    expect(rollSeen.at(-1)).toBe("ROLLBACK");
-    expect(rollReleased).toBe(1);
   });
 
   it("redacts PII from run_id and caller SQL columns and destroys client when ROLLBACK throws", async () => {

@@ -24,10 +24,10 @@ All 8 knowledge areas (**K1–K8**) are covered by these 6 use cases (UC-01: K1/
 Before running any verification, every teammate must run on the **same pinned git commit** and **full-scale dataset** (`order_items >= 1,000,000`, PRD §2.1):
 
 ```sh
-# 1. Start PostgreSQL + load full-scale data + verify seeded signals + migrate state + index semantic corpus
+# 1. Start PostgreSQL + initialize schema + load full-scale data + verify seeded signals + index semantic corpus
 pnpm db:up
+pnpm db:init
 pnpm data:load && pnpm data:verify
-pnpm db:migrate
 pnpm semantic:index && pnpm semantic:verify
 
 # 2. Confirm static gates pass
@@ -342,7 +342,7 @@ pnpm verify:preflight
    ```
    Verifies statistical detector (trimmed 28-day z-score, WoW%, `min_support >= 15`), 6-field schema, dedup, 5xx retry/queue, query-time RBAC, and 2nd-pass PII blocking.
 2. **Live DB + MCP + Persistent PostgreSQL Dedup Verification (`pnpm alert:run`):**
-   Ensure PostgreSQL (`db:up` + full seed + `db:migrate`) and MCP gateway (`:8081`) are running, with `HARNESS_STATE_DATABASE_URL` and `AGENT_MODEL_API_KEY` set in `.env`:
+   Ensure PostgreSQL (`db:up` + `db:init` + full seed) and MCP gateway (`:8081`) are running, with `HARNESS_STATE_DATABASE_URL` and `AGENT_MODEL_API_KEY` set in `.env`:
    - **5 Seeded Anomaly Dates** (check operator dates in `data/seeded_scenarios.md`, e.g. September 2026 dates):
      ```sh
      pnpm alert:run --manual --date 2026-09-09

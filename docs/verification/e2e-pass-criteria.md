@@ -42,7 +42,7 @@ Failure on **any** Gate 0 item fails the entire E2E verification immediately (0-
 | **G1-1** | §2.1 | ≥ 8 relational tables with FKs and ≥ 1 table with ≥ 1,000,000 rows (`order_items`) | `pnpm verify:preflight --skip-http` | `public` tables ≥ 8; `public.order_items >= 1,000,000` |
 | **G1-2** | §2.1 | ≥ 3 UC-05 variance scenarios, ≥ 5 UC-10 anomalies, ≥ 3 injection rows present | `pnpm data:verify` | Exit code `0`; all seeded signal magnitudes verified |
 | **G1-3** | §2.3 | Semantic layer indexed (`tables`, `columns`, `metrics` ≥ 10, `joins`, `examples`, `events`) and consistent with live DB | `pnpm semantic:index && pnpm semantic:verify` | Exit code `0`; 0 missing tables/columns, 0 enum mismatches, 0 invalid metric templates, 0 duplicate aliases |
-| **G1-4** | §4.4 | Persistence tables migrated (`langgraph.checkpoints`, `app_state.mcp_audit_log`, `app_state.alert_history`, `semantic.corpus_version`) | `pnpm db:migrate && pnpm verify:preflight` | All required checks `PASS`; `/healthz` returns `200` on `:8081` and `:3001` |
+| **G1-4** | §4.4 | Persistence tables initialized (`langgraph.checkpoints`, `app_state.mcp_audit_log`, `app_state.alert_history`, `semantic.corpus_version`) | `pnpm db:init && pnpm verify:preflight` | All required checks `PASS`; `/healthz` returns `200` on `:8081` and `:3001` |
 
 ---
 
