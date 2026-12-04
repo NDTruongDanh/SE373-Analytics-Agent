@@ -14,12 +14,15 @@ After the Phase 1 freeze, contract changes follow the **additive-only** rule:
   members, changing error codes — require a `CONTRACTS_VERSION` major bump
   **plus approval from every affected UC owner**.
 
-`CONTRACTS_VERSION` (`src/index.ts`, currently `1.3.0`) is the single version
+`CONTRACTS_VERSION` (`src/index.ts`, currently `2.0.0`) is the single version
 constant consumers can assert against. Enforcement is by CODEOWNERS review on
 `packages/contracts/` (see `.github/CODEOWNERS`).
 
 ## Version history
 
+- **2.0.0** (breaking): removed user-role and row-scope concepts across the
+  harness (`TraceEventSchema.role` and `RunQueryOutputSchema.rowScopeApplied` /
+  `RowScopeAppliedSchema`).
 - **1.3.0** (additive, one code-owner review): `RawSubscriptionSchema` and
   `SubscriptionSchema` in `src/alert.ts` gain optional `wowThreshold` /
   `wow_threshold` (positive percentage, default `20`) so alert subscriptions can

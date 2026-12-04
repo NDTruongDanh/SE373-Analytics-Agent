@@ -475,7 +475,7 @@ describe("verifyEnumValues identifier quoting", () => {
 });
 
 describe("verifySemanticCorpusWithPool", () => {
-  it("sets BEGIN READ ONLY, statement_timeout, and unscoped RLS context before verifying", async () => {
+  it("sets BEGIN READ ONLY and statement_timeout before verifying", async () => {
     const tmpDir = mkdtempSync(path.join(os.tmpdir(), "semantic-pool-"));
     try {
       const executed: Array<{ sql: string; params?: unknown[] }> = [];
@@ -498,8 +498,6 @@ describe("verifySemanticCorpusWithPool", () => {
       expect(report.failures).toEqual([]);
       expect(executed[0]?.sql).toBe("BEGIN READ ONLY");
       expect(executed[1]?.sql).toContain("statement_timeout");
-      expect(executed[2]?.sql).toContain("set_config('app.role'");
-      expect(executed[2]?.params).toEqual(["admin", "*"]);
       expect(executed.at(-1)?.sql).toBe("ROLLBACK");
       expect(releasedArg).toBeUndefined();
     } finally {

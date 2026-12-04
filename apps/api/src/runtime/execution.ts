@@ -1,6 +1,6 @@
 import type { Response } from "express";
 import { createHash, randomUUID } from "node:crypto";
-import type { BaseCheckpointSaver } from "@langchain/langgraph";
+import { Command, type BaseCheckpointSaver } from "@langchain/langgraph";
 import {
   buildRootGraph,
   createAnswerSynthesizer,
@@ -29,6 +29,7 @@ import {
   type ThreadLockHandle,
 } from "../ports.js";
 import {
+  answerDeltaPayload,
   completionArtifacts,
   completedPayload,
   displayableSql,
@@ -37,10 +38,16 @@ import {
   interruptPayload,
   schemaPayload,
   sqlPayload,
+  thoughtSummaryPayload,
   vizPayload,
 } from "../sse.js";
 import type { BuildAppOptions, StoredRun } from "../types.js";
-import { approvalKindFor, extractInterruptInfo } from "./approvals.js";
+import {
+  approvalKindFor,
+  extractInterruptInfo,
+  interruptedOf,
+  pendingClarificationOf,
+} from "./approvals.js";
 
 // Bound detached LangSmith tail flush so a stalled batch cannot hold a response or shutdown open.
 export const LANGSMITH_FLUSH_TIMEOUT_MS = 2500;
@@ -103,8 +110,7 @@ export function configurableForRun(
     threadId: run.threadId,
     runId,
     userId: run.userId,
-    roleScope: run.roleScope,
-    rowScope: run.rowScope ?? null,
+    approvalMode: run.approvalMode,
     token: run.token,
     mcpUrl: run.mcpUrl,
     tracesDir: run.tracesDir,
@@ -143,7 +149,6 @@ export function buildRunGraph(
     runId,
     threadId: run.threadId,
     userId: run.userId,
-    role: run.roleScope,
     tracesDir: run.tracesDir,
   });
   const sent = new Set<string>();
@@ -178,6 +183,18 @@ export function buildRunGraph(
     graph: buildRootGraph({
       checkpointer: options.checkpointer,
       emitSpan: progress,
+      onStream: (streamEvent) => {
+        const envelope = { runId, threadId: run.threadId, node: streamEvent.node };
+        if (streamEvent.type === "thought_summary") {
+          const data = thoughtSummaryPayload(streamEvent.data);
+          if (data) emitSseEvent(res, "thought_summary", { ...envelope, data });
+          return;
+        }
+        if (streamEvent.type === "answer_delta") {
+          const data = answerDeltaPayload(streamEvent.data);
+          if (data) emitSseEvent(res, "answer_delta", { ...envelope, data });
+        }
+      },
       ...(options.routes ? { routes: options.routes } : {}),
       ...(options.textToSql ? { textToSql: options.textToSql } : {}),
       retrieve:
@@ -254,6 +271,7 @@ export async function emitInterruptWaiting(args: {
     data: interruptPayload({
       action: info.action,
       reason: info.reason,
+      ...(info.sql ? { sql: info.sql } : {}),
       ...(checkpointId ? { checkpointId } : {}),
       ...(info.asOf ? { asOf: info.asOf } : {}),
       pendingClarification: info.pendingClarification,
@@ -261,6 +279,53 @@ export async function emitInterruptWaiting(args: {
       currentPlan: info.currentPlan,
     }),
   });
+}
+
+const MAX_YOLO_AUTO_APPROVALS = 5;
+
+export async function resolveYoloInterrupts(args: {
+  graph: ReturnType<typeof buildRootGraph>;
+  checkpointer: BaseCheckpointSaver;
+  emit: ReturnType<typeof createSpanEmitter>;
+  langsmith: LangSmithRunConfig | undefined;
+  run: StoredRun;
+  runId: string;
+  out: AgentState;
+}): Promise<AgentState> {
+  if (args.run.approvalMode !== "yolo") {
+    return args.out;
+  }
+  let current = args.out;
+  for (let i = 0; i < MAX_YOLO_AUTO_APPROVALS; i += 1) {
+    const interrupts = interruptedOf(current);
+    if (!interrupts?.length || pendingClarificationOf(current) !== null) {
+      break;
+    }
+    const checkpointId = await readCheckpointId(args.checkpointer, args.run.threadId);
+    args.emit({
+      node: "answer",
+      type: "approval_decided",
+      durationMs: 0,
+      attempt: 0,
+      payload: {
+        kind: "approval",
+        ...(checkpointId ? { checkpointId } : {}),
+        decision: "approve",
+        mode: "yolo",
+        autoApproved: true,
+        reviewer: args.run.userId,
+        waitedMs: 0,
+        valueLength: "approve".length,
+      },
+    });
+    const invokeConfig = buildResumeInvokeOptions({
+      langsmith: args.langsmith,
+      run: args.run,
+      runId: args.runId,
+    });
+    current = (await args.graph.invoke(new Command({ resume: "approve" }), invokeConfig)) as AgentState;
+  }
+  return current;
 }
 
 export function toFailedSseData(error: unknown, fallbackMessage: string) {

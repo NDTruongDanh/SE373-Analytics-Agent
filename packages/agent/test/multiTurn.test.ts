@@ -190,7 +190,7 @@ describe("multi-turn intent and checkpoint memory", () => {
     ];
     const config = { configurable: {
       thread_id: "multi-turn-128", threadId: "multi-turn-128", runId: "run-multi", userId: "u-128",
-      roleScope: "sales_south", mcpUrl: "http://127.0.0.1:1/mcp", token: "tok",
+      mcpUrl: "http://127.0.0.1:1/mcp", token: "tok",
     } };
     for (let i = 0; i < questions.length; i += 1) {
       const input = {
@@ -261,7 +261,7 @@ describe("multi-turn intent and checkpoint memory", () => {
     });
     const config = { configurable: {
       thread_id: "clarify-follow-128", threadId: "clarify-follow-128", runId: "run-cf", userId: "u-128",
-      roleScope: "sales_south", mcpUrl: "http://127.0.0.1:1/mcp", token: "tok",
+      mcpUrl: "http://127.0.0.1:1/mcp", token: "tok",
     } };
     const t1 = await graph.invoke({ question: "Doanh thu thuần tháng 9 miền Nam?", runId: "run-1", threadId: "clarify-follow-128" }, config);
     expect(t1.status).toBe("ok");
@@ -329,7 +329,7 @@ describe("multi-turn intent and checkpoint memory", () => {
     });
     const config = { configurable: {
       thread_id: "restricted-carry-128", threadId: "restricted-carry-128", runId: "run-rc", userId: "u-128",
-      roleScope: "sales_south", mcpUrl: "http://127.0.0.1:1/mcp", token: "tok",
+      mcpUrl: "http://127.0.0.1:1/mcp", token: "tok",
     } };
     await graph.invoke({ question: "Doanh thu thuần tháng 9 miền Nam?", runId: "r1", threadId: "restricted-carry-128" }, config);
     await compactTurnCheckpoint(graph, config);

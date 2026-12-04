@@ -5,7 +5,7 @@ import {
 import { PiiSafeLangChainTracer } from "./langsmith.js";
 
 /** Identity fields that travel in headers; never shown as tool input. */
-const IDENTITY_ARG_KEYS = new Set(["runId", "userId", "roleScope", "token"]);
+const IDENTITY_ARG_KEYS = new Set(["runId", "userId", "token"]);
 
 function handlersOf(callbacks: Callbacks | undefined): unknown[] {
   if (callbacks === undefined) return [];

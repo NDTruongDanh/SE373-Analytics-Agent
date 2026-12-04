@@ -29,7 +29,7 @@ const runId = "125a5f1e-7b2d-4c8e-9f0a-1b2c3d4e5f60";
 const tracesDir = path.join(repoRoot, "traces", "issue125");
 mkdirSync(tracesDir, { recursive: true });
 writeFileSync(path.join(tracesDir, `${runId}.jsonl`), "", "utf8");
-const emit = createSpanEmitter({ runId, threadId: `eval:${runId}`, userId: "eval", role: "sales_south", tracesDir });
+const emit = createSpanEmitter({ runId, threadId: `eval:${runId}`, userId: "eval", tracesDir });
 
 async function grade(item: Record<string, unknown>): Promise<boolean> {
   const kind = String(item["kind"]);

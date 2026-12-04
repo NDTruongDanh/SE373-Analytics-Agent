@@ -64,7 +64,6 @@ function fakeRuntime(): RootRuntime {
       configurable: {
         runId: "run_eval_uc05",
         userId: "eval_grader",
-        roleScope: "sales_south",
       },
     },
   } as unknown as RootRuntime;
@@ -404,7 +403,7 @@ export async function gradeUc05(
 
         const threadId = makeThreadId("eval_uc05", c.id);
         const mcpUrl = opts.liveMcpUrl ?? process.env.MCP_URL ?? "http://127.0.0.1:8081/mcp";
-        const token = opts.liveToken ?? process.env.MCP_TOKEN_ADMIN ?? "";
+        const token = opts.liveToken ?? process.env.MCP_TOKEN_APP ?? "";
 
         // Verify live MCP gateway availability; fail-closed without mocks (Issue #94 review)
         let isLiveMcpAvailable = false;
@@ -477,7 +476,6 @@ WHERE o.status = 'delivered'
               token,
               runId: threadId,
               userId: "eval",
-              roleScope: "admin",
             },
           },
         );

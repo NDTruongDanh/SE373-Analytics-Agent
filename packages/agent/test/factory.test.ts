@@ -87,6 +87,15 @@ describe("chat-model factory", () => {
     expect(asReal(createChatModel("intent")).model).toBe("probe-shared");
   });
 
+  it("caps Nemotron reasoning on the NVIDIA endpoint", () => {
+    process.env.AGENT_MODEL_BASE_URL = "https://integrate.api.nvidia.com/v1";
+    process.env.AGENT_MODEL_ID = "nvidia/nemotron-3.5-lightning-30b-a3b";
+    expect(asReal(createChatModel("sql")).modelKwargs).toEqual({ reasoning_budget: 1024 });
+
+    process.env.AGENT_MODEL_BASE_URL = "https://example.com/v1";
+    expect(asReal(createChatModel("sql")).modelKwargs).toEqual({});
+  });
+
   it("shares the single 01-11 proposal schema (never duplicated)", () => {
     expect(FactorySchema).toBe(ExecutorSchema);
   });

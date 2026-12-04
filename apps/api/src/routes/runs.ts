@@ -27,6 +27,7 @@ import {
   isRecord,
   LANGSMITH_FLUSH_TIMEOUT_MS,
   readCheckpointId,
+  resolveYoloInterrupts,
   streamCompletion,
   toFailedSseData,
 } from "../runtime/execution.js";
@@ -65,6 +66,22 @@ export function createRunsRouter(ctx: AppContext): Router {
       return;
     }
     if (!ctx.runs.has(runId)) ctx.runs.set(runId, stored);
+
+    const claimedUserId =
+      typeof req.body["userId"] === "string" && req.body["userId"].trim().length > 0
+        ? req.body["userId"].trim()
+        : typeof req.header("x-user-id") === "string" && req.header("x-user-id")!.trim().length > 0
+          ? req.header("x-user-id")!.trim()
+          : undefined;
+    if (claimedUserId !== undefined && claimedUserId !== stored.userId) {
+      res.status(403).json(
+        dbToolError(
+          "SCOPE_DENIED",
+          "only the user who initiated this run may approve or resume it",
+        ),
+      );
+      return;
+    }
 
     let lock: Awaited<ReturnType<AppContext["acquireThreadLock"]>>;
     try {
@@ -118,7 +135,6 @@ export function createRunsRouter(ctx: AppContext): Router {
             runId,
             threadId: stored.threadId,
             userId: stored.userId,
-            role: stored.roleScope,
             route: savedRoute === RCA_ROUTE ? RCA_ROUTE : TEXT_TO_SQL_ROUTE,
             maskedColumns: [],
           })
@@ -134,6 +150,7 @@ export function createRunsRouter(ctx: AppContext): Router {
           kind: lastApproval?.kind ?? "approval",
           checkpointId,
           decision: verdict.decision,
+          mode: stored.approvalMode,
           reviewer: stored.userId,
           waitedMs: lastApproval
             ? Math.max(0, Date.now() - lastApproval.tsMs)
@@ -142,7 +159,16 @@ export function createRunsRouter(ctx: AppContext): Router {
         },
       });
       const invokeConfig = buildResumeInvokeOptions({ langsmith: ls, run: stored, runId });
-      const out = (await graph.invoke(new Command({ resume: req.body["value"] }), invokeConfig)) as AgentState;
+      let out = (await graph.invoke(new Command({ resume: req.body["value"] }), invokeConfig)) as AgentState;
+      out = await resolveYoloInterrupts({
+        graph,
+        checkpointer: ctx.options.checkpointer,
+        emit,
+        langsmith: ls,
+        run: stored,
+        runId,
+        out,
+      });
       const resumeInterrupts = interruptedOf(out);
       if (resumeInterrupts?.length) {
         await emitInterruptWaiting({

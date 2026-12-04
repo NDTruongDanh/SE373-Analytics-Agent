@@ -12,6 +12,7 @@ import {
   type RetrieveFn,
   type RootRuntime,
   type SpanEmitter,
+  type StreamEmitter,
   type SynthesizeFn,
   type UcEntryHandler,
   type VizFn,
@@ -36,6 +37,7 @@ export interface RootGraphDeps {
   viz?: VizFn;
   synthesize?: SynthesizeFn;
   emitSpan?: SpanEmitter;
+  onStream?: StreamEmitter;
   textToSql?: TextToSqlRuntimeDeps;
 }
 
@@ -59,7 +61,12 @@ export function buildRootGraph(deps: RootGraphDeps = {}) {
     return async (
       state: AgentState,
       config: RootRuntime["config"],
-    ): Promise<AgentUpdate> => fn(state, { emit, config });
+    ): Promise<AgentUpdate> =>
+      fn(state, {
+        emit,
+        config,
+        ...(deps.onStream ? { stream: deps.onStream } : {}),
+      });
   };
 
   const graph = new StateGraph(AgentStateSchema)

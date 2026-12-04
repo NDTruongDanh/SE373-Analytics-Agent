@@ -5,15 +5,95 @@ import {
   RootCauseAnswerSchema,
   SQLAnswerSchema,
   SQLAnswerStatusSchema,
+  SseAnswerDeltaDataSchema,
+  SseThoughtSummaryDataSchema,
   TimePeriodSchema,
   type AnalysisPlan,
   type InsightReport,
   type PlanStep,
   type RootCauseAnswer,
   type SQLAnswer,
+  type SseEventName,
   type SseProgressEvent,
   type TimePeriod,
 } from "@shared/contracts";
+
+export const SSE_STAGE_LABELS: Record<SseEventName, string> = {
+  intent_parsed: "Mình đã nhận câu hỏi và đang bắt đầu phân tích.",
+  schema_retrieved: "Mình đã tìm được thông tin về nguồn dữ liệu.",
+  sql_generated: "Model đã đề xuất truy vấn SQL; truy vấn này chưa được kiểm tra.",
+  sql_repaired: "Mình đã điều chỉnh truy vấn.",
+  query_running: "Mình đang kiểm tra và truy vấn dữ liệu.",
+  viz: "Mình đang chuẩn bị biểu đồ.",
+  thought_summary: "Mình đang tổng hợp suy luận.",
+  answer_delta: "Mình đang trình bày câu trả lời.",
+  completed: "Đã hoàn tất câu trả lời.",
+  failed: "Mình chưa thể hoàn tất yêu cầu.",
+  interrupt_waiting: "Mình cần bạn làm rõ trước khi tiếp tục.",
+};
+
+export interface ThoughtSection {
+  sectionId: string;
+  title: string;
+  index: number;
+  phase: "streaming" | "done";
+  node?: string;
+}
+
+export interface DescribedSseEvent {
+  label: string;
+  tables: string[];
+  statementType?: string;
+  attempt?: number;
+  sql?: string;
+  withheld?: boolean;
+}
+
+export function describeSseEvent(event: SseProgressEvent): DescribedSseEvent {
+  const data = record(event.data);
+  const label =
+    event.event === "intent_parsed" && data?.phase === "resuming"
+      ? "Mình đang tiếp tục xử lý câu trả lời của bạn."
+      : event.event === "interrupt_waiting" && data?.action === "review_analysis_plan"
+        ? "Mình đã lập kế hoạch phân tích và đang chờ bạn kiểm duyệt."
+        : event.event === "interrupt_waiting" &&
+            typeof data?.action === "string" &&
+            data.action !== "clarify_then_query" &&
+            !data.pendingClarification
+          ? "Mình cần bạn phê duyệt thao tác trước khi thực thi."
+          : event.event === "sql_generated" && data?.phase === "display"
+          ? data.withheld === true
+            ? "Truy vấn đã chạy; SQL chưa thể hiển thị an toàn trong bản demo."
+            : "Truy vấn đã chạy. Bạn có thể xem SQL đề xuất bên dưới."
+          : SSE_STAGE_LABELS[event.event];
+
+  const tables = Array.isArray(data?.tables)
+    ? data.tables.filter((value): value is string => typeof value === "string")
+    : Array.isArray(data?.tablesUsed)
+      ? data.tablesUsed.filter((value): value is string => typeof value === "string")
+      : [];
+
+  const statementType =
+    typeof data?.statementType === "string" && data.statementType.trim().length > 0
+      ? data.statementType
+      : undefined;
+  const attempt =
+    typeof data?.attempt === "number" && Number.isFinite(data.attempt)
+      ? data.attempt
+      : undefined;
+  const sql =
+    typeof data?.sql === "string" && data.sql.trim().length > 0 ? data.sql : undefined;
+  const withheld = data?.withheld === true ? true : undefined;
+
+  return {
+    label,
+    tables,
+    ...(statementType ? { statementType } : {}),
+    ...(attempt !== undefined ? { attempt } : {}),
+    ...(sql ? { sql } : {}),
+    ...(withheld ? { withheld } : {}),
+  };
+}
 
 export type Phase = "idle" | "streaming" | "waiting" | "completed" | "failed";
 export interface Clarification { question: string; options: string[] }
@@ -24,6 +104,13 @@ export interface PlanReviewState {
   asOf?: string;
   checkpointId?: string;
   reason?: string;
+}
+
+export interface OperationApprovalState {
+  action: string;
+  reason?: string;
+  sql?: string;
+  checkpointId?: string;
 }
 
 export interface ChatRootCauseState {
@@ -89,13 +176,18 @@ export interface ChatState {
   threadId: string | null;
   checkpointId: string | null;
   events: SseProgressEvent[];
+  thoughtSections: ThoughtSection[];
+  streamingAnswer: string;
   clarification: Clarification | null;
   planReview: PlanReviewState | null;
+  operationApproval: OperationApprovalState | null;
   rootCause: ChatRootCauseState | null;
   answer: string | null;
   answerDetail: SQLAnswer | null;
   viz: ChatVizState | null;
   error: string | null;
+  errorRetryable: boolean;
+  errorCode: string | null;
   conflictError: string | null;
 }
 
@@ -105,13 +197,18 @@ export const initialChat: ChatState = {
   threadId: null,
   checkpointId: null,
   events: [],
+  thoughtSections: [],
+  streamingAnswer: "",
   clarification: null,
   planReview: null,
+  operationApproval: null,
   rootCause: null,
   answer: null,
   answerDetail: null,
   viz: null,
   error: null,
+  errorRetryable: false,
+  errorCode: null,
   conflictError: null,
 };
 
@@ -241,6 +338,36 @@ export function planReviewFrom(value: unknown): PlanReviewState | null {
     ...(asOf ? { asOf } : {}),
     ...(checkpointId ? { checkpointId } : {}),
     ...(reason ? { reason } : {}),
+  };
+}
+
+export function operationApprovalFrom(value: unknown): OperationApprovalState | null {
+  const payload = record(value);
+  if (!payload) return null;
+  const action =
+    typeof payload.action === "string" && payload.action.trim().length > 0
+      ? payload.action.trim()
+      : null;
+  if (!action || action === "review_analysis_plan" || action === "clarify_then_query") {
+    return null;
+  }
+  const reason =
+    typeof payload.reason === "string" && payload.reason.trim().length > 0
+      ? payload.reason.trim()
+      : undefined;
+  const sql =
+    typeof payload.sql === "string" && payload.sql.trim().length > 0
+      ? payload.sql.trim()
+      : undefined;
+  const checkpointId =
+    typeof payload.checkpointId === "string" && payload.checkpointId.trim().length > 0
+      ? payload.checkpointId.trim()
+      : undefined;
+  return {
+    action,
+    ...(reason ? { reason } : {}),
+    ...(sql ? { sql } : {}),
+    ...(checkpointId ? { checkpointId } : {}),
   };
 }
 
@@ -387,30 +514,107 @@ export type ChatAction =
   | { type: "resume" }
   | { type: "conflict"; message: string }
   | { type: "event"; event: SseProgressEvent }
-  | { type: "error"; message: string }
+  | { type: "error"; message: string; retryable?: boolean; code?: string | null }
   | { type: "reset" };
+
+const MAX_THOUGHT_SECTIONS = 24;
+
+export function finishThoughtSections(sections: ThoughtSection[]): ThoughtSection[] {
+  let changed = false;
+  const next = sections.map((section) => {
+    if (section.phase === "streaming") {
+      changed = true;
+      return { ...section, phase: "done" as const };
+    }
+    return section;
+  });
+  return changed ? next : sections;
+}
+
+export function upsertThoughtSection(
+  sections: ThoughtSection[],
+  incoming: ThoughtSection,
+): ThoughtSection[] {
+  const existingIndex = sections.findIndex((item) => item.sectionId === incoming.sectionId);
+  if (existingIndex >= 0) {
+    const next = [...sections];
+    next[existingIndex] = { ...next[existingIndex]!, ...incoming };
+    return next;
+  }
+  const base = incoming.phase === "streaming" ? finishThoughtSections(sections) : sections;
+  return [...base, incoming].slice(-MAX_THOUGHT_SECTIONS);
+}
 
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case "start": return { ...initialChat, phase: "streaming" };
-    case "resume": return { ...state, phase: "streaming", error: null, conflictError: null };
+    case "resume":
+      return {
+        ...state,
+        phase: "streaming",
+        thoughtSections: finishThoughtSections(state.thoughtSections),
+        streamingAnswer: "",
+        error: null,
+        errorRetryable: false,
+        errorCode: null,
+        conflictError: null,
+      };
     case "conflict":
       return {
         ...state,
-        phase: state.planReview || state.clarification ? "waiting" : "failed",
+        phase: state.planReview || state.clarification || state.operationApproval ? "waiting" : "failed",
         conflictError: action.message,
         error: action.message,
+        errorRetryable: false,
+        errorCode: "CONFLICT",
       };
     case "reset": return initialChat;
-    case "error": return { ...state, phase: "failed", error: action.message };
+    case "error":
+      return {
+        ...state,
+        phase: "failed",
+        thoughtSections: finishThoughtSections(state.thoughtSections),
+        error: action.message,
+        errorRetryable: action.retryable ?? false,
+        errorCode: action.code ?? null,
+      };
     case "event": {
       const event = action.event;
       if ((state.runId && state.runId !== event.runId) || (state.threadId && state.threadId !== event.threadId)) {
-        return { ...state, phase: "failed", error: "Mã phiên phản hồi không khớp." };
+        return {
+          ...state,
+          phase: "failed",
+          thoughtSections: finishThoughtSections(state.thoughtSections),
+          error: "Mã phiên phản hồi không khớp.",
+        };
       }
-      const next = { ...state, runId: event.runId, threadId: event.threadId, events: [...state.events, event] };
+      const baseNext = { ...state, runId: event.runId, threadId: event.threadId };
+      if (event.event === "thought_summary") {
+        const parsed = SseThoughtSummaryDataSchema.safeParse(event.data);
+        if (!parsed.success) return baseNext;
+        return {
+          ...baseNext,
+          thoughtSections: upsertThoughtSection(state.thoughtSections, {
+            ...parsed.data,
+            ...(event.node ? { node: event.node } : {}),
+          }),
+        };
+      }
+      if (event.event === "answer_delta") {
+        const parsed = SseAnswerDeltaDataSchema.safeParse(event.data);
+        if (!parsed.success) return baseNext;
+        return {
+          ...baseNext,
+          thoughtSections: finishThoughtSections(state.thoughtSections),
+          streamingAnswer: parsed.data.reset
+            ? parsed.data.delta
+            : state.streamingAnswer + parsed.data.delta,
+        };
+      }
+      const next = { ...baseNext, events: [...state.events, event] };
       const data = record(event.data);
       if (event.event === "interrupt_waiting") {
+        const closedThoughts = finishThoughtSections(state.thoughtSections);
         const rawCheckpointId =
           typeof (event as { checkpointId?: unknown }).checkpointId === "string" &&
           (event as { checkpointId: string }).checkpointId.trim().length > 0
@@ -430,10 +634,12 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         if (planReview) {
           return {
             ...next,
+            thoughtSections: closedThoughts,
             checkpointId: planReview.checkpointId ?? rawCheckpointId,
             phase: "waiting",
             planReview,
             clarification: null,
+            operationApproval: null,
             error: null,
             conflictError: null,
           };
@@ -441,24 +647,62 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         if (data?.action === "review_analysis_plan") {
           return {
             ...next,
+            thoughtSections: closedThoughts,
             phase: "failed",
             error: "Không nhận được kế hoạch phân tích hợp lệ.",
           };
         }
         const clarification = clarificationFrom(event.data);
-        return clarification
-          ? {
-              ...next,
-              checkpointId: rawCheckpointId,
-              phase: "waiting",
-              clarification,
-              planReview: null,
-              error: null,
-              conflictError: null,
-            }
-          : { ...next, phase: "failed", error: "Không nhận được lựa chọn làm rõ hợp lệ." };
+        if (clarification) {
+          return {
+            ...next,
+            thoughtSections: closedThoughts,
+            checkpointId: rawCheckpointId,
+            phase: "waiting",
+            clarification,
+            planReview: null,
+            operationApproval: null,
+            error: null,
+            conflictError: null,
+          };
+        }
+        const operationApprovalBase = operationApprovalFrom(event.data);
+        if (operationApprovalBase) {
+          const operationApproval = {
+            ...operationApprovalBase,
+            ...(rawCheckpointId && !operationApprovalBase.checkpointId
+              ? { checkpointId: rawCheckpointId }
+              : {}),
+          };
+          return {
+            ...next,
+            thoughtSections: closedThoughts,
+            checkpointId: operationApproval.checkpointId ?? rawCheckpointId,
+            phase: "waiting",
+            operationApproval,
+            clarification: null,
+            planReview: null,
+            error: null,
+            conflictError: null,
+          };
+        }
+        return {
+          ...next,
+          thoughtSections: closedThoughts,
+          phase: "failed",
+          error: "Không nhận được lựa chọn làm rõ hợp lệ.",
+        };
       }
-      if (event.event === "failed") return { ...next, phase: "failed", error: typeof data?.message === "string" ? data.message : "Yêu cầu thất bại." };
+      if (event.event === "failed") {
+        return {
+          ...next,
+          thoughtSections: finishThoughtSections(state.thoughtSections),
+          phase: "failed",
+          error: typeof data?.message === "string" ? data.message : "Yêu cầu thất bại.",
+          errorRetryable: data?.retryable === true,
+          errorCode: typeof data?.code === "string" ? data.code : null,
+        };
+      }
       if (event.event === "viz") {
         const viz = extractVizPayload(event.data, state.viz?.title);
         return viz ? { ...next, viz } : next;
@@ -494,10 +738,16 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         return {
           ...next,
           phase: "completed",
+          thoughtSections: finishThoughtSections(state.thoughtSections),
+          streamingAnswer: "",
           checkpointId: null,
           clarification: null,
           planReview: null,
+          operationApproval: null,
           conflictError: null,
+          error: null,
+          errorRetryable: false,
+          errorCode: null,
           rootCause,
           answer: answer.success
             ? answer.data.answerText

@@ -1,5 +1,5 @@
 import { closeSync, openSync, readSync } from "node:fs";
-import type { ClientRegistry } from "../principals.js";
+import { resolveDefaultClient, type ClientRegistry } from "../principals.js";
 import type { StoredRun } from "../types.js";
 
 // Parse only the trace header line with strict validation so malformed lines fail closed to 404 and cannot inject identity.
@@ -22,16 +22,11 @@ export function rehydrateRun(
       return null;
     }
     if (typeof header.userId !== "string" || header.userId.length === 0) return null;
-    const client = registry.clients.find(
-      (c) => c.role === header.role || c.clientId === header.role,
-    );
-    if (!client) return null;
-    const token = env[client.tokenEnv];
-    if (typeof token !== "string" || token.length === 0) return null;
+    const { token } = resolveDefaultClient(registry, env);
     return {
       threadId: header.threadId,
       userId: header.userId,
-      roleScope: client.role,
+      approvalMode: "default",
       token,
       mcpUrl,
       tracesDir,
@@ -44,7 +39,7 @@ export function rehydrateRun(
 function readTraceHeader(
   tracesDir: string,
   runId: string,
-): { runId?: unknown; threadId?: unknown; userId?: unknown; role?: unknown } | null {
+): { runId?: unknown; threadId?: unknown; userId?: unknown } | null {
   try {
     const first = readFirstLine(tracesDir, runId);
     if (!first) return null;

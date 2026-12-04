@@ -7,8 +7,8 @@ import {
   dbToolError,
   type DbToolError,
   type ErrorCode,
-  type RowScopeApplied,
   type SchemaCatalog,
+  type SseThoughtSummaryData,
 } from "@shared/contracts";
 import { sqlGuard } from "@shared/access-policy";
 import type { Callbacks } from "@langchain/core/callbacks/manager";
@@ -50,7 +50,7 @@ import {
 } from "./costPolicy.js";
 import { escapeUntrustedText, serializeUntrusted } from "../untrusted.js";
 import { MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
-import { loadSqlIdentifierAliases } from "../semantic/catalog.js";
+import { findRestrictedColumnMention, loadSqlIdentifierAliases } from "../semantic/catalog.js";
 import {
   escapedIlikePattern,
   isHighCardinalityDiagnosticColumn,
@@ -121,7 +121,6 @@ export const noopSpanSink: SpanSink = () => "";
 export interface ExecutorPrincipal {
   runId: string;
   userId: string;
-  roleScope: string;
 }
 
 export interface ExecutorRunInput {
@@ -153,6 +152,7 @@ export interface ExecutorRunInput {
   budget?: BudgetState;
   maxAttempts?: number;
   signal?: AbortSignal;
+  onThoughtSummary?: (data: SseThoughtSummaryData) => void;
 }
 
 export interface TimeRangeOptionsInput {
@@ -230,6 +230,7 @@ export interface ExecutorDeps {
   emitSpan?: SpanSink;
   maxAttempts?: number;
   costPolicy?: QueryCostPolicy;
+  onThoughtSummary?: (data: SseThoughtSummaryData) => void;
 }
 
 function statusForError(code: ErrorCode): "restricted" | "error" {
@@ -619,6 +620,7 @@ export class ValidatedQueryExecutor {
   private readonly emitSpan: SpanSink;
   private readonly maxAttempts: number;
   private readonly costPolicy: QueryCostPolicy | undefined;
+  private readonly defaultOnThoughtSummary: ((data: SseThoughtSummaryData) => void) | undefined;
 
   constructor(deps: ExecutorDeps) {
     this.model = deps.model;
@@ -626,6 +628,7 @@ export class ValidatedQueryExecutor {
     this.emitSpan = deps.emitSpan ?? noopSpanSink;
     this.maxAttempts = deps.maxAttempts ?? MAX_ATTEMPTS;
     this.costPolicy = deps.costPolicy;
+    this.defaultOnThoughtSummary = deps.onThoughtSummary;
   }
 
   private span(
@@ -712,8 +715,8 @@ export class ValidatedQueryExecutor {
 
   async run(input: ExecutorRunInput): Promise<ExecutorResult> {
     const budget = input.budget ?? createBudgetState();
-    const { runId, userId, roleScope } = input.principal;
-    const identity = { runId, userId, roleScope };
+    const { runId, userId } = input.principal;
+    const identity = { runId, userId };
     const partials: PartialFindings = {
       tablesDescribed: [],
       lastSql: null,
@@ -801,6 +804,22 @@ export class ValidatedQueryExecutor {
         payload: { tool: "describe_table", table: parsed.data.table },
       });
     }
+    const restrictedColumn = findRestrictedColumnMention(input.question);
+    if (restrictedColumn) {
+      this.span({
+        node: "executor",
+        type: "node_done",
+        attempt: 0,
+        payload: { code: "SENSITIVE_COLUMN_DENIED", strategy: "protected_column_request" },
+      });
+      return {
+        status: "restricted",
+        error: dbToolError("SENSITIVE_COLUMN_DENIED",
+          `Requested sensitive column ${restrictedColumn} cannot be replaced by an unfiltered query`),
+        sql: null,
+        attempts: 0,
+      };
+    }
     let catalog = input.catalog ?? catalogFromDescribe(described);
     let reactiveBridgeUsed = false;
 
@@ -885,6 +904,7 @@ export class ValidatedQueryExecutor {
           const hasPlainTransport =
             typeof this.model.stream === "function" ||
             typeof this.model.invoke === "function";
+          const onThoughtSummary = input.onThoughtSummary ?? this.defaultOnThoughtSummary;
           const out =
             !hasPlainTransport &&
             typeof this.model.withStructuredOutput === "function"
@@ -898,7 +918,11 @@ export class ValidatedQueryExecutor {
                   this.model,
                   SqlProposalSchema,
                   prompt,
-                  { ...callOpts, fallbackParse: extractFencedSqlProposal },
+                  {
+                    ...callOpts,
+                    fallbackParse: extractFencedSqlProposal,
+                    ...(onThoughtSummary ? { onThoughtSummary } : {}),
+                  },
                 );
           proposal = out.parsed;
           usage = unaccountedUsage(out);
@@ -1153,7 +1177,6 @@ export class ValidatedQueryExecutor {
         });
         const ceilings = ceilingsFor(
           this.costPolicy ?? defaultQueryCostPolicy(),
-          input.principal.roleScope,
         );
         const breach = costBreach(parsedExplain.data, ceilings);
         if (breach) {
@@ -1203,7 +1226,6 @@ export class ValidatedQueryExecutor {
       let rows: Record<string, unknown>[];
       let truncated = false;
       let maskedColumns: string[];
-      let rowScopeApplied: RowScopeApplied[];
       try {
         const rawRun = await this.mcp.call("run_query", {
           ...identity,
@@ -1233,7 +1255,6 @@ export class ValidatedQueryExecutor {
         rows = parsedRun.data.rows.slice(0, TRANSIENT_ROW_BUFFER_MAX);
         truncated = parsedRun.data.truncated;
         maskedColumns = parsedRun.data.maskedColumns;
-        rowScopeApplied = parsedRun.data.rowScopeApplied;
         partials.rowsFetched = rows.length;
         partials.rowCount = parsedRun.data.rowCount;
         partials.verifiedSql = finalSql;
@@ -1248,7 +1269,6 @@ export class ValidatedQueryExecutor {
             rowCount: parsedRun.data.rowCount,
             truncated,
             maskedColumns,
-            rowScopeApplied,
           },
         });
       } catch (thrown) {
@@ -1405,7 +1425,7 @@ export class ValidatedQueryExecutor {
   }
 
   private async zeroRowProbe(
-    identity: { runId: string; userId: string; roleScope: string },
+    identity: { runId: string; userId: string },
     budget: BudgetState,
     attempt: number,
     catalog: SchemaCatalog,
@@ -1541,7 +1561,7 @@ export class ValidatedQueryExecutor {
             },
           });
           const breach = costBreach(parsed.data, ceilingsFor(
-            this.costPolicy ?? defaultQueryCostPolicy(), identity.roleScope,
+            this.costPolicy ?? defaultQueryCostPolicy(),
           ));
           if (breach) {
             notes.push(`diagnostic ${predicate.table}.${predicate.column} exceeded cost ceiling`);

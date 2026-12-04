@@ -2,6 +2,7 @@ import {
   InsightReportSchema,
   type ChartType,
   type InsightReport,
+  type SseThoughtSummaryData,
 } from "@shared/contracts";
 import {
   createChatModel,
@@ -78,18 +79,10 @@ export interface Uc03VizDeps {
 function resolveModel(
   deps: Uc03VizDeps,
   state: AgentState,
-  rt: RootRuntime,
 ): VizModelLike | null {
   if (deps.model === null) return null;
   if (deps.model !== undefined && deps.model !== "auto") return deps.model;
   if (!process.env.AGENT_MODEL_API_KEY) return null;
-  const configurable = (rt.config.configurable ?? {}) as Record<string, unknown>;
-  const role = typeof configurable["roleScope"] === "string"
-    ? configurable["roleScope"] as string
-    : undefined;
-  const rowScope = Object.hasOwn(configurable, "rowScope")
-    ? configurable["rowScope"]
-    : undefined;
   return createChatModel("synthesis", {
     semanticCacheContext: createSemanticCacheContext({
       analysisState: {
@@ -102,8 +95,6 @@ function resolveModel(
         tablesUsed: state.tablesUsed,
       },
       semanticChunks: state.semanticChunks,
-      role,
-      rowScope,
     }),
   }) as unknown as VizModelLike;
 }
@@ -222,7 +213,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
       },
     });
 
-    const model = resolveModel(deps, state, rt);
+    const model = resolveModel(deps, state);
     const stateCaveats = state.caveats ?? [];
     const baseCaveats = [
       ...(state.status === "no_data"
@@ -283,11 +274,16 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
         const promptText = buildInsightPrompt(promptInput);
         let rateLimitedFallback = false;
         try {
+          const onThoughtSummary = rt.stream
+            ? (data: SseThoughtSummaryData) =>
+                rt.stream?.({ type: "thought_summary", node: UC03_VIZ_NODE, data })
+            : undefined;
           const outcome = await runVizDraft(model, promptInput, buffer, {
             budget,
             deadlineMs: budget.deadlineMs,
             emit: rt.emit,
             node: UC03_VIZ_NODE,
+            ...(onThoughtSummary ? { onThoughtSummary } : {}),
           });
           repairs = outcome.repairs;
           llmCalls = budget.llmCalls - startCalls;
@@ -320,6 +316,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
                 deadlineMs: budget.deadlineMs,
                 emit: rt.emit,
                 node: UC03_VIZ_NODE,
+                ...(onThoughtSummary ? { onThoughtSummary } : {}),
               },
             );
             llmCalls = budget.llmCalls - startCalls;

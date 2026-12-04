@@ -1,6 +1,7 @@
 import {
   dbToolError,
   ListTablesOutputSchema,
+  type SseThoughtSummaryData,
 } from "@shared/contracts";
 import { z } from "zod";
 import type { Callbacks } from "@langchain/core/callbacks/manager";
@@ -60,7 +61,7 @@ import {
   type UcEntryHandler,
   type PendingClarification,
 } from "../state.js";
-import { loadSemanticCatalogIds, loadSemanticJoinEdges } from "../semantic/catalog.js";
+import { findRestrictedColumnMention, loadSemanticCatalogIds, loadSemanticJoinEdges } from "../semantic/catalog.js";
 import {
   buildCannotAnswer,
   checkUnknownTerms,
@@ -162,7 +163,7 @@ export function guardTextToSqlBudget(state: AgentState): AgentUpdate {
 }
 
 function readRunContext(rt: RootRuntime): {
-  identity: { runId: string; userId: string; roleScope: string; rowScope?: unknown } | null;
+  identity: { runId: string; userId: string } | null;
   transport: TracerRunConfig | null;
 } {
   const config = (rt.config.configurable ?? {}) as Record<string, unknown>;
@@ -172,11 +173,7 @@ function readRunContext(rt: RootRuntime): {
   };
   const runId = read("runId");
   const userId = read("userId");
-  const roleScope = read("roleScope");
-  const rowScope = Object.hasOwn(config, "rowScope") ? config["rowScope"] : undefined;
-  const identity = runId && userId && roleScope
-    ? { runId, userId, roleScope, ...(rowScope !== undefined ? { rowScope } : {}) }
-    : null;
+  const identity = runId && userId ? { runId, userId } : null;
   const mcpUrl = read("mcpUrl");
   const token = read("token");
   const transport =
@@ -186,8 +183,6 @@ function readRunContext(rt: RootRuntime): {
           token,
           runId: identity.runId,
           userId: identity.userId,
-          roleScope: identity.roleScope,
-          ...(identity.rowScope !== undefined ? { rowScope: identity.rowScope as TracerRunConfig["rowScope"] } : {}),
           callbacks: rt.config.callbacks,
         }
       : null;
@@ -201,7 +196,6 @@ function createRuntimeMcpCaller(config: TracerRunConfig): McpToolCaller {
       const toolArgs = { ...args };
       delete toolArgs.runId;
       delete toolArgs.userId;
-      delete toolArgs.roleScope;
       const result = await callMcpTool(config, tool, toolArgs);
       if (result.isError) throw parseMcpToolError(tool, result.text);
       try {
@@ -938,7 +932,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     }
 
     const skill = loadSkill("text-to-sql", { emit: rt.emit });
-    const { identity, transport } = readRunContext(rt);
+    const { transport } = readRunContext(rt);
     const understandTools: string[] = [];
 
     const catalogLoad = await loadCatalogForRun(deps, rt, transport, "understand");
@@ -1023,6 +1017,12 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         budget,
         deadlineMs: budget.deadlineMs,
         emit: rt.emit,
+        ...(rt.stream
+          ? {
+              onThoughtSummary: (data: SseThoughtSummaryData) =>
+                rt.stream?.({ type: "thought_summary", node: "understand", data }),
+            }
+          : {}),
       };
       out = deps.intentModel && !deps.intentJsonModel
         ? await invokeWithUsage(deps.intentModel, IntentProposalSchema, prompt, invokeOpts)
@@ -1037,8 +1037,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
                   catalogTables,
                 },
                 semanticChunks: preStateChunks,
-                role: identity?.roleScope,
-                rowScope: identity?.rowScope,
               }),
             }),
             IntentProposalSchema,
@@ -1125,12 +1123,20 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     });
     const failedCalls = budget.llmCalls - startCalls;
     const resolvedIntent = resolveMultiTurnIntent(state, intent);
+    const restrictedColumn = findRestrictedColumnMention(state.question);
     const groundedQuery = resolvedIntent.kind === "intent" && resolvedIntent.followUp
       ? buildGroundedSearchQuery(state.question, resolvedIntent.intent)
       : state.question;
     return {
       budgetExceeded: false,
-      ...(resolvedIntent.kind === "intent"
+      ...(restrictedColumn
+        ? {
+            status: "restricted" as const,
+            sql: null,
+            pendingClarification: null,
+            answerText: `Truy vấn này cần quyền truy cập cột nhạy cảm ${restrictedColumn}; không thể trả lời bằng dữ liệu khác.`,
+          }
+        : resolvedIntent.kind === "intent"
         ? {
             status: "no_data" as const,
             answerText: "",
@@ -1457,8 +1463,13 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       const clearlyUnsupported = resolved.unmappedEntities.some((entity) =>
         /\b(nps|ton kho|nha cung cap|weather|stock market)\b/.test(foldAscii(entity)),
       );
-      if (resolved.unmappedEntities.length > 0 &&
-        ((coverage.totalEntities > 0 && coverage.matchedCount === 0 && resolved.partialTables.length === 0) || clearlyUnsupported)) {
+      const outOfDomain = resolved.reason === "no_candidates" ||
+        (resolved.unmappedEntities.length > 0 &&
+          ((coverage.totalEntities > 0 && coverage.matchedCount === 0 && resolved.partialTables.length === 0) || clearlyUnsupported));
+      if (outOfDomain) {
+        const missingDetails = resolved.unmappedEntities.length > 0
+          ? ` cho: ${resolved.unmappedEntities.join(", ")}`
+          : " trong dữ liệu hiện có để trả lời câu hỏi";
         rt.emit({
           node: "describe",
           type: "node_done",
@@ -1473,7 +1484,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           sql: null,
           pendingClarification: null,
           toolsCalled: dedupeTools([...activeState.toolsCalled, ...entryPreTools]),
-          answerText: `Không có bảng hoặc chỉ số phù hợp cho: ${resolved.unmappedEntities.join(", ")}. ` +
+          answerText: `Không tìm thấy bảng hoặc chỉ số phù hợp${missingDetails}. ` +
             `Các bảng hiện có: ${effectiveCatalogTables.slice(0, 8).map((table) => table.name).join(", ")}.`,
         };
       }
@@ -1713,8 +1724,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
               tablesUsed: activeState.tablesUsed,
             },
             semanticChunks: workingChunks,
-            role: identity?.roleScope,
-            rowScope: identity?.rowScope,
           }),
         }) as unknown as ChatModelLike),
         mcp: createRuntimeMcpCaller(transport!),
@@ -1741,6 +1750,10 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           });
         },
       });
+    const onThoughtSummary = rt.stream
+      ? (data: SseThoughtSummaryData) =>
+          rt.stream?.({ type: "thought_summary", node: "propose", data })
+      : undefined;
     let result = await executor.run({
       question: activeState.question,
       timeRange: activeState.intent.timeRange,
@@ -1758,6 +1771,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       principal: identity,
       budget,
       callbacks: rt.config.callbacks,
+      ...(onThoughtSummary ? { onThoughtSummary } : {}),
     });
     if (result.status === "needs_clarification") {
       if (activeState.intent.timeRange !== null || activeState.clarificationAttempts >= 2) {
@@ -1823,6 +1837,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         principal: identity,
         budget,
         callbacks: rt.config.callbacks,
+        ...(onThoughtSummary ? { onThoughtSummary } : {}),
       });
     }
     const update = updateFromExecutor(result, activeState, catalogIds);

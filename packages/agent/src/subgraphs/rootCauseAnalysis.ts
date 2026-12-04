@@ -50,7 +50,7 @@ import {
   createSemanticCacheContext,
 } from "../models/factory.js";
 import { callMcpTool, type TracerRunConfig } from "../mcpClient.js";
-import { pauseForApproval } from "../hitl.js";
+import { getApprovalMode, pauseForApproval } from "../hitl.js";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { loadSkill } from "../skills/loader.js";
 import {
@@ -859,7 +859,6 @@ export function createRuntimeMcpCaller(config: TracerRunConfig): McpToolCaller {
       const toolArgs = { ...args };
       delete toolArgs.runId;
       delete toolArgs.userId;
-      delete toolArgs.roleScope;
       const result = await callMcpTool(config, tool, toolArgs);
       if (result.isError) throw asMcpFailure(tool, result.text);
       try {
@@ -3109,16 +3108,13 @@ export function synthesizeReport(plan: AnalysisPlan): RootCauseAnswer {
 function readRunContext(rt?: RootRuntime): {
   identity: ExecutorPrincipal;
   transport: TracerRunConfig | null;
-  rowScope: unknown;
 } {
   const raw = rt as unknown as Record<string, unknown> | undefined;
   const cfg = ((rt?.config?.configurable ?? raw?.configurable ?? {}) as Record<string, unknown>);
   const pick = (k: string): string => (typeof cfg[k] === "string" ? (cfg[k] as string) : "");
   const runId = pick("runId") || "run_rca_default";
   const userId = pick("userId") || "user_default";
-  const roleScope = pick("roleScope") || "sales_south";
-  const rowScope = Object.hasOwn(cfg, "rowScope") ? cfg["rowScope"] : undefined;
-  const identity: ExecutorPrincipal = { runId, userId, roleScope };
+  const identity: ExecutorPrincipal = { runId, userId };
 
   const mcpUrl = pick("mcpUrl");
   const token = pick("token");
@@ -3129,13 +3125,11 @@ function readRunContext(rt?: RootRuntime): {
           token,
           runId,
           userId,
-          roleScope,
-          ...(rowScope !== undefined ? { rowScope: rowScope as TracerRunConfig["rowScope"] } : {}),
           callbacks: rt?.config?.callbacks,
         }
       : null;
 
-  return { identity, transport, rowScope };
+  return { identity, transport };
 }
 
 export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
@@ -3218,7 +3212,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       return budgetTripUpdate(new RcaBudgetExceededError(initialCheck.reason));
     }
 
-    const { identity, transport, rowScope } = readRunContext(rt);
+    const { identity, transport } = readRunContext(rt);
     const principal = identity;
 
     const skillLoader = deps.loadSkill ?? loadSkill;
@@ -3257,6 +3251,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       isTimeoutResume
         ? undefined
         : deps.intentModel ??
+
           (isEarlyResume
             ? undefined
             : process.env.AGENT_MODEL_API_KEY
@@ -3268,11 +3263,10 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                       analysisPlan: state.analysisPlan,
                     },
                     semanticChunks: state.semanticChunks,
-                    role: identity.roleScope,
-                    rowScope,
                   }),
                 }) as unknown as IntentModelLike)
               : undefined);
+
     let intent: RcaIntent;
     if (modelToUse) {
       const availableTables =
@@ -3406,11 +3400,15 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                 analysisPlan: state.analysisPlan,
               },
               semanticChunks: state.semanticChunks,
-              role: identity.roleScope,
-              rowScope,
             }),
           }) as unknown as ChatModelLike),
           mcp: guardedMcp,
+          ...(rt.stream
+            ? {
+                onThoughtSummary: (data) =>
+                  rt.stream?.({ type: "thought_summary", node: "rca", data }),
+              }
+            : {}),
           emitSpan: (event) =>
             rt.emit({
               node: event.node,
@@ -3604,13 +3602,33 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       });
     }
 
+    const approvalMode = getApprovalMode(rt?.config);
+    const skipHitl = Boolean(deps.skipHitlReview) || approvalMode === "yolo";
     const hasExecutionBackend = Boolean(
       effectiveDeps.fetchStepMetrics ||
       deps.executeSteps ||
-      (effectiveDeps.executor && (deps.skipHitlReview || deps.executeSteps || transport !== null)),
+      (effectiveDeps.executor && (skipHitl || deps.executeSteps || transport !== null)),
     );
 
-    let shouldExecute = hasExecutionBackend && Boolean(deps.skipHitlReview);
+    let shouldExecute = hasExecutionBackend && skipHitl;
+    if (approvalMode === "yolo" && hasExecutionBackend && !deps.skipHitlReview) {
+      rt?.emit?.({
+        node: "answer",
+        type: "approval_decided",
+        durationMs: 0,
+        attempt: 0,
+        payload: {
+          kind: "approval",
+          action: "review_analysis_plan",
+          decision: "approve",
+          mode: "yolo",
+          autoApproved: true,
+          reviewer: principal.userId,
+          waitedMs: 0,
+          valueLength: "approve".length,
+        },
+      });
+    }
 
     const resolveHitlFeedback = (
       feedback: unknown,
@@ -3725,7 +3743,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       };
     };
 
-    if ((hasExecutionBackend || isResume) && !deps.skipHitlReview) {
+    if ((hasExecutionBackend || isResume) && !skipHitl) {
       try {
         const feedback = pauseForApproval({
           action: "review_analysis_plan",

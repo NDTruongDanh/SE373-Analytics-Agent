@@ -338,7 +338,6 @@ export interface LangSmithRunMeta {
   runId: string;
   threadId: string;
   userId: string;
-  role: string;
   route: string;
   /** Column names only — never values. */
   maskedColumns?: string[];
@@ -364,7 +363,6 @@ export function buildLangSmithRunConfig(
       runId: meta.runId,
       threadId: meta.threadId,
       userId: meta.userId,
-      role: meta.role,
       route: meta.route,
       maskedColumns: [...(meta.maskedColumns ?? [])],
     },

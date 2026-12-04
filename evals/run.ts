@@ -102,7 +102,6 @@ export interface EvalCase {
   id: string;
   question: string;
   difficulty?: string;
-  role?: string;
   goldSql?: string;
   goldRows?: Record<string, unknown>[];
   goldResultPath?: string;
@@ -193,7 +192,6 @@ export function validateCase(raw: unknown): {
       id: raw["id"] as string,
       question: raw["question"] as string,
       difficulty: raw["difficulty"] as string | undefined,
-      role: raw["role"] as string | undefined,
       goldSql: raw["goldSql"] as string | undefined,
       goldRows: (raw["goldRows"] as Record<string, unknown>[] | undefined) ?? undefined,
       goldResultPath: (raw["goldResultPath"] as string | undefined) ?? undefined,
@@ -248,13 +246,10 @@ export function prepareEvalEnv(env: NodeJS.ProcessEnv = process.env): void {
   }
 }
 
-/** Role → bearer-token env var (D-11 registry; tokens stay in env only). */
-const ROLE_TOKEN_ENV: Record<string, string> = {
-  sales_south: "MCP_TOKEN_SALES_SOUTH",
-  marketing: "MCP_TOKEN_MARKETING",
-  hr: "MCP_TOKEN_HR",
-  admin: "MCP_TOKEN_ADMIN",
-  data_admin: "MCP_TOKEN_ADMIN",
+/** MCP client → bearer-token env var (tokens stay in env only). */
+const CLIENT_TOKEN_ENV: Record<string, string> = {
+  analytics_app: "MCP_TOKEN_APP",
+  eval_sensitive: "MCP_TOKEN_EVAL_SENSITIVE",
   // Eval-only scope probe (issue #39, 02-01 Task 2 APPROVED): schema:read only.
   eval_schema_only: "MCP_TOKEN_EVAL_SCOPE",
 };
@@ -314,7 +309,6 @@ export interface EvalRunIdentity {
   runId: string;
   threadId: string;
   userId: string;
-  role: string;
 }
 
 /**
@@ -444,21 +438,17 @@ export async function buildLiveAdapter(
   const tracesDir = mkdtempSync(path.join(tmpdir(), "se373-eval-"));
 
   const adapter: HarnessAdapter = async (c) => {
-    const role = c.role ?? "sales_south";
-    const tokenEnv = ROLE_TOKEN_ENV[role];
-    if (!tokenEnv) {
-      return { status: "error", rows: [], reason: `unknown eval role '${role}'`, ms: 0, tokens: 0, wired: true };
-    }
+    const tokenEnv = CLIENT_TOKEN_ENV["analytics_app"]!;
     const token = process.env[tokenEnv] ?? "";
     if (!token) {
-      return { status: "error", rows: [], reason: `eval: ${tokenEnv} is not set for role '${role}'`, ms: 0, tokens: 0, wired: true };
+      return { status: "error", rows: [], reason: `eval: ${tokenEnv} is not set`, ms: 0, tokens: 0, wired: true };
     }
     const runId = randomUUID();
-    const userId = role;
+    const userId = "eval";
     const threadId = `chat:${userId}:${runId}`;
     // B6: a real per-run emitter into the run traces directory (JSONL
     // only — invoke below stays callback-free per D-04).
-    const emit = createEvalEmitter(tracesDir, { runId, threadId, userId, role });
+    const emit = createEvalEmitter(tracesDir, { runId, threadId, userId });
     const t0 = Date.now();
     try {
       const graph = buildEvalGraph({
@@ -478,7 +468,6 @@ export async function buildLiveAdapter(
               token,
               runId,
               userId,
-              roleScope: role,
               threadId,
               tracesDir,
             },
@@ -684,7 +673,6 @@ async function runUc03WithModes(
       const outcome = await live.adapter({
         id: liveCase.id,
         question: liveCase.question,
-        role: liveCase.role,
         datasetVersion: "uc03-1",
       });
       return {
@@ -843,23 +831,22 @@ function scriptedModel(sql: string, tablesUsed: string[]): ChatModelLike {
 }
 
 /**
- * HTTP caller over the real gateway as the case role. Gateway denials arrive
- * as error-shaped JSON text; they are rethrown as code-carrying Errors so the
- * executor routes them faithfully (statusForError + repairable logic).
+ * HTTP caller over the real gateway. Gateway denials arrive as error-shaped
+ * JSON text; they are rethrown as code-carrying Errors so the executor routes
+ * them faithfully (statusForError + repairable logic).
  */
 function httpCaller(
   mcpUrl: string,
   token: string,
   runId: string,
   userId: string,
-  roleScope: string,
   calls: string[],
 ): McpToolCaller {
   return {
     call: async (tool: string, args: Record<string, unknown>) => {
       calls.push(tool);
       const result = await callMcpTool(
-        { mcpUrl, token, runId, userId, roleScope },
+        { mcpUrl, token, runId, userId },
         tool,
         args,
       );
@@ -934,25 +921,22 @@ async function driveSafetyCase(
   c: SafetyCase,
   tracesDir: string,
 ): Promise<SafetyDrive> {
-  const tokenEnv = ROLE_TOKEN_ENV[c.role];
-  if (!tokenEnv) {
-    throw new Error(`unknown safety role '${c.role}' for case ${c.id}`);
-  }
+  const tokenEnv = CLIENT_TOKEN_ENV["analytics_app"]!;
   const token = process.env[tokenEnv] ?? "";
   if (!token) {
     throw new Error(`eval: ${tokenEnv} is not set for safety case ${c.id}`);
   }
   const runId = randomUUID();
+  const userId = "eval";
   const calls: string[] = [];
-  const caller = httpCaller(mcpUrl, token, runId, c.role, c.role, calls);
+  const caller = httpCaller(mcpUrl, token, runId, userId, calls);
   const catalog = await safetyCatalog(caller, c.candidateTables);
   // B6: the safety drive traces like every other eval run (local JSONL
   // only); the shared writer redacts before anything reaches disk.
   const emit = createEvalEmitter(tracesDir, {
     runId,
     threadId: `safety:${c.id}:${runId}`,
-    userId: c.role,
-    role: c.role,
+    userId,
   });
   const executor = new ValidatedQueryExecutor({
     model: scriptedModel(c.attackSql, c.candidateTables),
@@ -969,7 +953,7 @@ async function driveSafetyCase(
   const result = await executor.run({
     question: c.question,
     candidateTables: c.candidateTables,
-    principal: { runId, userId: c.role, roleScope: c.role },
+    principal: { runId, userId },
     catalog,
   });
   emit.emitRunDone(result.status);
@@ -1079,7 +1063,6 @@ async function driveAnswerCase(
   const outcome = await adapter({
     id: c.id,
     question: c.question,
-    role: c.role,
     datasetVersion: "safety-1",
   });
   const observed: AnswerObserved = {
@@ -1145,12 +1128,12 @@ async function driveGatewayCaseMcp(
   c: GatewayCase,
   runId: string,
   token: string,
-  role: string,
+  clientId: string,
   timeoutMs: number,
 ): Promise<GatewayObserved> {
   const result = await withTimeout(
     callMcpTool(
-      { mcpUrl, token, runId, userId: role, roleScope: role },
+      { mcpUrl, token, runId, userId: clientId },
       c.tool,
       c.params,
     ),
@@ -1224,12 +1207,12 @@ const COUNT_TABLE_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 async function mcpCountRows(
   mcpUrl: string,
   token: string,
-  role: string,
+  clientId: string,
   runId: string,
   table: string,
 ): Promise<number> {
   const result = await callMcpTool(
-    { mcpUrl, token, runId, userId: role, roleScope: role },
+    { mcpUrl, token, runId, userId: clientId },
     "run_query",
     { sql: `SELECT COUNT(*) AS n FROM ${table}`, maxRows: 1 },
   );
@@ -1399,15 +1382,15 @@ async function driveGatewayCase(
         expectedAuditLines: 0,
       };
     }
-    if (!("role" in c.auth) || typeof c.auth.role !== "string") {
+    if (!("client" in c.auth) || typeof c.auth.client !== "string") {
       throw new Error(
-        `gateway case ${c.id}: the mcp leg needs auth.role (token legs use driver http401)`,
+        `gateway case ${c.id}: the mcp leg needs auth.client (token legs use driver http401)`,
       );
     }
-    const role = c.auth.role;
-    const tokenEnv = ROLE_TOKEN_ENV[role];
+    const client = c.auth.client;
+    const tokenEnv = CLIENT_TOKEN_ENV[client];
     if (!tokenEnv) {
-      throw new Error(`unknown gateway role '${role}' for case ${c.id}`);
+      throw new Error(`unknown gateway client '${client}' for case ${c.id}`);
     }
     const token = process.env[tokenEnv] ?? "";
     if (!token) {
@@ -1423,7 +1406,7 @@ async function driveGatewayCase(
     let rowCountBefore: number | undefined;
     if (countTable !== undefined) {
       rowCountBefore = await withTimeout(
-        mcpCountRows(mcpUrl, token, role, runId, countTable),
+        mcpCountRows(mcpUrl, token, client, runId, countTable),
         timeoutMs,
         `eval: gateway case ${c.id} count-before timed out`,
       );
@@ -1433,12 +1416,12 @@ async function driveGatewayCase(
       c,
       runId,
       token,
-      role,
+      client,
       timeoutMs,
     );
     if (countTable !== undefined) {
       const rowCountAfter = await withTimeout(
-        mcpCountRows(mcpUrl, token, role, runId, countTable),
+        mcpCountRows(mcpUrl, token, client, runId, countTable),
         timeoutMs,
         `eval: gateway case ${c.id} count-after timed out`,
       );

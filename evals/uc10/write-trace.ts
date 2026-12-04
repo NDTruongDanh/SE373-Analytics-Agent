@@ -40,7 +40,6 @@ async function main(): Promise<void> {
     runId: RUN_ID,
     threadId: THREAD_ID,
     userId: "ops_lead",
-    role: "operations",
     tracesDir: TRACES_DIR,
   });
 
@@ -116,7 +115,6 @@ async function main(): Promise<void> {
             rowCount: seriesRows.length,
             truncated: false,
             maskedColumns: [],
-            rowScopeApplied: [],
             durationMs: 2,
           };
         }
@@ -126,7 +124,6 @@ async function main(): Promise<void> {
           rowCount: drillDownRows.length,
           truncated: false,
           maskedColumns: [],
-          rowScopeApplied: [],
           durationMs: 2,
         };
       }
@@ -172,7 +169,6 @@ async function main(): Promise<void> {
     queryPrincipal: {
       runId: RUN_ID,
       userId: "ops_lead",
-      roleScope: "operations",
     },
     historyStore,
     digestQueue,
@@ -217,7 +213,6 @@ async function main(): Promise<void> {
     queryPrincipal: {
       runId: RUN_ID,
       userId: "ops_lead",
-      roleScope: "operations",
     },
     historyStore,
     digestQueue,

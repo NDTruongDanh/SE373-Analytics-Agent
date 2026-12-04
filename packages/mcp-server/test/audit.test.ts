@@ -1,7 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   ColumnScopePolicy,
-  loadRowScopeLineage,
   warmupSqlGuard,
 } from "@shared/access-policy";
 import {
@@ -21,7 +20,6 @@ import type { BuiltCatalog } from "../src/catalog.js";
 import type { ResolvedClient } from "../src/config.js";
 import type { SessionFactory } from "../src/executor.js";
 import { executeToolCall, type GatewayDeps } from "../src/pipeline.js";
-import { migrateSemanticCorpusVersion } from "../../../scripts/migrate-state.js";
 
 function makeMockAuditPool(options?: { failOnInsert?: boolean }) {
   const queries: { text: string; params?: unknown[] }[] = [];
@@ -109,8 +107,7 @@ function sampleRecord(overrides: Partial<AuditRecord> = {}): AuditRecord {
     ts: "2026-04-01T10:00:00.000Z",
     runId: "run-135-01",
     userId: "analyst-1",
-    role: "sales_south",
-    clientId: "sales_south",
+    clientId: "analytics_app",
     scopes: ["schema:read", "data:read"],
     tool: "run_query",
     params: { sql: "SELECT COUNT(*) FROM orders WHERE note = '0901234567'", maxRows: 50 },
@@ -120,7 +117,6 @@ function sampleRecord(overrides: Partial<AuditRecord> = {}): AuditRecord {
     decision: "allow",
     piiHits: 0,
     maskedColumns: [],
-    rowScopeApplied: [{ table: "orders", column: "region_group" }],
     ...overrides,
   };
 }
@@ -214,10 +210,8 @@ describe("audit canonicalization & hash chain", () => {
 
     const clients: ResolvedClient[] = [
       {
-        clientId: "sales_south",
-        role: "sales_south",
+        clientId: "analytics_app",
         scopes: ["schema:read", "data:read"],
-        rowScope: { column: "region_group", value: "Nam" },
         token: "sales-token",
       },
     ];
@@ -239,9 +233,6 @@ describe("audit canonicalization & hash chain", () => {
     };
     const policy = new ColumnScopePolicy(
       [{ table: "customers", column: "phone" }],
-      loadRowScopeLineage(
-        "version: 1\nscopes:\n  region_group:\n    tables:\n      orders: direct\n",
-      ),
     );
     let sessionExecuted = false;
     const sessionFactory: SessionFactory = async () => ({
@@ -309,62 +300,6 @@ describe("audit canonicalization & hash chain", () => {
     expect(mock.queries.at(-1)?.text).toBe("COMMIT");
   });
 
-  it("migrateSemanticCorpusVersion creates semantic.corpus_version idempotently on one client transaction", async () => {
-    const seen: string[] = [];
-    let releasedCount = 0;
-    let connectCalls = 0;
-    const pool = {
-      async connect() {
-        connectCalls += 1;
-        return {
-          async query(text: string) {
-            seen.push(text.trim());
-            return { rows: [] };
-          },
-          release() {
-            releasedCount += 1;
-          },
-        };
-      },
-    };
-    await migrateSemanticCorpusVersion(pool);
-
-    expect(connectCalls).toBe(1);
-    expect(releasedCount).toBe(1);
-    expect(seen[0]).toBe("BEGIN");
-    expect(seen.some((q) => q.includes("pg_advisory_xact_lock(hashtextextended('ddl:corpus_version', 0))"))).toBe(true);
-    expect(seen.some((q) => q.includes("CREATE TABLE IF NOT EXISTS semantic.corpus_version"))).toBe(true);
-    expect(seen.some((q) => q.includes("GRANT SELECT ON TABLE semantic.corpus_version TO agent_ro"))).toBe(true);
-    expect(
-      seen.some((q) => q.includes("GRANT SELECT, INSERT, UPDATE ON TABLE semantic.corpus_version TO indexer")),
-    ).toBe(true);
-    expect(seen.at(-1)).toBe("COMMIT");
-
-    const rollSeen: string[] = [];
-    let rollReleased = 0;
-    await expect(
-      migrateSemanticCorpusVersion({
-        async connect() {
-          return {
-            async query(text: string) {
-              rollSeen.push(text.trim());
-              if (text.includes("GRANT SELECT ON TABLE")) {
-                throw new Error("grant failed");
-              }
-              return { rows: [] };
-            },
-            release() {
-              rollReleased += 1;
-            },
-          };
-        },
-      }),
-    ).rejects.toThrow("grant failed");
-    expect(rollSeen[0]).toBe("BEGIN");
-    expect(rollSeen.at(-1)).toBe("ROLLBACK");
-    expect(rollReleased).toBe(1);
-  });
-
   it("redacts PII from run_id and caller SQL columns and destroys client when ROLLBACK throws", async () => {
     const mock = makeMockAuditPool();
     setPgAuditPoolForTests(mock.pool);
@@ -372,7 +307,6 @@ describe("audit canonicalization & hash chain", () => {
       ts: "2026-11-27T00:00:00.000Z",
       runId: "run-0901234567",
       userId: "alice@example.com",
-      role: "sales_south",
       clientId: "web",
       scopes: ["data:read"],
       tool: "run_query",
@@ -382,7 +316,6 @@ describe("audit canonicalization & hash chain", () => {
       decision: "allow",
       piiHits: 0,
       maskedColumns: [],
-      rowScopeApplied: [],
     });
 
     expect(mock.logRows).toHaveLength(1);
@@ -423,7 +356,6 @@ describe("audit canonicalization & hash chain", () => {
         ts: "2026-11-27T00:00:01.000Z",
         runId: "run-2",
         userId: "u2",
-        role: "sales_south",
         clientId: "web",
         scopes: ["data:read"],
         tool: "run_query",
@@ -433,7 +365,6 @@ describe("audit canonicalization & hash chain", () => {
         decision: "allow",
         piiHits: 0,
         maskedColumns: [],
-        rowScopeApplied: [],
       }),
     ).rejects.toThrow("db error");
     expect(destroyed).toBe(true);

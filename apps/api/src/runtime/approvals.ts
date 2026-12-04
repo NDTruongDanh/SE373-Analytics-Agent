@@ -1,5 +1,17 @@
 import { readFileSync } from "node:fs";
 import type { AgentState } from "@shared/agent";
+import { APPROVAL_MODES, type ApprovalMode } from "@shared/contracts";
+
+export function parseApprovalMode(raw: unknown): ApprovalMode | null {
+  if (raw === undefined) return "default";
+  if (
+    typeof raw === "string" &&
+    (APPROVAL_MODES as readonly string[]).includes(raw)
+  ) {
+    return raw as ApprovalMode;
+  }
+  return null;
+}
 
 // Allowlisted protocol verdict tokens safe to record verbatim; never user content.
 const APPROVAL_VERDICTS = new Set([
@@ -105,6 +117,7 @@ export interface ExtractedInterruptInfo {
   asOf: string | undefined;
   reason: string | undefined;
   action: string | undefined;
+  sql: string | undefined;
   plan: unknown;
   currentPlan: unknown;
 }
@@ -135,11 +148,16 @@ export function extractInterruptInfo(
     typeof interruptData["action"] === "string"
       ? interruptData["action"]
       : undefined;
+  const sql =
+    typeof interruptData["sql"] === "string"
+      ? interruptData["sql"]
+      : undefined;
   return {
     pendingClarification,
     asOf,
     reason,
     action,
+    sql,
     plan: interruptData["plan"],
     currentPlan: interruptData["currentPlan"],
   };

@@ -21,3 +21,4 @@ export {
   synthesizeAnswer,
 } from "./answer/synthesize.js";
 export { escapeUntrustedText, serializeUntrusted } from "./untrusted.js";
+export { getApprovalMode, pauseForApproval } from "./hitl.js";

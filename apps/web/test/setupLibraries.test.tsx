@@ -89,7 +89,7 @@ describe("Workspace routing & React Query", () => {
     expect(screen.getByText("metric:return_rate")).toBeInTheDocument();
   });
 
-  it("gates semantic re-index on data_admin role and shows counts on success", async () => {
+  it("triggers semantic re-index and shows counts on success", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(JSON.stringify({ added: 2, updated: 1, skipped: 5, deleted: 0 }), {
@@ -100,9 +100,6 @@ describe("Workspace routing & React Query", () => {
 
     render(<App initialEntries={["/dictionary"]} />);
     const reindexButton = screen.getByRole("button", { name: /Re-index Changed Chunks/i });
-    expect(reindexButton).toBeDisabled();
-
-    await user.selectOptions(screen.getByLabelText("Vai trò"), "data_admin");
     expect(reindexButton).toBeEnabled();
 
     await user.click(reindexButton);
@@ -114,9 +111,9 @@ describe("Workspace routing & React Query", () => {
     );
   });
 
-  it("renders /approvals and /evals pages", () => {
+  it("renders /evals page and does not expose /approvals", () => {
     const { unmount } = render(<App initialEntries={["/approvals"]} />);
-    expect(screen.getByRole("heading", { name: /Phê duyệt truy vấn/i })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Phê duyệt truy vấn/i })).not.toBeInTheDocument();
     unmount();
 
     render(<App initialEntries={["/evals"]} />);

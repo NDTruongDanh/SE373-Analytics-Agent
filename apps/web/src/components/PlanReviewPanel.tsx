@@ -5,7 +5,15 @@ import {
   type PlanStepAxis,
 } from "@shared/contracts";
 import {
-  AlertTriangle,
+  Button,
+  Callout,
+  Card,
+  CardHeader,
+  Input,
+  MetricIndicatorInline,
+  Tag,
+} from "@openuidev/react-ui";
+import {
   ArrowDown,
   ArrowUp,
   Check,
@@ -19,17 +27,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { StreamHttpError } from "@/stream";
 
@@ -397,6 +394,7 @@ export function PlanReviewPanel({
             }
           }
         } catch {
+          serverDetail = "";
         }
         setInternalConflict(
           `Checkpoint đã cũ hoặc phiên phân tích đang bị xung đột (HTTP 409 Conflict).${serverDetail}`,
@@ -417,352 +415,365 @@ export function PlanReviewPanel({
 
   return (
     <Card
-      className="my-3 border-primary/30 bg-card shadow-sm"
+      variant="card"
+      width="full"
+      className="my-3 space-y-4 border-primary/30 text-xs"
       data-testid="plan-review-panel"
       aria-label="Kiểm duyệt kế hoạch phân tích nguyên nhân gốc rễ UC-05"
     >
-      <CardHeader className="gap-2 border-b border-border bg-muted/40 pb-4">
+      <div className="space-y-3 border-b border-border pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="success">
-              <GitBranch className="size-3" aria-hidden="true" />
-              UC-05 · Duyệt kế hoạch HITL
-            </Badge>
-            <Badge variant="outline">
-              {plan.metricName} ({plan.metricType})
-            </Badge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Tag
+              variant="success"
+              size="sm"
+              icon={<GitBranch className="size-3" aria-hidden="true" />}
+              text="UC-05 · Duyệt kế hoạch HITL"
+            />
+            <Tag variant="neutral" size="sm" text={`${plan.metricName} (${plan.metricType})`} />
             {plan.direction && (
-              <Badge variant={plan.direction === "decrease" ? "destructive" : "success"}>
-                {plan.direction === "decrease" ? "Xu hướng giảm" : "Xu hướng tăng"}
-              </Badge>
+              <Tag
+                variant={plan.direction === "decrease" ? "danger" : "success"}
+                size="sm"
+                text={plan.direction === "decrease" ? "Xu hướng giảm" : "Xu hướng tăng"}
+              />
             )}
-            {isModified && <Badge variant="warning">Đã chỉnh sửa</Badge>}
+            {isModified && <Tag variant="warning" size="sm" text="Đã chỉnh sửa" />}
           </div>
           {checkpointId && (
-            <Badge variant="secondary" className="font-mono" data-testid="plan-review-checkpoint">
-              Checkpoint: {checkpointId}
-            </Badge>
+            <span data-testid="plan-review-checkpoint">
+              <Tag
+                variant="info"
+                size="sm"
+                text={`Checkpoint: ${checkpointId}`}
+                styles={{ fontFamily: "var(--openui-font-code, monospace)" }}
+              />
+            </span>
           )}
         </div>
-        <CardTitle className="text-base text-accent-foreground">{plan.question}</CardTitle>
-        <CardDescription className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1" data-testid="plan-review-asof">
-            <Clock className="size-3.5" aria-hidden="true" />
-            Snapshot (asOf): <strong>{asOf ?? "Theo dữ liệu tại thời điểm khởi chạy"}</strong>
+
+        <CardHeader
+          title={<span className="text-base font-semibold text-foreground">{plan.question}</span>}
+          subtitle={
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1" data-testid="plan-review-asof">
+                <Clock className="size-3.5" aria-hidden="true" />
+                Snapshot (asOf): <strong>{asOf ?? "Theo dữ liệu tại thời điểm khởi chạy"}</strong>
+              </span>
+              {threadId && <span className="font-mono">Thread: {threadId}</span>}
+            </div>
+          }
+        />
+      </div>
+
+      <div
+        className="grid gap-3 sm:grid-cols-3"
+        data-testid="plan-review-baseline"
+      >
+        <Card variant="sunk" width="full" className="space-y-1">
+          <span className="text-[11px] font-semibold text-muted-foreground">Kỳ cơ sở (V_base)</span>
+          <MetricIndicatorInline
+            value={formatMetricValue(plan.baselineVal, plan.metricName, plan.metricType)}
+            subtext={`${plan.baselinePeriod.start} → ${plan.baselinePeriod.end}`}
+          />
+        </Card>
+        <Card variant="sunk" width="full" className="space-y-1">
+          <span className="text-[11px] font-semibold text-muted-foreground">Kỳ phân tích (V_curr)</span>
+          <MetricIndicatorInline
+            value={formatMetricValue(plan.currentVal, plan.metricName, plan.metricType)}
+            subtext={`${plan.currentPeriod.start} → ${plan.currentPeriod.end}`}
+          />
+        </Card>
+        <Card variant="sunk" width="full" className="space-y-1">
+          <span className="text-[11px] font-semibold text-muted-foreground">
+            Biến động xác nhận (Δ)
           </span>
-          {threadId && <span className="font-mono">Thread: {threadId}</span>}
-        </CardDescription>
-      </CardHeader>
+          <MetricIndicatorInline
+            className={plan.absDelta < 0 ? "text-destructive" : "text-primary"}
+            value={`${formatSignedDelta(plan.absDelta, plan.metricName, plan.metricType)} (${formatSignedPct(plan.pctDelta)})`}
+            subtext={`Tối đa ${plan.maxDepthLimit} tầng · ${plan.maxQueriesLimit} truy vấn · Ngưỡng ≥ ${plan.drilldownThreshold}%`}
+          />
+        </Card>
+      </div>
 
-      <CardContent className="space-y-4 pt-4 text-xs">
-        <div
-          className="grid gap-3 rounded-xl border border-border bg-muted/40 p-3 sm:grid-cols-3"
-          data-testid="plan-review-baseline"
-        >
-          <div className="space-y-1">
-            <span className="font-semibold text-muted-foreground">Kỳ cơ sở (V_base)</span>
-            <p className="m-0 text-sm font-bold text-foreground">
-              {formatMetricValue(plan.baselineVal, plan.metricName, plan.metricType)}
-            </p>
-            <span className="block text-muted-foreground">
-              {plan.baselinePeriod.start} → {plan.baselinePeriod.end}
-            </span>
-          </div>
-          <div className="space-y-1">
-            <span className="font-semibold text-muted-foreground">Kỳ phân tích (V_curr)</span>
-            <p className="m-0 text-sm font-bold text-foreground">
-              {formatMetricValue(plan.currentVal, plan.metricName, plan.metricType)}
-            </p>
-            <span className="block text-muted-foreground">
-              {plan.currentPeriod.start} → {plan.currentPeriod.end}
-            </span>
-          </div>
-          <div className="space-y-1">
-            <span className="font-semibold text-muted-foreground">Biến động xác nhận (Δ)</span>
-            <p
-              className={cn(
-                "m-0 text-sm font-bold",
-                plan.absDelta < 0 ? "text-destructive" : "text-primary",
-              )}
-            >
-              {formatSignedDelta(plan.absDelta, plan.metricName, plan.metricType)} (
-              {formatSignedPct(plan.pctDelta)})
-            </p>
-            <span className="block text-muted-foreground">
-              Tối đa {plan.maxDepthLimit} tầng · {plan.maxQueriesLimit} truy vấn · Ngưỡng ≥{" "}
-              {plan.drilldownThreshold}%
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-secondary-foreground">
-          <div className="flex flex-wrap items-center gap-2">
-            <Layers className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <span>
-              <strong>Chiều ngang:</strong> Region → Channel → Category → Product
-            </span>
-            <span className="text-muted-foreground">·</span>
-            <span>
-              <strong>Chiều dọc:</strong> {formulaLabel}
-            </span>
-          </div>
-          <span className="font-medium">
-            {activeStepCount} bước chạy · {skippedStepCount} bỏ qua
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-foreground">
+        <div className="flex flex-wrap items-center gap-2">
+          <Layers className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+          <span>
+            <strong>Chiều ngang:</strong> Region → Channel → Category → Product
+          </span>
+          <span className="text-muted-foreground">·</span>
+          <span>
+            <strong>Chiều dọc:</strong> {formulaLabel}
           </span>
         </div>
+        <span className="font-medium tabular-nums text-muted-foreground">
+          {activeStepCount} bước chạy · {skippedStepCount} bỏ qua
+        </span>
+      </div>
 
-        {effectiveConflict && (
-          <div
-            role="alert"
-            data-testid="plan-review-conflict"
-            className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900"
-          >
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <div className="space-y-1">
-              <strong className="block">Xung đột trạng thái / Checkpoint đã cũ (409 Conflict)</strong>
-              <p className="m-0">{effectiveConflict}</p>
-            </div>
+      {effectiveConflict && (
+        <Callout
+          variant="warning"
+          role="alert"
+          data-testid="plan-review-conflict"
+          title="Xung đột trạng thái / Checkpoint đã cũ (409 Conflict)"
+          description={effectiveConflict}
+        />
+      )}
+
+      {effectiveError && !effectiveConflict && (
+        <Callout
+          variant="danger"
+          role="alert"
+          data-testid="plan-review-error"
+          title="Lỗi phê duyệt kế hoạch"
+          description={effectiveError}
+        />
+      )}
+
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <strong className="text-foreground">Danh sách nhánh &amp; chiều phân rã</strong>
+          <span className="tabular-nums text-muted-foreground">Tổng: {steps.length} bước</span>
+        </div>
+
+        {steps.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border p-4 text-center text-muted-foreground">
+            Chưa có bước phân rã nào. Thêm chiều phân tích bên dưới hoặc khôi phục kế hoạch mặc định.
           </div>
-        )}
-
-        {effectiveError && !effectiveConflict && (
-          <div
-            role="alert"
-            data-testid="plan-review-error"
-            className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-destructive"
-          >
-            {effectiveError}
-          </div>
-        )}
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <strong className="text-accent-foreground">Danh sách nhánh &amp; chiều phân rã</strong>
-            <span className="text-muted-foreground">Tổng: {steps.length} bước</span>
-          </div>
-
-          {steps.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border p-4 text-center text-muted-foreground">
-              Chưa có bước phân rã nào. Thêm chiều phân tích bên dưới hoặc khôi phục kế hoạch mặc định.
-            </div>
-          ) : (
-            <ul className="m-0 list-none space-y-2 p-0" data-testid="plan-steps-list">
-              {steps.map((step, index) => {
-                const isSkipped = step.status === "skipped";
-                const label = stepDisplayLabel(step);
-                return (
-                  <li
-                    key={step.stepId}
-                    data-testid={`plan-step-row-${step.stepId}`}
-                    data-step-status={step.status}
-                    className={cn(
-                      "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 transition-colors",
-                      isSkipped ? "bg-muted/60 opacity-75" : "bg-card",
-                    )}
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="outline" className="font-mono">
-                          #{index + 1}
-                        </Badge>
-                        <Badge variant={step.axis === "formula" ? "warning" : "secondary"}>
-                          {step.axis === "formula" ? "Chiều dọc · Formula" : "Chiều ngang · Dimension"}
-                        </Badge>
-                        <Badge variant={isSkipped ? "outline" : "success"}>
-                          {isSkipped ? "skipped" : step.status}
-                        </Badge>
-                        <span className="font-semibold text-foreground">{label}</span>
-                        {step.dimensionPath.length > 0 && (
-                          <span className="text-muted-foreground">
-                            ({step.dimensionPath.join(" → ")})
-                          </span>
-                        )}
-                      </div>
-                      {step.hypothesis && (
-                        <p className="m-0 text-muted-foreground">{step.hypothesis}</p>
+        ) : (
+          <ul className="m-0 list-none space-y-2 p-0" data-testid="plan-steps-list">
+            {steps.map((step, index) => {
+              const isSkipped = step.status === "skipped";
+              const label = stepDisplayLabel(step);
+              return (
+                <li
+                  key={step.stepId}
+                  data-testid={`plan-step-row-${step.stepId}`}
+                  data-step-status={step.status}
+                  className={cn(
+                    "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 transition-colors",
+                    isSkipped ? "bg-muted/60 opacity-75" : "bg-card",
+                  )}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Tag
+                        variant="neutral"
+                        size="sm"
+                        text={`#${index + 1}`}
+                        styles={{ fontFamily: "var(--openui-font-code, monospace)" }}
+                      />
+                      <Tag
+                        variant={step.axis === "formula" ? "warning" : "info"}
+                        size="sm"
+                        text={
+                          step.axis === "formula"
+                            ? "Chiều dọc · Formula"
+                            : "Chiều ngang · Dimension"
+                        }
+                      />
+                      <Tag
+                        variant={isSkipped ? "neutral" : "success"}
+                        size="sm"
+                        text={isSkipped ? "skipped" : step.status}
+                      />
+                      <span className="font-semibold text-foreground">{label}</span>
+                      {step.dimensionPath.length > 0 && (
+                        <span className="text-muted-foreground">
+                          ({step.dimensionPath.join(" → ")})
+                        </span>
                       )}
                     </div>
+                    {step.hypothesis && (
+                      <p className="m-0 text-muted-foreground">{step.hypothesis}</p>
+                    )}
+                  </div>
 
-                    <div className="flex items-center gap-1">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isDisabled || index === 0}
-                        onClick={() => handleMoveStep(index, -1)}
-                        data-testid={`plan-step-up-${step.stepId}`}
-                        aria-label={`Di chuyển bước ${label} lên`}
-                      >
-                        <ArrowUp className="size-3.5" aria-hidden="true" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={isDisabled || index === steps.length - 1}
-                        onClick={() => handleMoveStep(index, 1)}
-                        data-testid={`plan-step-down-${step.stepId}`}
-                        aria-label={`Di chuyển bước ${label} xuống`}
-                      >
-                        <ArrowDown className="size-3.5" aria-hidden="true" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant={isSkipped ? "secondary" : "outline"}
-                        size="sm"
-                        disabled={isDisabled}
-                        onClick={() => handleToggleStep(step.stepId)}
-                        data-testid={`plan-step-toggle-${step.stepId}`}
-                        aria-label={isSkipped ? `Kích hoạt bước ${label}` : `Bỏ qua bước ${label}`}
-                      >
-                        <SkipForward className="size-3.5" aria-hidden="true" />
-                        <span>{isSkipped ? "Kích hoạt" : "Bỏ qua"}</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={isDisabled}
-                        onClick={() => handleRemoveStep(step.stepId)}
-                        data-testid={`plan-step-remove-${step.stepId}`}
-                        aria-label={`Xóa bước ${label}`}
-                      >
-                        <Trash2 className="size-3.5 text-destructive" aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="extra-small"
+                      disabled={isDisabled || index === 0}
+                      onClick={() => handleMoveStep(index, -1)}
+                      data-testid={`plan-step-up-${step.stepId}`}
+                      aria-label={`Di chuyển bước ${label} lên`}
+                    >
+                      <ArrowUp className="size-3.5" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="extra-small"
+                      disabled={isDisabled || index === steps.length - 1}
+                      onClick={() => handleMoveStep(index, 1)}
+                      data-testid={`plan-step-down-${step.stepId}`}
+                      aria-label={`Di chuyển bước ${label} xuống`}
+                    >
+                      <ArrowDown className="size-3.5" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant={isSkipped ? "primary" : "secondary"}
+                      size="extra-small"
+                      disabled={isDisabled}
+                      onClick={() => handleToggleStep(step.stepId)}
+                      data-testid={`plan-step-toggle-${step.stepId}`}
+                      aria-label={isSkipped ? `Kích hoạt bước ${label}` : `Bỏ qua bước ${label}`}
+                      iconLeft={<SkipForward className="size-3.5" aria-hidden="true" />}
+                    >
+                      {isSkipped ? "Kích hoạt" : "Bỏ qua"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="tertiary"
+                      buttonType="destructive"
+                      size="extra-small"
+                      disabled={isDisabled}
+                      onClick={() => handleRemoveStep(step.stepId)}
+                      data-testid={`plan-step-remove-${step.stepId}`}
+                      aria-label={`Xóa bước ${label}`}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <Card variant="sunk" width="full" className="space-y-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 font-semibold text-foreground">Thêm nhanh chiều:</span>
+          {DIMENSION_PRESETS.map((preset) => (
+            <Button
+              key={`${preset.axis}-${preset.dimensionOrFactor}`}
+              type="button"
+              variant="secondary"
+              size="extra-small"
+              disabled={isDisabled}
+              iconLeft={<Plus className="size-3" aria-hidden="true" />}
+              onClick={() =>
+                appendStep(preset.axis, preset.dimensionOrFactor, null, preset.defaultHypothesis)
+              }
+            >
+              {preset.label}
+            </Button>
+          ))}
         </div>
 
-        <div className="space-y-3 rounded-xl border border-border bg-muted/30 p-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 font-semibold text-accent-foreground">Thêm nhanh chiều:</span>
-            {DIMENSION_PRESETS.map((preset) => (
-              <Button
-                key={`${preset.axis}-${preset.dimensionOrFactor}`}
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isDisabled}
-                onClick={() =>
-                  appendStep(preset.axis, preset.dimensionOrFactor, null, preset.defaultHypothesis)
-                }
-              >
-                <Plus className="size-3" aria-hidden="true" />
-                {preset.label}
-              </Button>
-            ))}
+        <form
+          onSubmit={handleAddStepForm}
+          className="grid gap-2.5 sm:grid-cols-4 sm:items-end"
+          aria-label="Thêm chiều phân tích tùy chỉnh"
+        >
+          <div className="space-y-1">
+            <label htmlFor={axisSelectId} className="block font-semibold text-foreground">
+              Trục phân rã
+            </label>
+            <select
+              id={axisSelectId}
+              value={newAxis}
+              disabled={isDisabled}
+              onChange={(event) => setNewAxis(event.target.value as PlanStepAxis)}
+              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <option value="dimension">Chiều ngang (dimension)</option>
+              <option value="formula">Chiều dọc (formula)</option>
+            </select>
           </div>
 
-          <form
-            onSubmit={handleAddStepForm}
-            className="grid gap-2 sm:grid-cols-4 sm:items-end"
-            aria-label="Thêm chiều phân tích tùy chỉnh"
-          >
-            <div className="space-y-1">
-              <label htmlFor={axisSelectId} className="block font-semibold text-foreground">
-                Trục phân rã
-              </label>
-              <select
-                id={axisSelectId}
-                value={newAxis}
-                disabled={isDisabled}
-                onChange={(event) => setNewAxis(event.target.value as PlanStepAxis)}
-                className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <option value="dimension">Chiều ngang (dimension)</option>
-                <option value="formula">Chiều dọc (formula)</option>
-              </select>
-            </div>
+          <div className="space-y-1">
+            <label htmlFor={dimInputId} className="block font-semibold text-foreground">
+              Chiều / Nhân tử
+            </label>
+            <Input
+              id={dimInputId}
+              size="small"
+              value={newDimension}
+              disabled={isDisabled}
+              onChange={(event) => setNewDimension(event.target.value)}
+              placeholder="VD: channel, payment_type, aov"
+            />
+          </div>
 
-            <div className="space-y-1">
-              <label htmlFor={dimInputId} className="block font-semibold text-foreground">
-                Chiều / Nhân tử
-              </label>
-              <Input
-                id={dimInputId}
-                value={newDimension}
-                disabled={isDisabled}
-                onChange={(event) => setNewDimension(event.target.value)}
-                placeholder="VD: channel, payment_type, aov"
-              />
-            </div>
+          <div className="space-y-1">
+            <label htmlFor={valInputId} className="block font-semibold text-foreground">
+              Giá trị phân khúc (tuỳ chọn)
+            </label>
+            <Input
+              id={valInputId}
+              size="small"
+              value={newValue}
+              disabled={isDisabled}
+              onChange={(event) => setNewValue(event.target.value)}
+              placeholder="VD: Shopee, Miền Nam"
+            />
+          </div>
 
-            <div className="space-y-1">
-              <label htmlFor={valInputId} className="block font-semibold text-foreground">
-                Giá trị phân khúc (tuỳ chọn)
-              </label>
-              <Input
-                id={valInputId}
-                value={newValue}
-                disabled={isDisabled}
-                onChange={(event) => setNewValue(event.target.value)}
-                placeholder="VD: Shopee, Miền Nam"
-              />
-            </div>
+          <div className="space-y-1">
+            <Button
+              type="submit"
+              variant="secondary"
+              size="small"
+              disabled={isDisabled || !newDimension.trim()}
+              data-testid="plan-add-step-btn"
+              iconLeft={<Plus className="size-3.5" aria-hidden="true" />}
+              className="w-full"
+            >
+              Thêm chiều phân tích
+            </Button>
+          </div>
+        </form>
+      </Card>
 
-            <div className="space-y-1">
-              <Button
-                type="submit"
-                variant="secondary"
-                size="default"
-                disabled={isDisabled || !newDimension.trim()}
-                data-testid="plan-add-step-btn"
-                className="w-full"
-              >
-                <Plus className="size-3.5" aria-hidden="true" />
-                Thêm chiều phân tích
-              </Button>
-            </div>
-          </form>
-        </div>
-      </CardContent>
-
-      <CardFooter className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/20 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
-            variant="outline"
-            size="sm"
+            variant="secondary"
+            size="small"
             disabled={isDisabled || !isModified}
             onClick={handleReset}
             data-testid="plan-reset-btn"
+            iconLeft={<RotateCcw className="size-3.5" aria-hidden="true" />}
           >
-            <RotateCcw className="size-3.5" aria-hidden="true" />
             Khôi phục mặc định
           </Button>
           <Button
             type="button"
-            variant="ghost"
-            size="sm"
+            variant="tertiary"
+            buttonType="destructive"
+            size="small"
             disabled={isDisabled}
             onClick={() => void submitDecision("reject")}
             data-testid="plan-reject-btn"
+            iconLeft={<XCircle className="size-3.5" aria-hidden="true" />}
           >
-            <XCircle className="size-3.5 text-destructive" aria-hidden="true" />
             Từ chối kế hoạch
           </Button>
         </div>
 
         <Button
           type="button"
-          variant="default"
-          size="default"
+          variant="primary"
+          size="small"
           disabled={isDisabled || activeStepCount === 0}
           onClick={() => void submitDecision()}
           data-testid="plan-approve-btn"
+          iconLeft={<Check className="size-4" aria-hidden="true" />}
         >
-          <Check className="size-4" aria-hidden="true" />
           {submitting || busy
             ? "Đang tiếp tục phân tích..."
             : isModified
               ? "Lưu chỉnh sửa & Chạy kế hoạch"
               : "Phê duyệt & Chạy kế hoạch"}
         </Button>
-      </CardFooter>
+      </div>
     </Card>
   );
 }

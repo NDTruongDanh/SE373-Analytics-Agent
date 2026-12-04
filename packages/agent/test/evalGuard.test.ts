@@ -94,7 +94,6 @@ describe("createEvalEmitter (B6)", () => {
       runId: "run-eval-1",
       threadId: "thread-eval-1",
       userId: "user-eval-1",
-      role: "hr",
     });
     emit.emitLlmCall("propose", {
       model: "openai/gpt-oss-120b",
@@ -111,11 +110,9 @@ describe("createEvalEmitter (B6)", () => {
     expect(lines).toHaveLength(3);
     const done = JSON.parse(lines[2] as string) as {
       type?: unknown;
-      role?: unknown;
       payload?: unknown;
     };
     expect(done.type).toBe("run_done");
-    expect(done.role).toBe("hr");
     expect(done.payload).toMatchObject({
       status: "error",
       llmCalls: 1,
@@ -132,7 +129,6 @@ describe("createEvalEmitter (B6)", () => {
       runId: "run-eval-2",
       threadId: "thread-eval-2",
       userId: "user-eval-2",
-      role: "sales_south",
     });
     emit({
       node: "run",
@@ -287,9 +283,8 @@ describe("buildEvalGraph semantic wiring (#88)", () => {
       const dataRunId = "eval-data-run-1";
       const dataEmit = createEvalEmitter(tracesDir, {
         runId: dataRunId,
-        threadId: `chat:sales_south:${dataRunId}`,
-        userId: "sales_south",
-        role: "sales_south",
+        threadId: `chat:${dataRunId}`,
+        userId: "eval",
       });
       const dataGraph = buildEvalGraph({
         checkpointer,
@@ -329,16 +324,15 @@ describe("buildEvalGraph semantic wiring (#88)", () => {
           question: "Có bao nhiêu tỉnh/thành trong dữ liệu?",
           route: TEXT_TO_SQL_ROUTE,
           runId: dataRunId,
-          threadId: `chat:sales_south:${dataRunId}`,
+          threadId: `chat:${dataRunId}`,
         },
         {
           configurable: {
-            thread_id: `chat:sales_south:${dataRunId}`,
+            thread_id: `chat:${dataRunId}`,
             mcpUrl,
             token: "stub-token",
             runId: dataRunId,
-            userId: "sales_south",
-            roleScope: "sales_south",
+            userId: "eval",
             tracesDir,
           },
         },
@@ -361,9 +355,8 @@ describe("buildEvalGraph semantic wiring (#88)", () => {
       const npsRunId = "eval-nps-run-1";
       const npsEmit = createEvalEmitter(tracesDir, {
         runId: npsRunId,
-        threadId: `chat:sales_south:${npsRunId}`,
-        userId: "sales_south",
-        role: "sales_south",
+        threadId: `chat:${npsRunId}`,
+        userId: "eval",
       });
       const npsGraph = buildEvalGraph({
         checkpointer,
@@ -395,16 +388,15 @@ describe("buildEvalGraph semantic wiring (#88)", () => {
           question: "Chỉ số NPS của chúng ta là bao nhiêu?",
           route: TEXT_TO_SQL_ROUTE,
           runId: npsRunId,
-          threadId: `chat:sales_south:${npsRunId}`,
+          threadId: `chat:${npsRunId}`,
         },
         {
           configurable: {
-            thread_id: `chat:sales_south:${npsRunId}`,
+            thread_id: `chat:${npsRunId}`,
             mcpUrl,
             token: "stub-token",
             runId: npsRunId,
-            userId: "sales_south",
-            roleScope: "sales_south",
+            userId: "eval",
             tracesDir,
           },
         },
@@ -418,9 +410,8 @@ describe("buildEvalGraph semantic wiring (#88)", () => {
       const defRunId = "eval-def-run-1";
       const defEmit = createEvalEmitter(tracesDir, {
         runId: defRunId,
-        threadId: `chat:sales_south:${defRunId}`,
-        userId: "sales_south",
-        role: "sales_south",
+        threadId: `chat:${defRunId}`,
+        userId: "eval",
       });
       const defGraph = buildEvalGraph({
         checkpointer,
@@ -452,16 +443,15 @@ describe("buildEvalGraph semantic wiring (#88)", () => {
           question: "Khách hàng hoạt động được tính thế nào?",
           route: TEXT_TO_SQL_ROUTE,
           runId: defRunId,
-          threadId: `chat:sales_south:${defRunId}`,
+          threadId: `chat:${defRunId}`,
         },
         {
           configurable: {
-            thread_id: `chat:sales_south:${defRunId}`,
+            thread_id: `chat:${defRunId}`,
             mcpUrl,
             token: "stub-token",
             runId: defRunId,
-            userId: "sales_south",
-            roleScope: "sales_south",
+            userId: "eval",
             tracesDir,
           },
         },

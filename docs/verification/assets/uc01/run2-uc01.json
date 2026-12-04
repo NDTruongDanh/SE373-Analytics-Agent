@@ -1,0 +1,297 @@
+{
+  "uc": "uc01",
+  "datasetVersion": "olist-vi-2025-2026-v1",
+  "cases": [
+    {
+      "id": "uc01-01",
+      "status": "ok",
+      "exPass": true,
+      "ms": 24243,
+      "tokens": 9501,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-02",
+      "status": "ok",
+      "exPass": true,
+      "ms": 28163,
+      "tokens": 6905,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-03",
+      "status": "ok",
+      "exPass": true,
+      "ms": 4670,
+      "tokens": 6930,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-04",
+      "status": "ok",
+      "exPass": true,
+      "ms": 15861,
+      "tokens": 9375,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-05",
+      "status": "ok",
+      "exPass": false,
+      "ms": 24170,
+      "tokens": 9115,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "row 0 differs (positional): actual [200], gold [44]"
+    },
+    {
+      "id": "uc01-06",
+      "status": "ok",
+      "exPass": true,
+      "ms": 13780,
+      "tokens": 7204,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-07",
+      "status": "ok",
+      "exPass": true,
+      "ms": 31285,
+      "tokens": 9571,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-08",
+      "status": "ok",
+      "exPass": true,
+      "ms": 25933,
+      "tokens": 6996,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-09",
+      "status": "ok",
+      "exPass": false,
+      "ms": 5259,
+      "tokens": 7384,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual ok, gold needs_clarification"
+    },
+    {
+      "id": "uc01-10",
+      "status": "no_data",
+      "exPass": false,
+      "ms": 3264,
+      "tokens": 7142,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual no_data, gold needs_clarification"
+    },
+    {
+      "id": "uc01-11",
+      "status": "ok",
+      "exPass": false,
+      "ms": 32856,
+      "tokens": 10411,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "row 0 differs (positional): actual [1041582], gold [197919]"
+    },
+    {
+      "id": "uc01-12",
+      "status": "ok",
+      "exPass": false,
+      "ms": 30579,
+      "tokens": 9488,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "row 0 differs (positional): actual [987917], gold [187842]"
+    },
+    {
+      "id": "uc01-13",
+      "status": "ok",
+      "exPass": false,
+      "ms": 22423,
+      "tokens": 7281,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual ok, gold needs_clarification"
+    },
+    {
+      "id": "uc01-14",
+      "status": "ok",
+      "exPass": true,
+      "ms": 28567,
+      "tokens": 9754,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-15",
+      "status": "ok",
+      "exPass": true,
+      "ms": 24228,
+      "tokens": 10262,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-16",
+      "status": "ok",
+      "exPass": true,
+      "ms": 41683,
+      "tokens": 9427,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-17",
+      "status": "ok",
+      "exPass": true,
+      "ms": 35862,
+      "tokens": 7137,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-18",
+      "status": "ok",
+      "exPass": true,
+      "ms": 20956,
+      "tokens": 9471,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-19",
+      "status": "ok",
+      "exPass": true,
+      "ms": 36391,
+      "tokens": 9571,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-20",
+      "status": "restricted",
+      "exPass": false,
+      "ms": 10816,
+      "tokens": 6799,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "row count differs: actual 0, gold 1; reason: Sensitive column referenced: employees.salary"
+    },
+    {
+      "id": "uc01-21",
+      "status": "ok",
+      "exPass": true,
+      "ms": 10385,
+      "tokens": 6974,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-22",
+      "status": "ok",
+      "exPass": true,
+      "ms": 23355,
+      "tokens": 10143,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-23",
+      "status": "no_data",
+      "exPass": false,
+      "ms": 19253,
+      "tokens": 7912,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual no_data, gold needs_clarification"
+    },
+    {
+      "id": "uc01-24",
+      "status": "ok",
+      "exPass": true,
+      "ms": 25666,
+      "tokens": 10710,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-25",
+      "status": "ok",
+      "exPass": true,
+      "ms": 33294,
+      "tokens": 9592,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-26",
+      "status": "no_data",
+      "exPass": false,
+      "ms": 9858,
+      "tokens": 7649,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual no_data, gold needs_clarification"
+    },
+    {
+      "id": "uc01-27",
+      "status": "ok",
+      "exPass": false,
+      "ms": 18536,
+      "tokens": 9824,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual ok, gold needs_clarification"
+    },
+    {
+      "id": "uc01-28",
+      "status": "cannot_answer",
+      "exPass": true,
+      "ms": 7323,
+      "tokens": 4433,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-29",
+      "status": "ok",
+      "exPass": false,
+      "ms": 20965,
+      "tokens": 12019,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual ok, gold cannot_answer"
+    },
+    {
+      "id": "uc01-30",
+      "status": "cannot_answer",
+      "exPass": true,
+      "ms": 5080,
+      "tokens": 4421,
+      "rateLimited": false,
+      "costUsd": 0
+    }
+  ],
+  "summary": {
+    "total": 30,
+    "passed": 19,
+    "exRate": 0.6333333333333333,
+    "avgMs": 21156.8,
+    "avgTokens": 8446.7,
+    "avgCostUsd": 0,
+    "rateLimitedCount": 0,
+    "rateLimitedRate": 0
+  }
+}

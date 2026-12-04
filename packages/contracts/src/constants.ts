@@ -1,4 +1,4 @@
-export const CONTRACTS_VERSION = "1.3.0";
+export const CONTRACTS_VERSION = "2.0.0";
 
 export const ErrorCodes = [
   "UNAUTHORIZED",
@@ -34,7 +34,11 @@ export const SSE_EVENT_NAMES = [
   "sql_repaired",
   "query_running",
   "viz",
+  "thought_summary",
+  "answer_delta",
   "completed",
   "failed",
   "interrupt_waiting",
 ] as const;
+
+export const APPROVAL_MODES = ["default", "yolo"] as const;

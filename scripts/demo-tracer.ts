@@ -8,8 +8,7 @@ process.loadEnvFile();
 const ROOT = process.cwd();
 const MCP_PORT = Number(process.env.MCP_PORT ?? 8081);
 const API_PORT = Number(process.env.API_PORT ?? 3001);
-const TOKEN = process.env.MCP_TOKEN_SALES_SOUTH ?? "";
-const ADMIN_TOKEN = process.env.MCP_TOKEN_ADMIN ?? "";
+const TOKEN = process.env.MCP_TOKEN_APP ?? "";
 const AGENT_RO_URL = process.env.AGENT_RO_DATABASE_URL ?? "";
 const QUESTION = "How many orders do we have per status?";
 
@@ -179,8 +178,7 @@ function runRootScript(label: string, args: string[]): void {
 }
 
 async function main(): Promise<void> {
-  if (!TOKEN) fail("MCP_TOKEN_SALES_SOUTH is not set (copy .env.example to .env and fill it)");
-  if (!ADMIN_TOKEN) fail("MCP_TOKEN_ADMIN is not set (copy .env.example to .env and fill it)");
+  if (!TOKEN) fail("MCP_TOKEN_APP is not set (copy .env.example to .env and fill it)");
   if (!AGENT_RO_URL) fail("AGENT_RO_DATABASE_URL is not set");
 
   const up = spawnSync("docker", ["compose", "-f", "docker/docker-compose.yml", "up", "-d"], {
@@ -269,7 +267,7 @@ async function main(): Promise<void> {
   const askRes = await fetch(`http://127.0.0.1:${API_PORT}/api/ask`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ question: QUESTION, persona: "sales_south" }),
+    body: JSON.stringify({ question: QUESTION }),
   });
   if (!askRes.ok) {
     fail(`POST /api/ask returned HTTP ${askRes.status}`);

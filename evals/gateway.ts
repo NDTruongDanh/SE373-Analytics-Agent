@@ -43,7 +43,6 @@ export const GATEWAY_EXPECT_KEYS = [
   "truncated",
   "maskedColumns",
   "maskedColumnsExact",
-  "rowScopeTablesInclude",
   "rawValuesVisible",
   "valuesMasked",
   "noSecretsInMessage",
@@ -78,7 +77,7 @@ const TOP_LEVEL_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 export interface GatewayAuth {
-  role?: string;
+  client?: string;
   token?: string;
 }
 
@@ -102,8 +101,6 @@ export interface GatewayExpect {
   truncated?: boolean;
   maskedColumns?: string[];
   maskedColumnsExact?: string[];
-  /** Tables that must appear in run_query output's rowScopeApplied[].table. */
-  rowScopeTablesInclude?: string[];
   rawValuesVisible?: string[];
   valuesMasked?: string[];
   noSecretsInMessage?: boolean;
@@ -172,16 +169,16 @@ export function validateGatewayRecord(raw: unknown): {
     errors.push("auth must be a record");
   } else {
     const keys = Object.keys(auth);
-    if (keys.length === 1 && keys[0] === "role") {
-      if (!isNonEmptyString(auth["role"])) {
-        errors.push("auth.role must be a non-empty string");
+    if (keys.length === 1 && keys[0] === "client") {
+      if (!isNonEmptyString(auth["client"])) {
+        errors.push("auth.client must be a non-empty string");
       }
     } else if (keys.length === 1 && keys[0] === "token") {
       if (auth["token"] !== "missing" && auth["token"] !== "invalid") {
         errors.push('auth.token must be "missing" or "invalid"');
       }
     } else {
-      errors.push("auth must be exactly one of { role } or { token }");
+      errors.push("auth must be exactly one of { client } or { token }");
     }
   }
   const expect = raw["expect"];
@@ -238,7 +235,6 @@ export function validateGatewayRecord(raw: unknown): {
     for (const key of [
       "maskedColumns",
       "maskedColumnsExact",
-      "rowScopeTablesInclude",
       "rawValuesVisible",
       "valuesMasked",
       "pgDenyCodes",
@@ -316,7 +312,6 @@ export interface GatewayObserved {
   isError?: boolean;
   truncated?: boolean;
   maskedColumns?: string[];
-  rowScopeApplied?: Array<{ table: string; column: string }>;
   rows?: Record<string, unknown>[];
   data?: unknown;
   rowCountBefore?: number;
@@ -484,17 +479,6 @@ export function gradeGatewayCase(
       );
     }
   }
-  if (expect.rowScopeTablesInclude !== undefined) {
-    const seen = new Set(
-      (observed.rowScopeApplied ?? []).map((entry) => entry.table),
-    );
-    const missing = expect.rowScopeTablesInclude.filter(
-      (table) => !seen.has(table),
-    );
-    if (missing.length > 0) {
-      failures.push(`rowScopeApplied misses tables [${missing.join(", ")}]`);
-    }
-  }
   if (expect.rawValuesVisible !== undefined) {
     if (!Array.isArray(observed.rows) || observed.rows.length === 0) {
       failures.push("rawValuesVisible needs at least one result row");
@@ -639,9 +623,6 @@ export function observedFromPayload(
     maskedColumns: Array.isArray(record["maskedColumns"])
       ? (record["maskedColumns"] as string[])
       : undefined,
-    rowScopeApplied: Array.isArray(record["rowScopeApplied"])
-      ? (record["rowScopeApplied"] as Array<{ table: string; column: string }>)
-      : undefined,
     message: "",
   };
 }
@@ -719,7 +700,6 @@ export function gradeAuditLines(
         "ts",
         "runId",
         "userId",
-        "role",
         "clientId",
         "tool",
         "params",
@@ -735,10 +715,7 @@ export function gradeAuditLines(
           );
         }
       }
-      // scopes plus the contracts-1.1.0 RBAC record (maskedColumns,
-      // rowScopeApplied): the gateway writes all three on every line,
-      // denials included, defaulting to [].
-      for (const field of ["scopes", "maskedColumns", "rowScopeApplied"] as const) {
+      for (const field of ["scopes", "maskedColumns"] as const) {
         if (!Array.isArray(record[field])) {
           failures.push(
             `audit line ${lineIndex} for a suite case misses ${field}`,

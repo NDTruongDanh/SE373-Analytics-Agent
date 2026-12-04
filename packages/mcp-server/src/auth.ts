@@ -7,7 +7,7 @@ export interface AuthContext {
   principal: Principal;
   runId: string;
   userId: string;
-  roleScope: string;
+  clientId: string;
 }
 
 export type AuthResult = { auth: AuthContext } | { error: DbToolError };
@@ -36,20 +36,18 @@ export function authenticateRequest(
     const candidate = match[1] as string;
     for (const client of clients) {
       if (tokenMatches(client.token, candidate)) {
-        // X-User-Id / X-Run-Id / X-Role-Scope are telemetry-only; scopes come from the YAML map.
+        // X-User-Id and X-Run-Id are telemetry-only; scopes come from the YAML map.
         const userId =
           firstHeader(headers["x-user-id"]) || client.clientId;
         return {
           auth: {
             principal: {
               userId,
-              role: client.role,
               scopes: [...client.scopes],
-              rowScope: client.rowScope ?? null,
             },
             runId: firstHeader(headers["x-run-id"]) || randomUUID(),
             userId,
-            roleScope: firstHeader(headers["x-role-scope"]) || "",
+            clientId: client.clientId,
           },
         };
       }

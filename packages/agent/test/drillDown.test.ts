@@ -17,7 +17,6 @@ import type { ExecutorPrincipal } from "../src/queryExecutor/executor.js";
 const QUERY_PRINCIPAL: ExecutorPrincipal = {
   runId: "alert-test-run",
   userId: "ops_lead",
-  roleScope: "operations_south",
 };
 
 function fakeQueryExecutor(

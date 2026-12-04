@@ -1,15 +1,31 @@
 import type { EvidencePointer, SQLAnswer, SseProgressEvent } from "@shared/contracts";
+import {
+  Callout,
+  Card,
+  CodeBlock,
+  MetricIndicatorInline,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Tag,
+} from "@openuidev/react-ui";
+import { ChevronDown, ChevronRight, Code2, Database, FileText, Gauge } from "lucide-react";
 import { useState } from "react";
 import {
   cellMatchesEvidence,
   findMatchingPreviewRows,
 } from "@/components/InsightPanel";
 import { extractAnswerArtifacts } from "@/chat";
+import { cn } from "@/lib/utils";
 
 interface Props {
   answer?: SQLAnswer;
   events: SseProgressEvent[];
   highlightedEvidence?: EvidencePointer | null;
+  id?: string;
 }
 
 function valueText(value: unknown): string {
@@ -18,34 +34,77 @@ function valueText(value: unknown): string {
   return JSON.stringify(value) ?? String(value);
 }
 
-function PreviewRows({ rows, highlightedEvidence }: {
+function PreviewRows({
+  rows,
+  highlightedEvidence,
+}: {
   rows: Record<string, unknown>[];
   highlightedEvidence: EvidencePointer | null;
 }) {
   const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))];
   const matchedRows = findMatchingPreviewRows(rows, highlightedEvidence);
-  return <>
-    <h3>Dữ liệu xem trước <small>({rows.length}/50 dòng)</small></h3>
-    {rows.length ? <div className="table-wrap"><table><thead><tr>{columns.map((column) => <th key={column}>{column}</th>)}</tr></thead><tbody>
-      {rows.slice(0, 50).map((row, i) => {
-        const rowHighlighted = matchedRows.has(i);
-        return <tr
-          key={i}
-          data-highlighted-row={rowHighlighted ? "true" : undefined}
-          className={rowHighlighted ? "bg-accent/60" : undefined}
-        >
-          {columns.map((column) => {
-            const cellHighlighted = cellMatchesEvidence(row, i, column, highlightedEvidence, matchedRows);
-            return <td
-              key={column}
-              data-highlighted-cell={cellHighlighted ? "true" : undefined}
-              className={cellHighlighted ? "bg-primary/15 font-semibold text-accent-foreground" : undefined}
-            >{valueText(row[column])}</td>;
-          })}
-        </tr>;
-      })}
-    </tbody></table></div> : <p>Không có dòng dữ liệu.</p>}
-  </>;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <Database className="size-3.5 text-primary" aria-hidden="true" />
+          <span>
+            Dữ liệu xem trước <small className="font-normal text-muted-foreground tabular-nums">({rows.length}/50 dòng)</small>
+          </span>
+        </h3>
+      </div>
+      {rows.length > 0 ? (
+        <div className="table-wrap overflow-hidden rounded-lg border border-border bg-card">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                {columns.map((column) => (
+                  <TableHead key={column}>{column}</TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.slice(0, 50).map((row, i) => {
+                const rowHighlighted = matchedRows.has(i);
+                return (
+                  <TableRow
+                    key={i}
+                    data-highlighted-row={rowHighlighted ? "true" : undefined}
+                    className={rowHighlighted ? "bg-accent/60" : undefined}
+                  >
+                    {columns.map((column) => {
+                      const cellHighlighted = cellMatchesEvidence(
+                        row,
+                        i,
+                        column,
+                        highlightedEvidence,
+                        matchedRows,
+                      );
+                      return (
+                        <TableCell
+                          key={column}
+                          data-highlighted-cell={cellHighlighted ? "true" : undefined}
+                          className={cn(
+                            "tabular-nums",
+                            cellHighlighted &&
+                              "bg-primary/15 font-semibold text-accent-foreground ring-1 ring-inset ring-primary/40",
+                          )}
+                        >
+                          {valueText(row[column])}
+                        </TableCell>
+                      );
+                    })}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      ) : (
+        <p className="m-0 text-xs text-muted-foreground">Không có dòng dữ liệu.</p>
+      )}
+    </div>
+  );
 }
 
 // Text-only line diff so SQL text is never interpreted as HTML.
@@ -53,59 +112,333 @@ function changes(before: string, after: string): string {
   const oldLines = before.split("\n");
   const newLines = after.split("\n");
   let prefix = 0;
-  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) prefix++;
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  ) {
+    prefix++;
+  }
   let suffix = 0;
-  while (suffix < oldLines.length - prefix && suffix < newLines.length - prefix && oldLines[oldLines.length - suffix - 1] === newLines[newLines.length - suffix - 1]) suffix++;
-  return [...oldLines.slice(0, prefix).map((line) => `  ${line}`), ...oldLines.slice(prefix, oldLines.length - suffix).map((line) => `- ${line}`), ...newLines.slice(prefix, newLines.length - suffix).map((line) => `+ ${line}`), ...oldLines.slice(oldLines.length - suffix).map((line) => `  ${line}`)].join("\n");
+  while (
+    suffix < oldLines.length - prefix &&
+    suffix < newLines.length - prefix &&
+    oldLines[oldLines.length - suffix - 1] === newLines[newLines.length - suffix - 1]
+  ) {
+    suffix++;
+  }
+  return [
+    ...oldLines.slice(0, prefix).map((line) => `  ${line}`),
+    ...oldLines.slice(prefix, oldLines.length - suffix).map((line) => `- ${line}`),
+    ...newLines.slice(prefix, newLines.length - suffix).map((line) => `+ ${line}`),
+    ...oldLines.slice(oldLines.length - suffix).map((line) => `  ${line}`),
+  ].join("\n");
 }
 
-export function ResultDrawer({ answer, events, highlightedEvidence = null }: Props) {
+function SqlCodeView({ code }: { code: string }) {
+  return (
+    <div>
+      <CodeBlock language="sql" codeString={code} />
+      <span className="sr-only">{code}</span>
+    </div>
+  );
+}
+
+function attemptVariant(validation: string): "success" | "warning" | "danger" | "neutral" {
+  if (validation === "ok") return "success";
+  if (validation.includes("repair")) return "warning";
+  if (validation.includes("fail") || validation.includes("error")) return "danger";
+  return "neutral";
+}
+
+export function ResultDrawer({
+  answer,
+  events,
+  highlightedEvidence = null,
+  id = "result-details",
+}: Props) {
   const [open, setOpen] = useState(false);
-  const sqlEvent = [...events].reverse().find((event) => event.event === "sql_generated" && event.data && typeof event.data === "object" && "sql" in event.data);
-  const metadataEvent = [...events].reverse().find((event) => event.event === "sql_generated" && event.data && typeof event.data === "object" && "statementType" in event.data);
-  const sqlData = sqlEvent?.data && typeof sqlEvent.data === "object" ? sqlEvent.data as Record<string, unknown> : null;
-  const metadata = metadataEvent?.data && typeof metadataEvent.data === "object" ? metadataEvent.data as Record<string, unknown> : null;
-  const tables = Array.isArray(metadata?.tablesUsed) ? metadata.tablesUsed.filter((value): value is string => typeof value === "string") : [];
-  const withheld = events.some((event) => event.event === "sql_generated" && event.data && typeof event.data === "object" && "withheld" in event.data && event.data.withheld === true);
+  const sqlEvent = [...events]
+    .reverse()
+    .find(
+      (event) =>
+        event.event === "sql_generated" &&
+        event.data &&
+        typeof event.data === "object" &&
+        "sql" in event.data,
+    );
+  const metadataEvent = [...events]
+    .reverse()
+    .find(
+      (event) =>
+        event.event === "sql_generated" &&
+        event.data &&
+        typeof event.data === "object" &&
+        "statementType" in event.data,
+    );
+  const sqlData =
+    sqlEvent?.data && typeof sqlEvent.data === "object"
+      ? (sqlEvent.data as Record<string, unknown>)
+      : null;
+  const metadata =
+    metadataEvent?.data && typeof metadataEvent.data === "object"
+      ? (metadataEvent.data as Record<string, unknown>)
+      : null;
+  const tables = Array.isArray(metadata?.tablesUsed)
+    ? metadata.tablesUsed.filter((value): value is string => typeof value === "string")
+    : [];
+  const withheld = events.some(
+    (event) =>
+      event.event === "sql_generated" &&
+      event.data &&
+      typeof event.data === "object" &&
+      "withheld" in event.data &&
+      event.data.withheld === true,
+  );
   const completed = [...events].reverse().find((event) => event.event === "completed");
   const artifacts = extractAnswerArtifacts(completed?.data);
-  return <section className="details">
-    <button className="details-toggle" type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls="result-details">
-      <span>SQL &amp; nguồn tham chiếu</span><span aria-hidden="true">{open ? "−" : "+"}</span>
-    </button>
-    {open && <div id="result-details" className="details-body">
-      {!answer ? <>
-        {typeof sqlData?.sql === "string" && <><h3>SQL đề xuất</h3><pre>{sqlData.sql}</pre><p>SQL do model đề xuất; truy vấn thực tế có thể được chính sách truy cập điều chỉnh.</p></>}
-        {withheld && <p>Không hiển thị SQL vì có thể chứa giá trị nhạy cảm hoặc nằm ngoài phạm vi demo được hỗ trợ.</p>}
-        {!artifacts && <p>Chi tiết kết quả khác chưa được API cung cấp.</p>}
-        {typeof metadata?.statementType === "string" && <p>Loại truy vấn: <strong>{metadata.statementType}</strong></p>}
-        {(artifacts?.tablesUsed.length ? artifacts.tablesUsed : tables).length > 0 &&
-          <p>Bảng: {(artifacts?.tablesUsed.length ? artifacts.tablesUsed : tables).join(", ")}</p>}
-        {artifacts && <>
-          <h3>Nguồn tham chiếu</h3>
-          {artifacts.citations.length
-            ? <ul>{artifacts.citations.map((citation) => <li key={citation}>{citation}</li>)}</ul>
-            : <p>Không có nguồn tham chiếu.</p>}
-          {artifacts.previewWithheld
-            ? <p>Dữ liệu xem trước đã được ẩn vì không thể hiển thị an toàn.</p>
-            : <PreviewRows rows={artifacts.resultPreview} highlightedEvidence={highlightedEvidence} />}
-          {artifacts.resultTruncated && <p>Kết quả đã bị cắt; tổng số dòng chưa xác định.</p>}
-        </>}
-      </> : <>
-        <h3>SQL</h3><pre>{answer.sql ?? "Không có SQL."}</pre>
-        <h3>Các lần thực thi</h3>
-        {answer.attempts.length === 0 && <p>Không có lần thực thi.</p>}
-        {answer.attempts.map((attempt, index) => <div key={attempt.attemptNo} className="attempt">
-          <strong>Lần {attempt.attemptNo}</strong> · {attempt.validation} · {attempt.durationMs} ms
-          {attempt.repairReason && <p>{attempt.repairReason}</p>}
-          {attempt.sql && <pre>{attempt.sql}</pre>}
-          {index > 0 && attempt.sql && answer.attempts[index - 1]?.sql && <details><summary>So sánh với lần trước</summary><pre>{changes(answer.attempts[index - 1].sql!, attempt.sql)}</pre></details>}
-        </div>)}
-        <h3>Nguồn tham chiếu</h3>
-        {answer.citations.length ? <ul>{answer.citations.map((citation, i) => <li key={`${citation}-${i}`}>{citation}</li>)}</ul> : <p>Không có nguồn tham chiếu.</p>}
-        <PreviewRows rows={answer.resultPreview} highlightedEvidence={highlightedEvidence} />
-        <h3>Thống kê</h3><p>{answer.telemetry.latencyMs} ms · {answer.telemetry.promptTokens} input tokens · {answer.telemetry.completionTokens} output tokens · {answer.telemetry.embeddingTokens} embedding tokens · ${answer.telemetry.estimatedCostUsd.toFixed(4)}</p>
-      </>}
-    </div>}
-  </section>;
+  const effectiveTables = artifacts?.tablesUsed.length ? artifacts.tablesUsed : tables;
+
+  return (
+    <section className="details mt-3 overflow-hidden rounded-xl border border-border bg-card">
+      <button
+        className="details-toggle flex w-full items-center justify-between gap-2 bg-transparent px-3.5 py-2.5 text-left text-xs font-semibold text-foreground transition-colors hover:bg-muted/50"
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        aria-controls={id}
+      >
+        <span className="inline-flex items-center gap-2">
+          {open ? (
+            <ChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          ) : (
+            <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          )}
+          <Code2 className="size-3.5 text-primary" aria-hidden="true" />
+          <span>SQL &amp; nguồn tham chiếu</span>
+        </span>
+        <span className="flex items-center gap-1.5">
+          {effectiveTables.length > 0 && (
+            <Tag size="sm" variant="neutral" text={`${effectiveTables.length} bảng`} />
+          )}
+          <span aria-hidden="true" className="text-muted-foreground">
+            {open ? "−" : "+"}
+          </span>
+        </span>
+      </button>
+
+      {open && (
+        <div
+          id={id}
+          className="details-body space-y-4 border-t border-border p-3.5 text-xs text-muted-foreground"
+        >
+          {!answer ? (
+            <>
+              {typeof sqlData?.sql === "string" && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="m-0 text-xs font-semibold text-foreground">SQL đề xuất</h3>
+                    {typeof metadata?.statementType === "string" && (
+                      <Tag size="sm" variant="info" text={metadata.statementType} />
+                    )}
+                  </div>
+                  <SqlCodeView code={sqlData.sql} />
+                  <Callout
+                    variant="info"
+                    description="SQL do model đề xuất; truy vấn thực tế có thể được chính sách truy cập điều chỉnh."
+                  />
+                </div>
+              )}
+
+              {withheld && (
+                <Callout
+                  variant="warning"
+                  title="SQL đã được ẩn"
+                  description="Không hiển thị SQL vì có thể chứa giá trị nhạy cảm hoặc nằm ngoài phạm vi demo được hỗ trợ."
+                />
+              )}
+
+              {!artifacts && (
+                <p className="m-0 text-xs text-muted-foreground">
+                  Chi tiết kết quả khác chưa được API cung cấp.
+                </p>
+              )}
+
+              {(typeof metadata?.statementType === "string" || effectiveTables.length > 0) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {typeof metadata?.statementType === "string" && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>Loại truy vấn:</span>
+                      <Tag size="sm" variant="info" text={metadata.statementType} />
+                    </span>
+                  )}
+                  {effectiveTables.length > 0 && (
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <span>Bảng:</span>
+                      {effectiveTables.map((table) => (
+                        <Tag key={table} size="sm" variant="neutral" text={table} />
+                      ))}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {artifacts && (
+                <>
+                  <div className="space-y-2">
+                    <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      <FileText className="size-3.5 text-primary" aria-hidden="true" />
+                      <span>Nguồn tham chiếu</span>
+                    </h3>
+                    {artifacts.citations.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {artifacts.citations.map((citation) => (
+                          <Tag key={citation} size="sm" variant="success" text={citation} />
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="m-0 text-xs text-muted-foreground">
+                        Không có nguồn tham chiếu.
+                      </p>
+                    )}
+                  </div>
+
+                  {artifacts.previewWithheld ? (
+                    <Callout
+                      variant="warning"
+                      title="Dữ liệu xem trước bị giới hạn"
+                      description="Dữ liệu xem trước đã được ẩn vì không thể hiển thị an toàn."
+                    />
+                  ) : (
+                    <PreviewRows
+                      rows={artifacts.resultPreview}
+                      highlightedEvidence={highlightedEvidence}
+                    />
+                  )}
+
+                  {artifacts.resultTruncated && (
+                    <Callout
+                      variant="info"
+                      description="Kết quả đã bị cắt; tổng số dòng chưa xác định."
+                    />
+                  )}
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="m-0 text-xs font-semibold text-foreground">SQL</h3>
+                  {answer.tablesUsed.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                      {answer.tablesUsed.map((table) => (
+                        <Tag key={table} size="sm" variant="neutral" text={table} />
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {answer.sql ? (
+                  <SqlCodeView code={answer.sql} />
+                ) : (
+                  <p className="m-0 text-xs text-muted-foreground">Không có SQL.</p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="m-0 text-xs font-semibold text-foreground">Các lần thực thi</h3>
+                {answer.attempts.length === 0 && (
+                  <p className="m-0 text-xs text-muted-foreground">Không có lần thực thi.</p>
+                )}
+                {answer.attempts.map((attempt, index) => (
+                  <Card
+                    key={attempt.attemptNo}
+                    variant="sunk"
+                    width="full"
+                    className="attempt space-y-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <strong className="text-foreground">Lần {attempt.attemptNo}</strong>
+                        <Tag
+                          size="sm"
+                          variant={attemptVariant(attempt.validation)}
+                          text={attempt.validation}
+                        />
+                      </div>
+                      <span className="tabular-nums text-muted-foreground">
+                        {attempt.durationMs} ms
+                      </span>
+                    </div>
+                    {attempt.repairReason && (
+                      <p className="m-0 text-foreground">{attempt.repairReason}</p>
+                    )}
+                    {attempt.sql && <SqlCodeView code={attempt.sql} />}
+                    {index > 0 && attempt.sql && answer.attempts[index - 1]?.sql && (
+                      <details className="rounded-lg border border-border bg-card p-2">
+                        <summary className="cursor-pointer font-medium text-foreground">
+                          So sánh với lần trước
+                        </summary>
+                        <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-[11px] text-foreground">
+                          {changes(answer.attempts[index - 1]!.sql!, attempt.sql)}
+                        </pre>
+                      </details>
+                    )}
+                  </Card>
+                ))}
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <FileText className="size-3.5 text-primary" aria-hidden="true" />
+                  <span>Nguồn tham chiếu</span>
+                </h3>
+                {answer.citations.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {answer.citations.map((citation, i) => (
+                      <Tag key={`${citation}-${i}`} size="sm" variant="success" text={citation} />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="m-0 text-xs text-muted-foreground">Không có nguồn tham chiếu.</p>
+                )}
+              </div>
+
+              <PreviewRows
+                rows={answer.resultPreview}
+                highlightedEvidence={highlightedEvidence}
+              />
+
+              <div className="space-y-2">
+                <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <Gauge className="size-3.5 text-primary" aria-hidden="true" />
+                  <span>Thống kê</span>
+                </h3>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <Card variant="sunk" width="full">
+                    <MetricIndicatorInline
+                      value={`${answer.telemetry.latencyMs} ms`}
+                      subtext="Độ trễ thực thi"
+                    />
+                  </Card>
+                  <Card variant="sunk" width="full">
+                    <MetricIndicatorInline
+                      value={`${answer.telemetry.promptTokens + answer.telemetry.completionTokens}`}
+                      subtext={`${answer.telemetry.promptTokens} in · ${answer.telemetry.completionTokens} out · ${answer.telemetry.embeddingTokens} emb`}
+                    />
+                  </Card>
+                  <Card variant="sunk" width="full">
+                    <MetricIndicatorInline
+                      value={`$${answer.telemetry.estimatedCostUsd.toFixed(4)}`}
+                      subtext="Chi phí ước tính"
+                    />
+                  </Card>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }

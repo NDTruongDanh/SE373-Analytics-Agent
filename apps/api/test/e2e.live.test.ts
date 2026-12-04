@@ -49,9 +49,9 @@ import { containsWirePii, SSE_ALLOWLIST } from "../src/sse.js";
 
 const HARNESS_URL = process.env["HARNESS_STATE_DATABASE_URL"] ?? "";
 const AGENT_RO_URL = process.env["AGENT_RO_DATABASE_URL"] ?? "";
-const SALES_TOKEN = process.env["MCP_TOKEN_SALES_SOUTH"] ?? "";
-const ADMIN_TOKEN = process.env["MCP_TOKEN_ADMIN"] ?? "";
-const LIVE = HARNESS_URL.length > 0 && AGENT_RO_URL.length > 0 && SALES_TOKEN.length > 0;
+const APP_TOKEN = process.env["MCP_TOKEN_APP"] ?? "";
+const EVAL_SENSITIVE_TOKEN = process.env["MCP_TOKEN_EVAL_SENSITIVE"] ?? "";
+const LIVE = HARNESS_URL.length > 0 && AGENT_RO_URL.length > 0 && APP_TOKEN.length > 0;
 
 const DEMO_QUESTION = "How many orders do we have per status?";
 
@@ -227,24 +227,27 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
 
   it("runs a data question end to end through the router with redacted trace and clean SSE", async () => {
     // Live PII literals for the leak assertions: real phone/email cells
-    // fetched through the pipeline as admin (never through the SSE path).
-    const probe = (await mcpCall(
-      "run_query",
-      { sql: "SELECT phone, email FROM public.customers LIMIT 5", maxRows: 5 },
-      "e2e-probe",
-      ADMIN_TOKEN,
-    )) as { rows?: Record<string, unknown>[] };
-    const liveLiterals = (probe.rows ?? []).flatMap((row) =>
-      [row["phone"], row["email"]].filter(
-        (v): v is string => typeof v === "string" && v.length > 0,
-      ),
-    );
-    expect(liveLiterals.length).toBeGreaterThan(0);
+    // fetched through the pipeline with eval_sensitive when configured.
+    const liveLiterals: string[] = [];
+    if (EVAL_SENSITIVE_TOKEN) {
+      const probe = (await mcpCall(
+        "run_query",
+        { sql: "SELECT phone, email FROM public.customers LIMIT 5", maxRows: 5 },
+        "e2e-probe",
+        EVAL_SENSITIVE_TOKEN,
+      )) as { rows?: Record<string, unknown>[] };
+      for (const row of probe.rows ?? []) {
+        for (const v of [row["phone"], row["email"]]) {
+          if (typeof v === "string" && v.length > 0) liveLiterals.push(v);
+        }
+      }
+      expect(liveLiterals.length).toBeGreaterThan(0);
+    }
 
     const res = await fetch(`${apiBase}/api/ask`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ question: DEMO_QUESTION, persona: "sales_south" }),
+      body: JSON.stringify({ question: DEMO_QUESTION }),
     });
     expect(res.status).toBe(200);
     const sseText = await res.text();
@@ -326,7 +329,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
     for (const literal of liveLiterals) {
       expect(sseText).not.toContain(literal);
     }
-    expect(sseText).not.toContain(SALES_TOKEN);
+    expect(sseText).not.toContain(APP_TOKEN);
 
     // Live PostgreSQL audit hash-chain proof: verify gateway persisted every tool call cleanly.
     const auditRes = await ports!.lockPool.query(
@@ -368,7 +371,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
   }, 120_000);
 
   it("enforces two-connection PostgreSQL 64-bit advisory locks and 409 Conflict on live /api/ask", async () => {
-    const threadId = `chat:sales_south:live-lock-${Date.now()}`;
+    const threadId = `chat:analytics_app:live-lock-${Date.now()}`;
     const poolA = createLockPool(HARNESS_URL);
     const poolB = createLockPool(HARNESS_URL);
     const acqA = createThreadLockAcquirer(poolA);
@@ -388,7 +391,6 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           question: DEMO_QUESTION,
-          persona: "sales_south",
           threadId,
         }),
       });
@@ -492,7 +494,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         maxRows: 1000,
       },
       "e2e-asof-dates",
-      SALES_TOKEN,
+      APP_TOKEN,
     )) as { rows?: Array<{ d: string }> };
     const dates = (dateProbe.rows ?? [])
       .map((r) => String(r.d).slice(0, 10))
@@ -507,7 +509,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
           maxRows: 5,
         },
         "e2e-asof-probe",
-        SALES_TOKEN,
+        APP_TOKEN,
       )) as { rows?: Array<{ val: number }> };
       return Number(out.rows?.[0]?.val ?? 0);
     };
@@ -595,7 +597,6 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           question: `Vì sao doanh thu thuần từ ${currentPeriod.start} đến ${currentPeriod.end} biến động so với ${baselinePeriod.start} đến ${baselinePeriod.end}?`,
-          persona: "sales_south",
         }),
       });
       expect(askRes.status).toBe(200);
@@ -734,8 +735,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
   }, 120_000);
 
   it("executes UC-10 time-series and drill-down SQL for all subscriptions against live PostgreSQL", async () => {
-    const token = ADMIN_TOKEN || SALES_TOKEN;
-    const roleScope = ADMIN_TOKEN ? "admin" : "sales_south";
+    const token = APP_TOKEN;
     const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
     const config = loadSubscriptionsConfigFile(path.join(repoRoot, "config/subscriptions.yaml"));
     const runId = randomUUID();
@@ -744,7 +744,6 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         const toolArgs = { ...args };
         delete toolArgs["runId"];
         delete toolArgs["userId"];
-        delete toolArgs["roleScope"];
         return mcpCall(tool, toolArgs, runId, token);
       },
     };
@@ -755,13 +754,12 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
     const principal: ExecutorPrincipal = {
       runId,
       userId: "uc10-live-test",
-      roleScope,
     };
     const date = "2026-09-12";
     const startDate = subtractDays(date, 63);
 
     for (const sub of config.subscriptions) {
-      const effectiveRole = ADMIN_TOKEN ? sub.recipientRole : roleScope;
+      const effectiveRole = sub.recipientRole;
       const seriesSql = buildTimeSeriesQuery({
         metricId: sub.metricId,
         startDate,
@@ -798,11 +796,8 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
       expect(["ok", "no_data"], `${sub.id} drilldown failed: ${JSON.stringify(drillRes)}`).toContain(drillRes.status);
     }
 
-    const scopedSubs = ADMIN_TOKEN
-      ? config.subscriptions
-      : config.subscriptions.map((s) => ({ ...s, recipientRole: roleScope }));
     const runnerRes = await runAnomalyRunner({
-      subscriptions: scopedSubs,
+      subscriptions: config.subscriptions,
       targetDate: date,
       manual: true,
       queryExecutor: executor,
@@ -815,6 +810,6 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
       },
     });
     expect(runnerRes.failures).toEqual([]);
-    expect(runnerRes.evaluatedSubscriptions).toBe(scopedSubs.length);
+    expect(runnerRes.evaluatedSubscriptions).toBe(config.subscriptions.length);
   }, 120_000);
 });

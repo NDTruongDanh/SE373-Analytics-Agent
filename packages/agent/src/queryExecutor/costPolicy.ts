@@ -12,7 +12,6 @@ const CeilingsSchema = z.strictObject({
 export const QueryCostPolicySchema = z.strictObject({
   version: z.literal(1),
   default: CeilingsSchema,
-  roles: z.record(z.string().min(1), CeilingsSchema.partial()).default({}),
 });
 
 export type QueryCostPolicy = z.infer<typeof QueryCostPolicySchema>;
@@ -50,8 +49,8 @@ export function defaultQueryCostPolicy(): QueryCostPolicy {
   return cachedDefault;
 }
 
-export function ceilingsFor(policy: QueryCostPolicy, roleScope: string): CostCeilings {
-  return { ...policy.default, ...policy.roles[roleScope] };
+export function ceilingsFor(policy: QueryCostPolicy): CostCeilings {
+  return { ...policy.default };
 }
 
 export interface CostBreach {

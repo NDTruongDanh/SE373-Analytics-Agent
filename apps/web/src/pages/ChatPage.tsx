@@ -1,66 +1,251 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   SQLAnswerSchema,
+  SseThoughtSummaryDataSchema,
   type EvidencePointer,
-  type SseEventName,
+  type SQLAnswer,
   type SseProgressEvent,
 } from "@shared/contracts";
-import { ArrowUp, ArrowUpRight, MessageSquare, Sparkles } from "lucide-react";
-import { InsightChart } from "@/charts";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  describeSseEvent,
+  extractAnswerArtifacts,
   extractRootCausePayload,
   extractVizPayload,
-  extractAnswerArtifacts,
+  finishThoughtSections,
+  upsertThoughtSection,
   type ChatAction,
   type ChatRootCauseState,
   type ChatState,
   type ChatVizState,
+  type ThoughtSection,
 } from "@/chat";
-import { InsightPanel } from "@/components/InsightPanel";
-import { PlanReviewPanel, type PlanResumeSubmission } from "@/components/PlanReviewPanel";
-import { RootCauseView } from "@/components/RootCauseView";
-import { SafeMarkdown } from "@/components/chat/SafeMarkdown";
-import { ResultDrawer } from "@/drawer";
+import type { PlanResumeSubmission } from "@/components/PlanReviewPanel";
+import { ChatComposer } from "@/components/chat/ChatComposer";
+import { EmptyChatHome } from "@/components/chat/EmptyChatHome";
+import { MessageThread, type TurnInspectorInput } from "@/components/chat/MessageThread";
+import {
+  useOptionalWorkspace,
+  type InspectorPayload,
+  type InspectorTab,
+  type SessionTraceEntry,
+} from "@/contexts/WorkspaceContext";
 import { postStream, StreamHttpError } from "@/stream";
 
-const labels: Record<SseEventName, string> = {
-  intent_parsed: "Mình đã nhận câu hỏi và đang bắt đầu phân tích.",
-  schema_retrieved: "Mình đã tìm được thông tin về nguồn dữ liệu.",
-  sql_generated: "Model đã đề xuất truy vấn SQL; truy vấn này chưa được kiểm tra.",
-  sql_repaired: "Mình đã điều chỉnh truy vấn.",
-  query_running: "Mình đang kiểm tra và truy vấn dữ liệu.",
-  viz: "Mình đang chuẩn bị biểu đồ.",
-  completed: "Đã hoàn tất câu trả lời.",
-  failed: "Mình chưa thể hoàn tất yêu cầu.",
-  interrupt_waiting: "Mình cần bạn làm rõ trước khi tiếp tục.",
-};
-
 export interface ChatMessageItem {
+  id?: string;
   role: "user" | "assistant";
   text: string;
+  createdAt?: string;
   viz?: ChatVizState | null;
   rootCause?: ChatRootCauseState | null;
   resultPreview?: Record<string, unknown>[];
+  events?: SseProgressEvent[];
+  thoughtSections?: ThoughtSection[];
+  answerDetail?: SQLAnswer | null;
+  runId?: string | null;
+  threadId?: string | null;
 }
 
 export interface ChatPageProps {
-  persona: string;
   state: ChatState;
   dispatch: (action: ChatAction) => void;
   history: ChatMessageItem[];
   setHistory: React.Dispatch<React.SetStateAction<ChatMessageItem[]>>;
 }
 
-export function ChatPage({ persona, state, dispatch, history, setHistory }: ChatPageProps) {
+function makeMessageId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function formatCitationEntry(raw: string): { source: string; title?: string } {
+  const separator = raw.indexOf(":");
+  if (separator > 0) {
+    return {
+      source: raw,
+      title: raw.slice(separator + 1).replace(/_/g, " "),
+    };
+  }
+  return { source: raw };
+}
+
+function isSavedChatMessage(value: unknown): value is ChatMessageItem {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    (candidate.role === "user" || candidate.role === "assistant") &&
+    typeof candidate.text === "string"
+  );
+}
+
+export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps) {
+  const workspace = useOptionalWorkspace();
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
   const [question, setQuestion] = useState("");
   const [activeEvidence, setActiveEvidence] = useState<EvidencePointer | null>(null);
   const controller = useRef<AbortController | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  const lastQuestionRef = useRef<string | null>(null);
+  const restoredThreadIdRef = useRef<string | null>(null);
+  const prevThreadKeyRef = useRef<string | undefined>(workspace?.activeThreadKey);
+
+  const activePromptDraft = workspace?.activePromptDraft ?? "";
+  const setActivePromptDraft = workspace?.setActivePromptDraft;
+  const activeThreadKey = workspace?.activeThreadKey;
+  const syncActiveThread = workspace?.syncActiveThread;
+  const approvalMode = workspace?.approvalMode ?? "default";
+  const setApprovalMode = workspace?.setApprovalMode;
 
   useEffect(() => () => controller.current?.abort(), []);
+
   useEffect(() => {
     if (state.phase === "completed") input.current?.focus();
   }, [state.phase]);
+
+  useEffect(() => {
+    if (!activePromptDraft || !setActivePromptDraft) return;
+    setQuestion(activePromptDraft);
+    setActivePromptDraft("");
+    input.current?.focus();
+  }, [activePromptDraft, setActivePromptDraft]);
+
+  useEffect(() => {
+    const currentWorkspace = workspaceRef.current;
+    if (!currentWorkspace || !activeThreadKey) return;
+    if (
+      prevThreadKeyRef.current !== undefined &&
+      prevThreadKeyRef.current !== activeThreadKey
+    ) {
+      controller.current?.abort();
+      controller.current = null;
+      setActiveEvidence(null);
+      const saved = currentWorkspace.loadThreadHistory(activeThreadKey);
+      const validMessages = Array.isArray(saved) ? saved.filter(isSavedChatMessage) : [];
+      const activeSummary = currentWorkspace.threads.find((t) => t.id === activeThreadKey);
+      const lastSavedThreadId = [...validMessages]
+        .reverse()
+        .find((item) => typeof item.threadId === "string" && item.threadId.length > 0)?.threadId;
+      restoredThreadIdRef.current = activeSummary?.threadId ?? lastSavedThreadId ?? null;
+      setHistory(validMessages);
+      dispatch({ type: "reset" });
+    }
+    prevThreadKeyRef.current = activeThreadKey;
+  }, [activeThreadKey, dispatch, setHistory]);
+
+  useEffect(() => {
+    if (!syncActiveThread || history.length === 0) return;
+    const firstUser = history.find((item) => item.role === "user");
+    const lastThreadId =
+      state.threadId ??
+      restoredThreadIdRef.current ??
+      [...history].reverse().find((item) => item.threadId)?.threadId ??
+      undefined;
+    syncActiveThread({
+      ...(firstUser ? { title: firstUser.text.slice(0, 72) } : {}),
+      messageCount: history.length,
+      ...(lastThreadId ? { threadId: lastThreadId } : {}),
+      history,
+    });
+  }, [syncActiveThread, history, state.threadId]);
+
+  const buildInspectorForTurn = useCallback(
+    ({
+      turnId,
+      title,
+      events,
+      answerDetail,
+      viz,
+      resultPreview,
+      runId,
+      threadId,
+    }: TurnInspectorInput): InspectorPayload => {
+      const sqlDisplayEvent = [...events]
+        .reverse()
+        .find(
+          (event) =>
+            event.event === "sql_generated" &&
+            event.data &&
+            typeof event.data === "object" &&
+            "sql" in event.data,
+        );
+      const sqlData =
+        sqlDisplayEvent?.data && typeof sqlDisplayEvent.data === "object"
+          ? (sqlDisplayEvent.data as Record<string, unknown>)
+          : null;
+      const sqlWithheld = events.some(
+        (event) =>
+          event.event === "sql_generated" &&
+          event.data &&
+          typeof event.data === "object" &&
+          (event.data as Record<string, unknown>).withheld === true,
+      );
+      const completedEvent = [...events].reverse().find((event) => event.event === "completed");
+      const completedData =
+        completedEvent?.data && typeof completedEvent.data === "object"
+          ? (completedEvent.data as Record<string, unknown>)
+          : null;
+      const artifacts = extractAnswerArtifacts(completedEvent?.data);
+
+      const tableSet = new Set<string>();
+      for (const table of answerDetail?.tablesUsed ?? []) tableSet.add(table);
+      for (const table of artifacts?.tablesUsed ?? []) tableSet.add(table);
+      for (const event of events) {
+        const described = describeSseEvent(event);
+        for (const table of described.tables) tableSet.add(table);
+      }
+
+      const rawCitations = answerDetail?.citations ?? artifacts?.citations ?? [];
+      const sql =
+        answerDetail?.sql ?? (typeof sqlData?.sql === "string" ? sqlData.sql : undefined);
+      const sqlProposalNote =
+        !answerDetail?.sql && typeof sqlData?.sql === "string"
+          ? "SQL do model đề xuất; truy vấn thực tế có thể được chính sách truy cập điều chỉnh."
+          : undefined;
+      const preview =
+        resultPreview ??
+        answerDetail?.resultPreview ??
+        viz?.resultPreview ??
+        artifacts?.resultPreview;
+      const toolsCalled = Array.isArray(completedData?.toolsCalled)
+        ? completedData.toolsCalled.filter((item): item is string => typeof item === "string")
+        : undefined;
+
+      return {
+        turnId,
+        title,
+        ...(sql ? { sql } : {}),
+        ...(sqlWithheld ? { sqlWithheld: true } : {}),
+        ...(sqlProposalNote ? { sqlProposalNote } : {}),
+        tablesUsed: [...tableSet],
+        citations: rawCitations.map(formatCitationEntry),
+        ...(preview ? { resultPreview: preview } : {}),
+        ...(artifacts?.resultTruncated !== undefined
+          ? { resultTruncated: artifacts.resultTruncated }
+          : viz?.truncated !== undefined
+            ? { resultTruncated: viz.truncated }
+            : {}),
+        ...(artifacts?.previewWithheld ? { previewWithheld: true } : {}),
+        ...(runId ? { runId } : {}),
+        ...(threadId ? { threadId } : {}),
+        ...(toolsCalled && toolsCalled.length > 0 ? { toolsCalled } : {}),
+        ...(viz
+          ? {
+              viz: {
+                title: viz.title,
+                report: viz.report,
+                openuiLang: viz.openuiLang,
+                resultPreview: viz.resultPreview ?? preview ?? [],
+                resultTruncated: viz.truncated,
+                ...(viz.narrativeDowngraded !== undefined
+                  ? { narrativeDowngraded: viz.narrativeDowngraded }
+                  : {}),
+              },
+            }
+          : {}),
+      };
+    },
+    [],
+  );
 
   async function run(
     path: string,
@@ -73,19 +258,94 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
     let threadId = identity?.threadId;
     let terminal = false;
     let latestViz: ChatVizState | null = null;
+    const capturedEvents: SseProgressEvent[] = identity ? [...state.events] : [];
+    let capturedThoughts: ThoughtSection[] = identity
+      ? finishThoughtSections(state.thoughtSections)
+      : [];
+    const startedAt = new Date().toISOString();
+    const traceSteps: SessionTraceEntry["steps"] = identity
+      ? state.events.map((prior) => ({
+          event: prior.event,
+          label: describeSseEvent(prior).label,
+          timestamp: startedAt,
+        }))
+      : [];
+    const traceTables = new Set<string>();
+    if (identity) {
+      for (const prior of state.events) {
+        for (const table of describeSseEvent(prior).tables) traceTables.add(table);
+      }
+    }
+    const traceTools = new Set<string>();
+    let traceSql: string | undefined;
+
     const lastUserQuestion = [...history].reverse().find((item) => item.role === "user")?.text;
     const questionTitle =
       (typeof body.question === "string" && body.question) ||
+      lastQuestionRef.current ||
       lastUserQuestion ||
       state.viz?.title ||
       "Kết quả phân tích";
+
+    const pushTrace = (status: SessionTraceEntry["status"], errorCode?: string) => {
+      const currentWorkspace = workspaceRef.current;
+      if (!currentWorkspace || !runId) return;
+      currentWorkspace.upsertSessionTrace({
+        runId,
+        ...(threadId ? { threadId } : {}),
+        question: questionTitle,
+        status,
+        startedAt,
+        ...(status === "completed" || status === "failed"
+          ? { finishedAt: new Date().toISOString() }
+          : {}),
+        tablesUsed: [...traceTables],
+        toolsCalled: [...traceTools],
+        steps: [...traceSteps],
+        ...(traceSql ? { sql: traceSql } : {}),
+        ...(errorCode ? { errorCode } : {}),
+      });
+    };
+
     try {
       await postStream(path, body, current.signal, (event: SseProgressEvent) => {
-        if (terminal || (runId && runId !== event.runId) || (threadId && threadId !== event.threadId)) {
+        if (
+          terminal ||
+          (runId && runId !== event.runId) ||
+          (threadId && threadId !== event.threadId)
+        ) {
           throw new Error("Luồng phản hồi không hợp lệ hoặc không khớp phiên.");
         }
         runId = event.runId;
         threadId = event.threadId;
+        restoredThreadIdRef.current = event.threadId;
+        if (event.event === "thought_summary") {
+          const parsed = SseThoughtSummaryDataSchema.safeParse(event.data);
+          if (parsed.success) {
+            capturedThoughts = upsertThoughtSection(capturedThoughts, {
+              ...parsed.data,
+              ...(event.node ? { node: event.node } : {}),
+            });
+          }
+          dispatch({ type: "event", event });
+          return;
+        }
+        if (event.event === "answer_delta") {
+          capturedThoughts = finishThoughtSections(capturedThoughts);
+          dispatch({ type: "event", event });
+          return;
+        }
+        capturedEvents.push(event);
+
+        const described = describeSseEvent(event);
+        for (const table of described.tables) traceTables.add(table);
+        if (described.sql) traceSql = described.sql;
+        traceSteps.push({
+          event: event.event,
+          label: described.label,
+          timestamp: new Date().toISOString(),
+        });
+
         terminal = ["completed", "failed", "interrupt_waiting"].includes(event.event);
         if (terminal) {
           current.abort();
@@ -95,24 +355,47 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
           const parsedViz = extractVizPayload(event.data, questionTitle);
           if (parsedViz) latestViz = parsedViz;
         }
+
         dispatch({ type: "event", event });
+
         if (event.event === "completed") {
-          const data = event.data && typeof event.data === "object" ? (event.data as Record<string, unknown>) : null;
+          const data =
+            event.data && typeof event.data === "object"
+              ? (event.data as Record<string, unknown>)
+              : null;
           const detail = SQLAnswerSchema.safeParse(data?.answer ?? event.data);
           const completedRootCause = extractRootCausePayload(event.data, state.planReview?.plan);
           const completedVizRaw = extractVizPayload(event.data, questionTitle);
           let completedViz = completedVizRaw ?? latestViz;
-          if (completedViz && completedVizRaw && !completedVizRaw.openuiLang && latestViz?.openuiLang) {
+          if (
+            completedViz &&
+            completedVizRaw &&
+            !completedVizRaw.openuiLang &&
+            latestViz?.openuiLang
+          ) {
             completedViz = { ...completedViz, openuiLang: latestViz.openuiLang };
           }
           if (completedViz && !completedViz.resultPreview && latestViz?.resultPreview) {
             completedViz = { ...completedViz, resultPreview: latestViz.resultPreview };
           }
           const artifacts = extractAnswerArtifacts(event.data);
-          const previewRows = detail.success ? detail.data.resultPreview :
-            completedViz?.resultPreview ?? artifacts?.resultPreview;
+          const previewRows = detail.success
+            ? detail.data.resultPreview
+            : completedViz?.resultPreview ?? artifacts?.resultPreview;
           if (completedViz && previewRows && previewRows.length > 0 && !completedViz.resultPreview) {
             completedViz = { ...completedViz, resultPreview: previewRows };
+          }
+          if (detail.success) {
+            for (const table of detail.data.tablesUsed) traceTables.add(table);
+            if (detail.data.sql) traceSql = detail.data.sql;
+          }
+          if (artifacts) {
+            for (const table of artifacts.tablesUsed) traceTables.add(table);
+          }
+          if (Array.isArray(data?.toolsCalled)) {
+            for (const tool of data.toolsCalled) {
+              if (typeof tool === "string") traceTools.add(tool);
+            }
           }
           const answerText = detail.success
             ? detail.data.answerText
@@ -123,16 +406,37 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
                 : completedRootCause?.answer?.finalReportMarkdown ??
                   completedRootCause?.message ??
                   "Không có nội dung trả lời.";
+
+          pushTrace("completed");
           setHistory((previous) => [
             ...previous,
             {
+              id: makeMessageId("assistant"),
               role: "assistant",
               text: answerText,
+              createdAt: new Date().toISOString(),
+              events: [...capturedEvents],
+              ...(capturedThoughts.length > 0
+                ? { thoughtSections: finishThoughtSections(capturedThoughts) }
+                : {}),
+              answerDetail: detail.success ? detail.data : null,
+              runId: event.runId,
+              threadId: event.threadId,
               ...(completedViz ? { viz: completedViz } : {}),
               ...(completedRootCause ? { rootCause: completedRootCause } : {}),
               ...(previewRows ? { resultPreview: previewRows } : {}),
             },
           ]);
+        } else if (event.event === "failed") {
+          const data =
+            event.data && typeof event.data === "object"
+              ? (event.data as Record<string, unknown>)
+              : null;
+          pushTrace("failed", typeof data?.code === "string" ? data.code : undefined);
+        } else if (event.event === "interrupt_waiting") {
+          pushTrace("waiting");
+        } else {
+          pushTrace("streaming");
         }
       });
       if (!terminal) throw new Error("Kết nối đã đóng trước khi yêu cầu hoàn tất.");
@@ -141,11 +445,22 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
       if (!current.signal.aborted) {
         if (error instanceof StreamHttpError && error.status === 409) {
           dispatch({ type: "conflict", message: error.message });
+          pushTrace("waiting", "CONFLICT");
+        } else if (error instanceof StreamHttpError) {
+          dispatch({
+            type: "error",
+            message: error.message,
+            retryable: error.retryable === true || error.status >= 500 || error.status === 429,
+            code: error.code ?? `HTTP_${error.status}`,
+          });
+          pushTrace("failed", error.code ?? `HTTP_${error.status}`);
         } else {
           dispatch({
             type: "error",
             message: error instanceof Error ? error.message : "Không thể kết nối máy chủ.",
+            retryable: true,
           });
+          pushTrace("failed", "NETWORK_ERROR");
         }
       }
     } finally {
@@ -153,33 +468,86 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
     }
   }
 
-  function send(event: FormEvent) {
-    event.preventDefault();
-    const text = question.trim();
-    if (!text || controller.current || state.phase === "streaming" || state.phase === "waiting") return;
-    const threadId = state.threadId;
+  function submitQuestion(rawText: string) {
+    const text = rawText.trim();
+    if (!text || controller.current || state.phase === "streaming" || state.phase === "waiting") {
+      return;
+    }
+    const threadId = state.threadId ?? restoredThreadIdRef.current;
+    lastQuestionRef.current = text;
     setQuestion("");
     setActiveEvidence(null);
-    setHistory((previous) => [...previous, { role: "user", text }]);
+    setHistory((previous) => [
+      ...previous,
+      {
+        id: makeMessageId("user"),
+        role: "user",
+        text,
+        createdAt: new Date().toISOString(),
+        ...(threadId ? { threadId } : {}),
+      },
+    ]);
     dispatch({ type: "start" });
-    void run("/api/ask", { question: text, persona, ...(threadId ? { threadId } : {}) });
+    void run("/api/ask", {
+      question: text,
+      approvalMode,
+      ...(threadId ? { threadId } : {}),
+    });
+  }
+
+  function handleStop() {
+    if (!controller.current) return;
+    controller.current.abort();
+    controller.current = null;
+    dispatch({
+      type: "error",
+      message: "Bạn đã dừng phiên phân tích.",
+      retryable: true,
+      code: "ABORTED",
+    });
+  }
+
+  function handleSelectSuggestion(prompt: string, autoSubmit = false) {
+    if (autoSubmit) {
+      submitQuestion(prompt);
+      return;
+    }
+    setQuestion(prompt);
+    input.current?.focus();
   }
 
   function choose(value: string) {
-    if (!state.runId || !state.threadId || !state.clarification?.options.includes(value) || controller.current || state.phase === "streaming") {
+    const trimmed = value.trim();
+    if (
+      !trimmed ||
+      !state.runId ||
+      !state.threadId ||
+      !state.clarification ||
+      controller.current ||
+      state.phase === "streaming"
+    ) {
       return;
     }
     const identity = { runId: state.runId, threadId: state.threadId };
     dispatch({ type: "resume" });
     void run(
       `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
-      { value, ...(state.checkpointId ? { checkpointId: state.checkpointId } : {}) },
+      {
+        value: trimmed,
+        ...(state.checkpointId ? { checkpointId: state.checkpointId } : {}),
+      },
       identity,
     );
   }
 
   function resumePlan(submission: PlanResumeSubmission) {
-    if (!state.runId || !state.threadId || !state.planReview || controller.current || state.phase === "streaming") {
+    if (
+      !state.runId ||
+      !state.threadId ||
+      !state.planReview ||
+      controller.current ||
+      state.phase === "streaming"
+    ) {
       return;
     }
     const identity = { runId: state.runId, threadId: state.threadId };
@@ -195,288 +563,94 @@ export function ChatPage({ persona, state, dispatch, history, setHistory }: Chat
     );
   }
 
-  function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      event.currentTarget.form?.requestSubmit();
+  function resumeApproval(decision: "approve" | "reject") {
+    if (
+      !state.runId ||
+      !state.threadId ||
+      !state.operationApproval ||
+      controller.current ||
+      state.phase === "streaming"
+    ) {
+      return;
     }
+    const identity = { runId: state.runId, threadId: state.threadId };
+    const checkpointId = state.operationApproval.checkpointId ?? state.checkpointId;
+    dispatch({ type: "resume" });
+    void run(
+      `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
+      {
+        value: decision,
+        ...(checkpointId ? { checkpointId } : {}),
+      },
+      identity,
+    );
+  }
+
+  function handleRetryLast() {
+    const retryPrompt =
+      lastQuestionRef.current ??
+      [...history].reverse().find((item) => item.role === "user")?.text;
+    if (!retryPrompt) return;
+    submitQuestion(retryPrompt);
+  }
+
+  function handleOpenInspector(payload: InspectorPayload, tab?: InspectorTab) {
+    workspace?.openInspector(payload, tab);
   }
 
   const busy = state.phase === "streaming";
-  const lastAssistantIndex = history.reduce(
-    (lastIdx, item, idx) => (item.role === "assistant" ? idx : lastIdx),
-    -1,
-  );
+  const waiting = state.phase === "waiting";
+  const isEmpty = history.length === 0 && state.phase === "idle";
+  const activeThreadId = state.threadId ?? restoredThreadIdRef.current;
 
   return (
-    <div className="content">
-      <div className="heading">
-        <div>
-          <div className="eyebrow accent">ANALYTICS ASSISTANT</div>
-          <h1>Trợ lý phân tích</h1>
-          <p>Khám phá dữ liệu, bắt đầu bằng một câu hỏi.</p>
-        </div>
-        <Sparkles className="heading-icon size-8" aria-hidden="true" />
-      </div>
-      <section className="chat-card" aria-label="Cuộc trò chuyện">
-        <div className="chat-header">
-          <div>
-            <span className="chat-icon">
-              <MessageSquare className="size-4" aria-hidden="true" />
-            </span>
-            <span>
-              <strong>Cuộc trò chuyện</strong>
-              <small>Đặt câu hỏi để phân tích dữ liệu</small>
-            </span>
-          </div>
-          <span className="pill">
-            <span className="status-dot" />
-            {busy
-              ? "Đang xử lý"
-              : state.phase === "waiting"
-                ? state.planReview
-                  ? "Chờ duyệt kế hoạch"
-                  : "Chờ làm rõ"
-                : state.phase === "failed"
-                  ? "Có lỗi"
-                  : "Sẵn sàng"}
-          </span>
-        </div>
-        <div className="conversation" aria-live="polite">
-          {history.length === 0 && (
-            <div className="welcome">
-              <div className="welcome-icon">
-                <Sparkles className="size-7" aria-hidden="true" />
-              </div>
-              <h2>Xin chào, tôi có thể giúp gì?</h2>
-              <p>Hỏi về dữ liệu kinh doanh của bạn. Tôi sẽ phân tích và trình bày kết quả dễ hiểu.</p>
-              <div className="suggestions">
-                <button type="button" onClick={() => setQuestion("Số lượng đơn hàng theo trạng thái là bao nhiêu?")}>
-                  Số lượng đơn hàng theo trạng thái
-                  <span>
-                    <ArrowUpRight className="inline size-3.5" aria-hidden="true" />
-                  </span>
-                </button>
-                <button type="button" onClick={() => setQuestion("Doanh thu theo từng khu vực như thế nào?")}>
-                  Doanh thu theo khu vực
-                  <span>
-                    <ArrowUpRight className="inline size-3.5" aria-hidden="true" />
-                  </span>
-                </button>
-              </div>
-            </div>
-          )}
-          {history.map((message, index) => {
-            const isLastAssistantMessage =
-              message.role === "assistant" && index === lastAssistantIndex;
-            const turnViz =
-              message.role === "assistant"
-                ? message.viz ?? (isLastAssistantMessage ? state.viz : null)
-                : null;
-            const turnRootCause =
-              message.role === "assistant"
-                ? message.rootCause ?? (isLastAssistantMessage ? state.rootCause : null)
-                : null;
-            const turnPreview =
-              message.resultPreview ??
-              turnViz?.resultPreview ??
-              (isLastAssistantMessage ? state.answerDetail?.resultPreview : undefined);
-            const showPlainMarkdown =
-              !turnRootCause ||
-              (!turnRootCause.falsePremise &&
-                message.text !== turnRootCause.answer?.finalReportMarkdown);
-            return (
-              <div className={`message ${message.role}`} key={index}>
-                <span className="avatar">{message.role === "user" ? "B" : "✦"}</span>
-                <div className="min-w-0 flex-1">
-                  <strong>{message.role === "user" ? "Bạn" : "Trợ lý phân tích"}</strong>
-                  {message.role === "assistant" ? (
-                    <div className="mt-1 space-y-3">
-                      {showPlainMarkdown && <SafeMarkdown content={message.text} />}
-                      {turnRootCause ? (
-                        <>
-                          <RootCauseView
-                            answer={turnRootCause.answer}
-                            plan={turnRootCause.plan}
-                            steps={turnRootCause.steps}
-                            status={turnRootCause.status}
-                            falsePremise={turnRootCause.falsePremise}
-                            message={turnRootCause.message}
-                            sql={turnRootCause.sql}
-                            metricName={turnRootCause.metricName}
-                            baselineVal={turnRootCause.baselineVal}
-                            currentVal={turnRootCause.currentVal}
-                            absDelta={turnRootCause.absDelta}
-                            pctDelta={turnRootCause.pctDelta}
-                            baselinePeriod={turnRootCause.baselinePeriod}
-                            currentPeriod={turnRootCause.currentPeriod}
-                            viz={
-                              turnViz
-                                ? {
-                                    title: turnViz.title,
-                                    report: turnViz.report,
-                                    openuiLang: turnViz.openuiLang,
-                                    streaming: false,
-                                  }
-                                : null
-                            }
-                          />
-                          {turnViz && (
-                            <InsightPanel
-                              report={turnViz.report}
-                              resultPreview={turnPreview}
-                              truncated={turnViz.truncated}
-                              activeEvidence={activeEvidence}
-                              onSelectEvidence={setActiveEvidence}
-                            />
-                          )}
-                        </>
-                      ) : (
-                        turnViz && (
-                          <>
-                            <InsightChart
-                              title={turnViz.title}
-                              report={turnViz.report}
-                              lang={turnViz.openuiLang}
-                              streaming={false}
-                            />
-                            <InsightPanel
-                              report={turnViz.report}
-                              resultPreview={turnPreview}
-                              truncated={turnViz.truncated}
-                              activeEvidence={activeEvidence}
-                              onSelectEvidence={setActiveEvidence}
-                            />
-                          </>
-                        )
-                      )}
-                    </div>
-                  ) : (
-                    <p>{message.text}</p>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-          {busy && state.viz && (
-            <div className="message assistant" data-testid="streaming-viz-turn">
-              <span className="avatar">✦</span>
-              <div className="min-w-0 flex-1 space-y-3">
-                <strong>Trợ lý phân tích</strong>
-                <InsightChart
-                  title={state.viz.title}
-                  report={state.viz.report}
-                  lang={state.viz.openuiLang}
-                  streaming={true}
-                />
-                <InsightPanel
-                  report={state.viz.report}
-                  resultPreview={state.viz.resultPreview ?? state.answerDetail?.resultPreview}
-                  truncated={state.viz.truncated}
-                  activeEvidence={activeEvidence}
-                  onSelectEvidence={setActiveEvidence}
-                />
-              </div>
-            </div>
-          )}
-          {(state.events.length > 0 || busy) && (
-            <details className="progress" open>
-              <summary className="progress-title">
-                <span className="pulse" /> TIẾN TRÌNH PHÂN TÍCH
-              </summary>
-              {busy && state.events.length === 0 && <p>Đang kết nối máy chủ…</p>}
-              <ol>
-                {state.events.map((event, i) => {
-                  const data = event.data && typeof event.data === "object" ? (event.data as Record<string, unknown>) : null;
-                  const label =
-                    event.event === "intent_parsed" && data?.phase === "resuming"
-                      ? "Mình đang tiếp tục xử lý câu trả lời của bạn."
-                      : event.event === "interrupt_waiting" && data?.action === "review_analysis_plan"
-                        ? "Mình đã lập kế hoạch phân tích và đang chờ bạn kiểm duyệt."
-                        : event.event === "sql_generated" && data?.phase === "display"
-                          ? data.withheld === true
-                            ? "Truy vấn đã chạy; SQL chưa thể hiển thị an toàn trong bản demo."
-                            : "Truy vấn đã chạy. Bạn có thể xem SQL đề xuất bên dưới."
-                          : labels[event.event];
-                  const tables = Array.isArray(data?.tables)
-                    ? data.tables.filter((value): value is string => typeof value === "string")
-                    : [];
-                  return (
-                    <li key={i} className="progress-update">
-                      <span className="event-dot" />
-                      <span>
-                        {label}
-                        {tables.length > 0 && <span className="progress-meta"> Bảng: {tables.join(", ")}.</span>}
-                        {event.event === "sql_generated" && typeof data?.statementType === "string" && (
-                          <span className="progress-meta"> Loại: {data.statementType}.</span>
-                        )}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ol>
-            </details>
-          )}
-          {state.clarification && (state.phase === "waiting" || state.phase === "failed" || busy) && (
-            <div className="clarification">
-              <strong>{state.clarification.question}</strong>
-              <div>
-                {state.clarification.options.map((option) => (
-                  <button key={option} type="button" disabled={busy} onClick={() => choose(option)}>
-                    {option}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          {state.planReview && (state.phase === "waiting" || state.phase === "failed" || busy) && (
-            <PlanReviewPanel
-              plan={state.planReview.plan}
-              runId={state.runId}
-              threadId={state.threadId}
-              checkpointId={state.planReview.checkpointId}
-              asOf={state.planReview.asOf}
-              busy={busy}
-              conflictError={state.conflictError}
-              onResume={resumePlan}
-            />
-          )}
-          {state.error && !(state.planReview && state.conflictError) && (
-            <div className="error" role="alert">
-              {state.error}
-            </div>
-          )}
-          {state.events.length > 0 && state.phase !== "idle" && (
-            <ResultDrawer
-              events={state.events}
-              answer={state.answerDetail ?? undefined}
-              highlightedEvidence={activeEvidence}
-            />
-          )}
-        </div>
-        <form className="composer" onSubmit={send}>
-          <label className="sr-only" htmlFor="question">
-            Câu hỏi
-          </label>
-          <textarea
-            id="question"
-            ref={input}
-            rows={1}
-            placeholder="Hỏi bất cứ điều gì về dữ liệu của bạn..."
-            value={question}
-            onChange={(event) => setQuestion(event.target.value)}
-            onKeyDown={onKeyDown}
-            disabled={busy || state.phase === "waiting"}
+    <section
+      aria-label="Cuộc trò chuyện"
+      className="flex h-full min-h-0 flex-1 flex-col bg-background"
+    >
+      {isEmpty ? (
+        <EmptyChatHome
+          approvalMode={approvalMode}
+          onApprovalModeChange={setApprovalMode}
+          question={question}
+          onQuestionChange={setQuestion}
+          onSubmit={() => submitQuestion(question)}
+          onSelectSuggestion={handleSelectSuggestion}
+          busy={busy}
+          waiting={waiting}
+          textareaRef={input}
+        />
+      ) : (
+        <>
+          <MessageThread
+            history={history}
+            state={state}
+            activeEvidence={activeEvidence}
+            onSelectEvidence={setActiveEvidence}
+            onChooseClarification={choose}
+            onResumePlan={resumePlan}
+            onResumeApproval={resumeApproval}
+            onResendPrompt={(prompt) => submitQuestion(prompt)}
+            onSelectFollowUp={(prompt) => submitQuestion(prompt)}
+            onRetryLast={handleRetryLast}
+            onOpenInspector={workspace ? handleOpenInspector : undefined}
+            buildInspectorForTurn={buildInspectorForTurn}
           />
-          <button type="submit" disabled={!question.trim() || busy || state.phase === "waiting"} aria-label="Gửi câu hỏi">
-            <ArrowUp className="size-4" aria-hidden="true" />
-          </button>
-        </form>
-        <div className="hint">
-          Enter để gửi <span>·</span> Shift + Enter để xuống dòng
-        </div>
-      </section>
-      <div className="footnote">✧ &nbsp; Câu trả lời dựa trên dữ liệu có sẵn và quyền truy cập của bạn.</div>
-    </div>
+          <ChatComposer
+            value={question}
+            onChange={setQuestion}
+            onSubmit={() => submitQuestion(question)}
+            onStop={handleStop}
+            approvalMode={approvalMode}
+            onApprovalModeChange={setApprovalMode}
+            threadId={activeThreadId}
+            busy={busy}
+            waiting={waiting}
+            docked
+            textareaRef={input}
+          />
+        </>
+      )}
+    </section>
   );
 }

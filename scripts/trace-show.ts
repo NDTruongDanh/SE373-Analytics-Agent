@@ -89,11 +89,6 @@ function printAudit(audit: TreeAuditLine): void {
   if (audit.maskedColumns.length > 0) {
     parts.push(`masked=[${audit.maskedColumns.join(", ")}]`);
   }
-  if (audit.rowScopeApplied.length > 0) {
-    parts.push(
-      `scope=[${audit.rowScopeApplied.map((scope) => `${scope.table}.${scope.column}`).join(", ")}]`,
-    );
-  }
   if (audit.errorCode !== undefined) parts.push(`error=${audit.errorCode}`);
   console.log(`  - ${parts.join(" ")}`);
 }

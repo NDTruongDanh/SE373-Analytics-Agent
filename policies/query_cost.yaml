@@ -8,6 +8,3 @@ version: 1
 default:
   maxEstimatedCost: 1000000
   maxEstimatedRows: 5000000
-# Per-role overrides replace the default for that roleScope. Any key left
-# out falls back to the default value.
-roles: {}

@@ -1,43 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { sqlGuard, warmupSqlGuard } from "../src/guard.js";
 import { ColumnScopePolicy, resolveColumns, type Principal } from "../src/policy.js";
-import type { RowScopeLineage } from "../src/row-scope-lineage.js";
 import { fixtureCatalog } from "./fixtures.js";
 
-const LINEAGE: RowScopeLineage = {
-  version: 1,
-  scopes: {
-    region: {
-      tables: {
-        customers: "direct",
-        sellers: "direct",
-        orders: { via: "customers", column: "customer_id", parentColumn: "id" },
-        order_items: { via: "orders", column: "order_id", parentColumn: "id" },
-        payments: { via: "orders", column: "order_id", parentColumn: "id" },
-        reviews: { via: "orders", column: "order_id", parentColumn: "id" },
-        products: "global",
-        categories: "global",
-        regions: "global",
-        channels: "global",
-        employees: "global",
-        promotions: "global",
-      },
-    },
-  },
-};
-
-const READER: Principal = { userId: "u", role: "marketing", scopes: ["schema:read", "data:read"] };
+const READER: Principal = { userId: "u", scopes: ["schema:read", "data:read"] };
 const SENSITIVE: Principal = {
   userId: "u",
-  role: "admin",
   scopes: ["schema:read", "data:read", "data:sensitive"],
 };
 
-async function check(sql: string, principal: Principal = READER, lineage?: RowScopeLineage) {
+async function check(sql: string, principal: Principal = READER) {
   await warmupSqlGuard();
   const guard = await sqlGuard(sql, fixtureCatalog);
   if (!guard.ok) throw new Error(`guard rejected fixture SQL: ${guard.error.message}`);
-  return new ColumnScopePolicy(undefined, lineage).check({
+  return new ColumnScopePolicy().check({
     ast: guard.ast,
     sql,
     catalog: fixtureCatalog,
@@ -69,14 +45,14 @@ describe("subqueries outside FROM", () => {
     ],
   ])("allows %s", async (_label, sql) => {
     const result = await check(sql);
-    expect(result).toEqual({ allowed: true, sql, maskedColumns: [], rowScopeApplied: [] });
+    expect(result).toEqual({ allowed: true, sql, maskedColumns: [] });
   });
 
   it("allows ordering by the alias of a correlated scalar subquery", async () => {
     const sql =
       "SELECT p.name, (SELECT COUNT(*) FROM order_items i WHERE i.product_id = p.id) AS sold FROM products p ORDER BY sold DESC LIMIT 2";
     const result = await check(sql);
-    expect(result).toEqual({ allowed: true, sql, maskedColumns: [], rowScopeApplied: [] });
+    expect(result).toEqual({ allowed: true, sql, maskedColumns: [] });
   });
 
   it("still denies ordering by the alias of a sensitive scalar subquery", async () => {
@@ -178,28 +154,5 @@ describe("subqueries outside FROM", () => {
       principal: READER,
     });
     expect(result).toMatchObject({ allowed: false, error: { code: "UNKNOWN_TABLE" } });
-  });
-
-  it("applies row scope inside a subquery", async () => {
-    const sql = "SELECT p.id FROM products p WHERE p.id IN (SELECT c.id FROM customers c)";
-    const result = await check(sql, { ...READER, rowScope: { column: "region", value: "Nam" } }, LINEAGE);
-    expect(result.allowed).toBe(true);
-    if (!result.allowed) return;
-    expect(result.sql.replace(/\s+/g, " ")).toContain("c.region = 'Nam'");
-    expect(result.rowScopeApplied).toEqual([{ table: "customers", column: "region" }]);
-  });
-
-  it("scopes a lineage table inside a correlated subquery", async () => {
-    const result = await check(
-      "SELECT p.id FROM products p WHERE EXISTS (SELECT 1 FROM order_items i WHERE i.product_id = p.id)",
-      { ...READER, rowScope: { column: "region", value: "Nam" } },
-      LINEAGE,
-    );
-    expect(result.allowed).toBe(true);
-    if (!result.allowed) return;
-    expect(result.sql.replace(/\s+/g, " ")).toContain(
-      "i.order_id IN (SELECT id FROM orders WHERE customer_id IN (SELECT id FROM customers WHERE region = 'Nam'))",
-    );
-    expect(result.rowScopeApplied).toEqual([{ table: "order_items", column: "region" }]);
   });
 });

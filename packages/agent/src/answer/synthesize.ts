@@ -13,12 +13,15 @@ import {
 } from "../queryExecutor/budgets.js";
 import { invokeJsonWithUsage, unaccountedUsage, type PlainJsonModelLike } from "../telemetry/usage.js";
 import { finalizeTurnMemory } from "../multiTurn.js";
+import { emitAnswerChunks, IncrementalClaimsExtractor } from "./stream.js";
 import {
+  AnswerClaimSchema,
   AnswerDraftSchema,
   buildAnswerPrompt,
   isVietnamese,
   prepareAnswerRows,
   verifyAnswerDraft,
+  verifySingleAnswerClaim,
 } from "./grounding.js";
 import type {
   AgentState,
@@ -194,6 +197,7 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
     const started = Date.now();
     let update = synthesizeAnswer(state);
     let mode = "deterministic";
+    let streamedText = "";
     const shouldDraft = state.route === "text-to-sql" && state.status === "ok" &&
       !state.budgetExceeded && state.answerText.trim() === "" &&
       readVerifiedInsights(state.vizSpec) === null && !skipModelAfterVizFailure(state.vizSpec) &&
@@ -215,8 +219,9 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
             update = budgetTripUpdate(state, budget, pre.reason, startCalls, startTokens);
             mode = "budget_trip";
           } else {
-            const role = (rt.config.configurable as Record<string, unknown> | undefined)?.["roleScope"];
-            const prompt = buildAnswerPrompt(state, prepared, typeof role === "string" ? role : "authorized");
+            const prompt = buildAnswerPrompt(state, prepared);
+            const claimsExtractor = new IncrementalClaimsExtractor();
+            let claimStreamAborted = false;
             try {
               const out = await invokeJsonWithUsage(model, AnswerDraftSchema, prompt, {
                 budget,
@@ -225,6 +230,47 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
                 node: "answer",
                 name: "answer_draft",
                 formatReaskLimit: 1,
+                ...(rt.stream
+                  ? {
+                      onAttemptStart: (attempt) => {
+                        if (attempt > 1) {
+                          claimsExtractor.reset();
+                          claimStreamAborted = streamedText.length > 0;
+                        }
+                      },
+                      onThoughtSummary: (data) =>
+                        rt.stream?.({ type: "thought_summary", node: "answer", data }),
+                      onContentDelta: (delta) => {
+                        if (claimStreamAborted) return;
+                        for (const rawObj of claimsExtractor.push(delta)) {
+                          let parsedClaim: unknown;
+                          try {
+                            parsedClaim = JSON.parse(rawObj);
+                          } catch {
+                            claimStreamAborted = true;
+                            break;
+                          }
+                          const checkedClaim = AnswerClaimSchema.safeParse(parsedClaim);
+                          if (!checkedClaim.success) {
+                            claimStreamAborted = true;
+                            break;
+                          }
+                          const verified = verifySingleAnswerClaim(
+                            checkedClaim.data,
+                            state,
+                            prepared,
+                          );
+                          if (verified === null) {
+                            claimStreamAborted = true;
+                            break;
+                          }
+                          const piece = streamedText.length > 0 ? ` ${verified}` : verified;
+                          emitAnswerChunks(rt.stream, "answer", piece);
+                          streamedText += piece;
+                        }
+                      },
+                    }
+                  : {}),
               });
               const usage = unaccountedUsage(out);
               const tokens = usage.inputTokens + usage.outputTokens;
@@ -256,6 +302,20 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
             }
           }
         }
+      }
+    }
+    const finalAnswerText =
+      typeof update.answerText === "string" ? update.answerText : state.answerText;
+    if (rt.stream && finalAnswerText.length > 0) {
+      if (streamedText.length === 0) {
+        emitAnswerChunks(rt.stream, "answer", finalAnswerText);
+      } else if (finalAnswerText.startsWith(streamedText)) {
+        const suffix = finalAnswerText.slice(streamedText.length);
+        if (suffix.length > 0) {
+          emitAnswerChunks(rt.stream, "answer", suffix);
+        }
+      } else {
+        emitAnswerChunks(rt.stream, "answer", finalAnswerText, { reset: true });
       }
     }
     if (state.answerText.trim().length === 0 || mode !== "deterministic") {

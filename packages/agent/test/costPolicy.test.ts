@@ -1,4 +1,4 @@
-// explain_query cost ceilings (#129, H-08): loader strictness plus per-role
+// explain_query cost ceilings (#129, H-08): loader strictness and default
 // resolution. Pure: the repo policy file is read, nothing else.
 import { describe, expect, it } from "vitest";
 import {
@@ -14,12 +14,11 @@ describe("query cost policy", () => {
     expect(policy.default).toEqual({ maxEstimatedCost: 1e6, maxEstimatedRows: 5e6 });
   });
 
-  it("merges a partial role override over the default", () => {
+  it("returns default ceilings from policy", () => {
     const policy = loadQueryCostPolicy(
-      "version: 1\ndefault: {maxEstimatedCost: 1000, maxEstimatedRows: 50}\nroles:\n  analyst: {maxEstimatedCost: 9000}\n",
+      "version: 1\ndefault: {maxEstimatedCost: 1000, maxEstimatedRows: 50}\n",
     );
-    expect(ceilingsFor(policy, "analyst")).toEqual({ maxEstimatedCost: 9000, maxEstimatedRows: 50 });
-    expect(ceilingsFor(policy, "sales_south")).toEqual({ maxEstimatedCost: 1000, maxEstimatedRows: 50 });
+    expect(ceilingsFor(policy)).toEqual({ maxEstimatedCost: 1000, maxEstimatedRows: 50 });
   });
 
   it("rejects unknown keys, a wrong version, and non-positive ceilings", () => {

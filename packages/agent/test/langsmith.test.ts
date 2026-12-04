@@ -84,7 +84,6 @@ function canaryPayload(): Record<string, unknown> {
       runId: "run-proof-1",
       threadId: "chat:proof:1",
       userId: "proof-user",
-      role: "sales_south",
       route: "text-to-sql",
       maskedColumns: ["customers.phone"],
     },
@@ -378,7 +377,6 @@ describe("buildLangSmithRunConfig", () => {
       runId: "run-cfg-1",
       threadId: "chat:u:run-cfg-1",
       userId: "u",
-      role: "sales_south",
       route: "text-to-sql",
       maskedColumns: masked,
     });
@@ -390,7 +388,6 @@ describe("buildLangSmithRunConfig", () => {
       runId: "run-cfg-1",
       threadId: "chat:u:run-cfg-1",
       userId: "u",
-      role: "sales_south",
       route: "text-to-sql",
     });
     expect(config.metadata["maskedColumns"]).toEqual(["customers.phone"]);

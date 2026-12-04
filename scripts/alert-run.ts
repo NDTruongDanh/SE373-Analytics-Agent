@@ -163,7 +163,6 @@ function createMcpToolCaller(transport: TracerRunConfig): McpToolCaller {
       const toolArgs = { ...args };
       delete toolArgs["runId"];
       delete toolArgs["userId"];
-      delete toolArgs["roleScope"];
       const result = await callMcpTool(transport, tool, toolArgs);
       if (result.isError) {
         throw new Error(`MCP tool ${tool} error: ${result.text}`);
@@ -200,18 +199,16 @@ async function main(): Promise<void> {
 
   const mcpPort = process.env.MCP_PORT ?? "8081";
   const mcpUrl = process.env.MCP_URL ?? `http://127.0.0.1:${mcpPort}/mcp`;
-  const mcpToken = process.env.MCP_TOKEN_ADMIN ?? process.env.MCP_TRACER_TOKEN ?? "dev-admin-token";
+  const mcpToken = process.env.MCP_TOKEN_APP ?? process.env.MCP_TRACER_TOKEN ?? "dev-app-token";
 
   const runId = randomUUID();
   const userId = "alert-runner-cron";
-  const roleScope = "admin";
   const threadId = `alert:${userId}:${runId}`;
 
   const emit = createSpanEmitter({
     runId,
     threadId,
     userId,
-    role: roleScope,
     tracesDir,
   });
 
@@ -224,7 +221,6 @@ async function main(): Promise<void> {
     runId,
     threadId,
     userId,
-    role: roleScope,
   });
   const callbacks = langsmithTracer ? [langsmithTracer] : undefined;
   const synthesisModel = createTracedSynthesisModel(emit, callbacks);
@@ -234,7 +230,6 @@ async function main(): Promise<void> {
     token: mcpToken,
     runId,
     userId,
-    roleScope,
   };
 
   const mcpCaller = createMcpToolCaller(transport);
@@ -295,7 +290,6 @@ async function main(): Promise<void> {
       queryPrincipal: {
         runId,
         userId,
-        roleScope,
       },
       historyStore,
       model: synthesisModel,

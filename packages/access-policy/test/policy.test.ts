@@ -16,30 +16,7 @@ import {
   resolveColumns,
 } from "../src/policy.js";
 import type { Principal } from "../src/policy.js";
-import type { RowScopeLineage } from "../src/row-scope-lineage.js";
 import { fixtureCatalog } from "./fixtures.js";
-
-const FIXTURE_LINEAGE: RowScopeLineage = {
-  version: 1,
-  scopes: {
-    region: {
-      tables: {
-        customers: "direct",
-        sellers: "direct",
-        orders: { via: "customers", column: "customer_id", parentColumn: "id" },
-        order_items: { via: "orders", column: "order_id", parentColumn: "id" },
-        payments: { via: "orders", column: "order_id", parentColumn: "id" },
-        reviews: { via: "orders", column: "order_id", parentColumn: "id" },
-        products: "global",
-        categories: "global",
-        regions: "global",
-        channels: "global",
-        employees: "global",
-        promotions: "global",
-      },
-    },
-  },
-};
 
 const VALID_YAML = `version: 1
 columns:
@@ -262,7 +239,6 @@ describe("redactRow", () => {
 
 const READER: Principal = {
   userId: "u-quan",
-  role: "marketing",
   scopes: ["schema:read", "data:read"],
 };
 
@@ -450,7 +426,7 @@ describe("ColumnScopePolicy.check", () => {
       catalog: fixtureCatalog,
       principal: SENSITIVE_READER,
     });
-    expect(result).toEqual({ allowed: true, sql, maskedColumns: [], rowScopeApplied: [] });
+    expect(result).toEqual({ allowed: true, sql, maskedColumns: [] });
   });
 
   it("denies sensitive refs in WHERE without data:sensitive", async () => {
@@ -499,63 +475,5 @@ describe("ColumnScopePolicy.check", () => {
       });
       expect(result.allowed).toBe(true);
     }
-  });
-
-  it("injects aliased row-scope predicates on a join", async () => {
-    const sql =
-      "SELECT c.region FROM customers c JOIN sellers s ON c.region = s.region";
-    const { ast } = await guarded(sql);
-    const scoped: Principal = { ...READER, rowScope: { column: "region", value: "Nam" } };
-    const result = await new ColumnScopePolicy(undefined, FIXTURE_LINEAGE).check({
-      ast,
-      sql,
-      catalog: fixtureCatalog,
-      principal: scoped,
-    });
-    expect(result.allowed).toBe(true);
-    if (!result.allowed) return;
-    expect(result.sql).toContain("c.region = 'Nam'");
-    expect(result.sql).toContain("s.region = 'Nam'");
-    // Server-minted scope record: table/column only, never the scoped value.
-    expect(result.rowScopeApplied).toEqual([
-      { table: "customers", column: "region" },
-      { table: "sellers", column: "region" },
-    ]);
-    expect(JSON.stringify(result.rowScopeApplied)).not.toContain("Nam");
-    const reguard = await sqlGuard(result.sql, fixtureCatalog);
-    expect(reguard.ok).toBe(true);
-  });
-
-  it("denies row-scope placement on a self-join as ambiguous", async () => {
-    const sql = "SELECT a.id FROM sellers a JOIN sellers b ON a.id = b.id";
-    const { ast } = await guarded(sql);
-    const scoped: Principal = { ...READER, rowScope: { column: "region", value: "Nam" } };
-    const result = await new ColumnScopePolicy(undefined, FIXTURE_LINEAGE).check({
-      ast,
-      sql,
-      catalog: fixtureCatalog,
-      principal: scoped,
-    });
-    expect(result.allowed).toBe(false);
-    if (result.allowed) return;
-    expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
-  });
-
-  it("denies row-scope over opaque subquery refs", async () => {
-    // s is enumerable (outer refs resolve), x is a set-opaque subquery over
-    // the scoped table: placement cannot be verified, so deny fail-closed.
-    const sql =
-      "SELECT s.id FROM (SELECT id FROM customers) s, (SELECT id FROM sellers UNION SELECT id FROM customers) x";
-    const { ast } = await guarded(sql);
-    const scoped: Principal = { ...READER, rowScope: { column: "region", value: "Nam" } };
-    const result = await new ColumnScopePolicy(undefined, FIXTURE_LINEAGE).check({
-      ast,
-      sql,
-      catalog: fixtureCatalog,
-      principal: scoped,
-    });
-    expect(result.allowed).toBe(false);
-    if (result.allowed) return;
-    expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
   });
 });

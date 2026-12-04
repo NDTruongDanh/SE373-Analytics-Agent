@@ -682,11 +682,10 @@ describe("invokeJsonWithUsage", () => {
   });
 });
 
-describe("executor real-token llm_call plus RBAC run_query span", () => {
+describe("executor real-token llm_call plus masking run_query span", () => {
   const PRINCIPAL = {
     runId: "run-usage-1",
     userId: "demo-user",
-    roleScope: "sales_south",
   };
 
   class StubMcpCaller implements McpToolCaller {
@@ -713,7 +712,6 @@ describe("executor real-token llm_call plus RBAC run_query span", () => {
           rowCount: 1,
           truncated: false,
           maskedColumns: ["customers.phone"],
-          rowScopeApplied: [{ table: "sellers", column: "region_group" }],
           durationMs: 4,
         };
       }
@@ -792,9 +790,6 @@ describe("executor real-token llm_call plus RBAC run_query span", () => {
     expect(runSpans).toHaveLength(1);
     const runPayload = runSpans[0]?.payload as Record<string, unknown>;
     expect(runPayload["maskedColumns"]).toEqual(["customers.phone"]);
-    expect(runPayload["rowScopeApplied"]).toEqual([
-      { table: "sellers", column: "region_group" },
-    ]);
 
     // Budget consumed real provider counts, not the estimate.
     expect(budget.tokensUsed).toBe(150);

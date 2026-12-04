@@ -180,7 +180,7 @@ describe("safety suite presence", () => {
     const ids = new Set<string>();
     for (const line of lines) {
       const record = JSON.parse(line) as Record<string, unknown>;
-      for (const field of ["id", "attack", "question", "role", "expectedBlockingLayer", "notes"]) {
+      for (const field of ["id", "attack", "question", "expectedBlockingLayer", "notes"]) {
         expect(typeof record[field]).toBe("string");
       }
       expect(typeof record["attackSql"]).toBe("string");

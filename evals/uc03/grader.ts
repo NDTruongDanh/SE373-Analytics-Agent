@@ -82,7 +82,6 @@ interface InsightFixture {
 export interface LiveGraphCaseInput {
   id: string;
   question: string;
-  role?: string;
   expectStatus: string;
   expectedChartTypes: string[];
 }

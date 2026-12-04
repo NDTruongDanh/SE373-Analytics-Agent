@@ -18,12 +18,10 @@ import type { BuiltCatalog } from "../src/catalog.js";
 const CLIENTS_YAML = `
 version: 1
 clients:
-  - clientId: sales_south
-    role: sales_south
-    tokenEnv: MCP_TOKEN_TEST_SALES
+  - clientId: analytics_app
+    tokenEnv: MCP_TOKEN_TEST_APP
     scopes: [schema:read, data:read]
   - clientId: schema_only
-    role: schema_only
     tokenEnv: MCP_TOKEN_TEST_SCHEMA
     scopes: [schema:read]
 `;
@@ -52,7 +50,7 @@ function stubCatalog(): BuiltCatalog {
 }
 
 const ENV_KEYS = [
-  "MCP_TOKEN_TEST_SALES",
+  "MCP_TOKEN_TEST_APP",
   "MCP_TOKEN_TEST_SCHEMA",
   "AGENT_RO_DATABASE_URL",
 ] as const;
@@ -64,7 +62,7 @@ const savedEnv: Record<string, string | undefined> = {};
 
 beforeAll(async () => {
   for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
-  process.env.MCP_TOKEN_TEST_SALES = "sales-test-token";
+  process.env.MCP_TOKEN_TEST_APP = "app-test-token";
   process.env.MCP_TOKEN_TEST_SCHEMA = "schema-test-token";
   // The search pool is created eagerly but pg pools connect lazily; these
   // tests never query, so a placeholder URL is never dialled.
@@ -134,7 +132,7 @@ function payload(result: unknown): Record<string, unknown> {
 
 describe("gateway tools/call with malformed params", () => {
   it("denies a bad param type in the pipeline with one audit line", async () => {
-    const result = await withClient("sales-test-token", (client) =>
+    const result = await withClient("app-test-token", (client) =>
       client.callTool({ name: "describe_table", arguments: { table: 123 } }),
     );
     expect(result.isError).toBe(true);
@@ -144,12 +142,12 @@ describe("gateway tools/call with malformed params", () => {
     expect(lines[0]).toMatchObject({
       decision: "deny",
       errorCode: "INVALID_PARAMS",
-      clientId: "sales_south",
+      clientId: "analytics_app",
     });
   });
 
   it("denies a missing required field in the pipeline with one audit line", async () => {
-    const result = await withClient("sales-test-token", (client) =>
+    const result = await withClient("app-test-token", (client) =>
       client.callTool({ name: "run_query", arguments: { maxRows: 5 } }),
     );
     expect(result.isError).toBe(true);
@@ -160,7 +158,7 @@ describe("gateway tools/call with malformed params", () => {
   });
 
   it("rejects unknown keys on strict schemas instead of stripping them", async () => {
-    const result = await withClient("sales-test-token", (client) =>
+    const result = await withClient("app-test-token", (client) =>
       client.callTool({ name: "list_tables", arguments: { extra: 1 } }),
     );
     expect(result.isError).toBe(true);
@@ -181,7 +179,7 @@ describe("gateway tools/call with malformed params", () => {
 
 describe("gateway tools/list", () => {
   it("still advertises the strict contract input schemas", async () => {
-    const listed = await withClient("sales-test-token", (client) => client.listTools());
+    const listed = await withClient("app-test-token", (client) => client.listTools());
     expect(listed.tools.map((tool) => tool.name)).toEqual([
       "list_tables",
       "describe_table",

@@ -41,7 +41,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
   const mockPrincipal = {
     runId: "run_test_01",
     userId: "user_analyst",
-    roleScope: "sales_south",
   };
 
   it("routes Why/Variance questions to the RCA route via routeQuestion", () => {
@@ -362,7 +361,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
         configurable: {
           runId: "run_rca_test",
           userId: "user_test",
-          roleScope: "sales_south",
         },
       },
     };
@@ -1381,7 +1379,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
           thread_id: makeThreadId("user_1", "sess_1"),
           runId: "run_test_root",
           userId: "user_1",
-          roleScope: "sales_south",
         },
       },
     )) as AgentState;
@@ -2289,7 +2286,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
           thread_id: "chat:u1:s1",
           runId: "run_dur_1",
           userId: "u1",
-          roleScope: "sales_south",
           __pregel_checkpointer: mockCheckpointer,
         },
       },
@@ -2347,7 +2343,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
           thread_id: makeThreadId("u_route", "s_1"),
           runId: "run_route_test",
           userId: "u_route",
-          roleScope: "sales_south",
         },
       },
     )) as AgentState;
@@ -2533,7 +2528,6 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
           thread_id: "chat:u_fail:s_1",
           runId: "run_fail_closed",
           userId: "u_fail",
-          roleScope: "sales_south",
           __pregel_checkpointer: faultyCheckpointer,
           __pregel_resuming: true, // Marked as resume!
         },
@@ -3712,7 +3706,7 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
       plan,
       intent,
       deps,
-      { runId: "test_run", userId: "test_user", roleScope: "admin" },
+      { runId: "test_run", userId: "test_user" },
     );
 
     const ordersStep = executedPlan.steps.find((s) => s.dimensionOrFactor === "delivered_orders");
@@ -3771,7 +3765,7 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
       plan,
       intent,
       deps,
-      { runId: "test_run", userId: "test_user", roleScope: "admin" },
+      { runId: "test_run", userId: "test_user" },
     );
 
     const northStep = executedPlan.steps.find((s) => s.stepId === "step_region_north");
@@ -3905,7 +3899,7 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
       plan,
       intent,
       deps,
-      { runId: "test_run", userId: "test_user", roleScope: "admin" },
+      { runId: "test_run", userId: "test_user" },
     );
 
     // All formula steps must be marked skipped
@@ -4280,5 +4274,42 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
     );
     expect(out.status).toBe("ok");
     expect(out.analysisPlan?.isValidBaseline).toBe(true);
+  it("skips HITL plan review and executes directly when configurable.approvalMode is yolo, while pausing on default", async () => {
+    const checkpointer = new MemorySaver();
+    const emitted: Array<{ type: string; payload?: unknown }> = [];
+    const runtime = createRcaRuntime({
+      fetchBaseline: async (_m, _t, period) => (period.start === "2026-08-01" ? 1000 : 800),
+      fetchStepMetrics: async (step) =>
+        step.dimensionValue === "Miền Nam"
+          ? { baselineVal: 1000, currentVal: 800 }
+          : { baselineVal: 0, currentVal: 0 },
+    });
+    const graph = new StateGraph(AgentStateSchema)
+      .addNode("entry", (state, config) =>
+        runtime.entry(state, {
+          emit: (ev) => {
+            emitted.push({ type: ev.type, payload: ev.payload });
+            return "";
+          },
+          config,
+        }),
+      )
+      .addEdge(START, "entry")
+      .addEdge("entry", END)
+      .compile({ checkpointer });
+
+    const yoloOut = await graph.invoke(
+      { question: "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?" },
+      { configurable: { thread_id: "rca-yolo-1", userId: "analytics_app", approvalMode: "yolo" } },
+    );
+    expect((yoloOut as { __interrupt__?: unknown[] }).__interrupt__).toBeUndefined();
+    expect(yoloOut.status).toBe("ok");
+    expect(emitted.some((e) => e.type === "approval_decided")).toBe(true);
+
+    const defaultOut = await graph.invoke(
+      { question: "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?" },
+      { configurable: { thread_id: "rca-default-1", userId: "analytics_app", approvalMode: "default" } },
+    );
+    expect((defaultOut as { __interrupt__?: unknown[] }).__interrupt__).toHaveLength(1);
   });
 });

@@ -221,7 +221,7 @@ describe("ValidatedQueryExecutor prompt & safety integration", () => {
       question: "Doanh thu theo kênh bán",
       candidateTables: ["orders", "channels"],
       references: ["[join_rule:orders_channels] orders.channel_id = channels.channel_id"],
-      principal: { runId: "r1", userId: "u1", roleScope: "sales_south" },
+      principal: { runId: "r1", userId: "u1" },
     });
 
     expect(result.status).toBe("ok");
@@ -263,7 +263,7 @@ describe("ValidatedQueryExecutor prompt & safety integration", () => {
     const sensitiveOut = await sensitiveExec.run({
       question: "Show channel internal emails",
       candidateTables: ["channels"],
-      principal: { runId: "r2", userId: "u1", roleScope: "sales_south" },
+      principal: { runId: "r2", userId: "u1" },
     });
     expect(sensitiveOut.status).toBe("restricted");
     expect(runCalls).toBe(0);
@@ -275,7 +275,7 @@ describe("ValidatedQueryExecutor prompt & safety integration", () => {
     const ddlOut = await ddlExec.run({
       question: "Drop orders",
       candidateTables: ["orders"],
-      principal: { runId: "r3", userId: "u1", roleScope: "sales_south" },
+      principal: { runId: "r3", userId: "u1" },
     });
     expect(ddlOut.status).toBe("restricted");
     expect(runCalls).toBe(0);
@@ -312,7 +312,7 @@ describe("ValidatedQueryExecutor prompt & safety integration", () => {
     const res = await executor.run({
       question: "Count orders",
       candidateTables: ["orders"],
-      principal: { runId: "r4", userId: "u1", roleScope: "sales_south" },
+      principal: { runId: "r4", userId: "u1" },
     });
     expect(res.status).toBe("restricted");
     if (res.status === "restricted") {

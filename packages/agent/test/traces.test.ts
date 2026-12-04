@@ -34,7 +34,6 @@ function baseEvent(runId: string, payload?: unknown) {
     runId,
     threadId: "thread-1",
     userId: "demo-user",
-    role: "sales_south",
     node: "run",
     type: "tool_call",
     durationMs: 1,
@@ -171,7 +170,6 @@ describe("TraceWriter", () => {
           tool: "run_query",
           rowCount: 2,
           maskedColumns: ["customers.phone"],
-          rowScopeApplied: [{ table: "sellers", column: "region_group" }],
         },
       },
       dir,
@@ -201,7 +199,6 @@ describe("TraceWriter", () => {
     );
     expect(toolCall?.payload).toMatchObject({
       maskedColumns: ["customers.phone"],
-      rowScopeApplied: [{ table: "sellers", column: "region_group" }],
     });
   });
 });
@@ -281,7 +278,6 @@ describe("run_done totals", () => {
       runId: "run-totals-1",
       threadId: "thread-totals-1",
       userId: "user-totals-1",
-      role: "marketing",
       tracesDir: dir,
     });
     emit.emitLlmCall("propose", {
@@ -363,7 +359,6 @@ describe("run_done totals", () => {
       runId,
       threadId,
       userId: "user-rundone-1",
-      role: "hr",
       tracesDir: dir,
     });
     const executor = new ValidatedQueryExecutor({
@@ -459,7 +454,6 @@ describe("run_done totals", () => {
           threadId,
           runId,
           userId: "user-rundone-1",
-          roleScope: "hr",
           mcpUrl: "http://127.0.0.1:1/mcp",
           token: "stub-token",
           tracesDir: dir,
@@ -501,24 +495,7 @@ describe("run_done totals", () => {
       sqlFailures: 0,
       repairs: 0,
     });
-    // The real principal stamps every event; no hard-coded literal remains.
-    for (const event of events) {
-      expect(event.role).toBe("hr");
-    }
     expect(content).not.toContain("sales_south");
-  });
-
-  it("keeps hard-coded role literals out of every emit path", () => {
-    const graphSrc = readFileSync(
-      new URL("../src/graph.ts", import.meta.url),
-      "utf8",
-    );
-    const routerSrc = readFileSync(
-      new URL("../src/router.ts", import.meta.url),
-      "utf8",
-    );
-    expect(graphSrc).not.toContain('role: "sales_south"');
-    expect(routerSrc).not.toContain('role: "sales_south"');
   });
 });
 
@@ -530,7 +507,6 @@ describe("run_query attempt accounting", () => {
   const PRINCIPAL = {
     runId: "run-attempts-1",
     userId: "demo-user",
-    roleScope: "sales_south",
   };
   const COLUMNS = [
     { name: "id", type: "integer", nullable: false, sensitive: false },
@@ -777,7 +753,7 @@ describe("run_query attempt accounting", () => {
       const res = await executor.run({
         question: "How many orders per status?",
         candidateTables: ["orders"],
-        principal: { runId, userId: "user-retry-1", roleScope: "hr" },
+        principal: { runId, userId: "user-retry-1" },
       });
       expect(res.status).toBe("ok");
       emit.emitRunDone(res.status);
