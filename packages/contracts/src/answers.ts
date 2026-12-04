@@ -186,6 +186,8 @@ export const SseEventNameSchema = z.enum([
   "sql_repaired",
   "query_running",
   "viz",
+  "thought_summary",
+  "answer_delta",
   "completed",
   "failed",
   "interrupt_waiting",
@@ -204,6 +206,22 @@ const SseBaseFields = {
   threadId: z.string().min(1),
   node: z.string().min(1).optional(),
 };
+
+export const SseThoughtSummaryDataSchema = z.object({
+  sectionId: z.string().min(1).max(64),
+  title: z.string().min(1).max(200),
+  index: z.number().int().nonnegative(),
+  phase: z.enum(["streaming", "done"]).default("streaming"),
+});
+
+export type SseThoughtSummaryData = z.infer<typeof SseThoughtSummaryDataSchema>;
+
+export const SseAnswerDeltaDataSchema = z.object({
+  delta: z.string().min(1).max(4000),
+  reset: z.boolean().optional(),
+});
+
+export type SseAnswerDeltaData = z.infer<typeof SseAnswerDeltaDataSchema>;
 
 export const SseIntentParsedEventSchema = z.object({
   ...SseBaseFields,
@@ -241,6 +259,18 @@ export const SseVizEventSchema = z.object({
   data: z.unknown().optional(),
 });
 
+export const SseThoughtSummaryEventSchema = z.object({
+  ...SseBaseFields,
+  event: z.literal("thought_summary"),
+  data: SseThoughtSummaryDataSchema.optional(),
+});
+
+export const SseAnswerDeltaEventSchema = z.object({
+  ...SseBaseFields,
+  event: z.literal("answer_delta"),
+  data: SseAnswerDeltaDataSchema.optional(),
+});
+
 export const SseCompletedEventSchema = z.object({
   ...SseBaseFields,
   event: z.literal("completed"),
@@ -267,6 +297,8 @@ export const SseProgressEventSchema = z.discriminatedUnion("event", [
   SseSqlRepairedEventSchema,
   SseQueryRunningEventSchema,
   SseVizEventSchema,
+  SseThoughtSummaryEventSchema,
+  SseAnswerDeltaEventSchema,
   SseCompletedEventSchema,
   SseFailedEventSchema,
   SseInterruptWaitingEventSchema,

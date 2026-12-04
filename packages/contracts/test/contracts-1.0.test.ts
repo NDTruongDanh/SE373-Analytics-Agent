@@ -17,7 +17,9 @@ import {
   SendAlertInputSchema,
   SQLAnswerSchema,
   SQLAnswerStatusSchema,
+  SseAnswerDeltaEventSchema,
   SseProgressEventSchema,
+  SseThoughtSummaryEventSchema,
   SSE_EVENT_NAMES,
   dbToolError,
 } from "../src/index.js";
@@ -277,12 +279,58 @@ describe("contracts 2.0.0", () => {
 
   it("validates every SSE progress event against its schema", () => {
     expect([...SSE_EVENT_NAMES].sort()).toEqual(
-      ["completed", "failed", "intent_parsed", "interrupt_waiting", "query_running", "schema_retrieved", "sql_generated", "sql_repaired", "viz"].sort(),
+      [
+        "answer_delta",
+        "completed",
+        "failed",
+        "intent_parsed",
+        "interrupt_waiting",
+        "query_running",
+        "schema_retrieved",
+        "sql_generated",
+        "sql_repaired",
+        "thought_summary",
+        "viz",
+      ].sort(),
     );
     for (const event of SSE_EVENT_NAMES) {
       const parsed = SseProgressEventSchema.parse({ event, runId: "r1", threadId: "t1" });
       expect(parsed.event).toBe(event);
     }
+    expect(
+      SseThoughtSummaryEventSchema.parse({
+        event: "thought_summary",
+        runId: "r1",
+        threadId: "t1",
+        node: "understand",
+        data: { sectionId: "understand-1-0", title: "Analyzing metric", index: 0, phase: "streaming" },
+      }).data?.phase,
+    ).toBe("streaming");
+    expect(
+      SseAnswerDeltaEventSchema.parse({
+        event: "answer_delta",
+        runId: "r1",
+        threadId: "t1",
+        node: "answer",
+        data: { delta: "Doanh thu đạt 100.", reset: false },
+      }).data?.delta,
+    ).toBe("Doanh thu đạt 100.");
+    expect(() =>
+      SseThoughtSummaryEventSchema.parse({
+        event: "thought_summary",
+        runId: "r1",
+        threadId: "t1",
+        data: { sectionId: "s1", title: "", index: 0 },
+      }),
+    ).toThrow();
+    expect(() =>
+      SseAnswerDeltaEventSchema.parse({
+        event: "answer_delta",
+        runId: "r1",
+        threadId: "t1",
+        data: { delta: "" },
+      }),
+    ).toThrow();
     expect(() =>
       SseProgressEventSchema.parse({ event: "started", runId: "r1", threadId: "t1" }),
     ).toThrow();

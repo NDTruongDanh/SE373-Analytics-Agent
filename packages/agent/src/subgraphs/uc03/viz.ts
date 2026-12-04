@@ -2,6 +2,7 @@ import {
   InsightReportSchema,
   type ChartType,
   type InsightReport,
+  type SseThoughtSummaryData,
 } from "@shared/contracts";
 import {
   createChatModel,
@@ -273,11 +274,16 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
         const promptText = buildInsightPrompt(promptInput);
         let rateLimitedFallback = false;
         try {
+          const onThoughtSummary = rt.stream
+            ? (data: SseThoughtSummaryData) =>
+                rt.stream?.({ type: "thought_summary", node: UC03_VIZ_NODE, data })
+            : undefined;
           const outcome = await runVizDraft(model, promptInput, buffer, {
             budget,
             deadlineMs: budget.deadlineMs,
             emit: rt.emit,
             node: UC03_VIZ_NODE,
+            ...(onThoughtSummary ? { onThoughtSummary } : {}),
           });
           repairs = outcome.repairs;
           llmCalls = budget.llmCalls - startCalls;
@@ -310,6 +316,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
                 deadlineMs: budget.deadlineMs,
                 emit: rt.emit,
                 node: UC03_VIZ_NODE,
+                ...(onThoughtSummary ? { onThoughtSummary } : {}),
               },
             );
             llmCalls = budget.llmCalls - startCalls;

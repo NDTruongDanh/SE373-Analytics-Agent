@@ -17,7 +17,7 @@ const PROMPT_ROW_MAX = 50;
 const PROMPT_CELL_MAX = 200;
 const PROMPT_TOTAL_MAX = 12000;
 
-const AnswerClaimSchema = InsightClaimSchema.extend({ derivation: ClaimDerivationSchema });
+export const AnswerClaimSchema = InsightClaimSchema.extend({ derivation: ClaimDerivationSchema });
 export const AnswerDraftSchema = z.object({ claims: z.array(AnswerClaimSchema).min(1).max(3) });
 export type AnswerDraft = z.infer<typeof AnswerDraftSchema>;
 
@@ -143,18 +143,41 @@ function claimGrounded(
   return checked.verified.length === 1 && checked.stripped.length === 0;
 }
 
+function groundingContext(state: AgentState, prepared: PreparedAnswerRows) {
+  const columns = [...new Set(prepared.rows.flatMap((row) => Object.keys(row)))];
+  const partial =
+    state.resultTruncated ||
+    state.rowCount === null ||
+    state.rowCount > state.resultPreview.length ||
+    prepared.omitted;
+  const citations = new Set(parseCitationHeader(state.sql));
+  const unitContext = [
+    state.question,
+    ...state.semanticChunks
+      .filter((chunk) => citations.has(chunk.chunkId))
+      .map((chunk) => chunk.text ?? ""),
+  ].join(" ");
+  return { columns, partial, unitContext };
+}
+
+export function verifySingleAnswerClaim(
+  claim: InsightClaim,
+  state: AgentState,
+  prepared: PreparedAnswerRows,
+): string | null {
+  const { columns, partial, unitContext } = groundingContext(state, prepared);
+  if (!claimGrounded(claim, prepared.rows, columns, partial, unitContext)) {
+    return null;
+  }
+  return redactPII(claim.claim.trim()).redacted;
+}
+
 export function verifyAnswerDraft(
   draft: AnswerDraft,
   state: AgentState,
   prepared: PreparedAnswerRows,
 ): string | null {
-  const columns = [...new Set(prepared.rows.flatMap((row) => Object.keys(row)))];
-  const partial = state.resultTruncated || state.rowCount === null ||
-    state.rowCount > state.resultPreview.length || prepared.omitted;
-  const citations = new Set(parseCitationHeader(state.sql));
-  const unitContext = [state.question, ...state.semanticChunks
-    .filter((chunk) => citations.has(chunk.chunkId))
-    .map((chunk) => chunk.text ?? "")].join(" ");
+  const { columns, partial, unitContext } = groundingContext(state, prepared);
   if (draft.claims.some((claim) => !claimGrounded(claim, prepared.rows, columns, partial, unitContext))) return null;
   return redactPII(draft.claims.map((claim) => claim.claim.trim()).join(" ")).redacted;
 }

@@ -1,6 +1,12 @@
 import { z } from "zod";
 import type { Callbacks } from "@langchain/core/callbacks/manager";
+import type { SseThoughtSummaryData } from "@shared/contracts";
 import { estimateCostUsd } from "./pricing.js";
+import {
+  extractChunkThought,
+  ThinkTagSplitter,
+  ThoughtSummaryExtractor,
+} from "./thoughtSummary.js";
 import {
   checkBudget,
   type BudgetState,
@@ -334,6 +340,8 @@ export interface PlainJsonModelLike {
   ): AsyncIterable<unknown> | Promise<AsyncIterable<unknown>>;
 }
 
+const THOUGHT_BLOCK_TYPES = new Set(["thinking", "reasoning", "thought"]);
+
 function messageText(message: unknown): string | null {
   const content = asRecord(message)?.["content"];
   if (typeof content === "string") return content;
@@ -344,7 +352,10 @@ function messageText(message: unknown): string | null {
         parts.push(block);
         continue;
       }
-      const text = asRecord(block)?.["text"];
+      const blockRec = asRecord(block);
+      const blockType = typeof blockRec?.["type"] === "string" ? blockRec["type"].toLowerCase() : "";
+      if (THOUGHT_BLOCK_TYPES.has(blockType)) continue;
+      const text = blockRec?.["text"];
       if (typeof text === "string") parts.push(text);
     }
     if (parts.length > 0) return parts.join("");
@@ -451,6 +462,8 @@ export interface JsonStreamOptions extends ModelRetryContextOptions {
   totalMs?: number;
   fallbackParse?: (text: string) => unknown;
   formatReaskLimit?: number;
+  onThoughtSummary?: (data: SseThoughtSummaryData) => void;
+  onContentDelta?: (delta: string) => void;
 }
 
 const DEFAULT_IDLE_MS = 30000;
@@ -467,7 +480,9 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
   const preAccountedUsage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
   let lastFailureUsage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
   let lastFailureModel: string | undefined;
+  let callSeq = 0;
   const invoke = async (prompt: string, ctx: RetryAttemptContext) => {
+    callSeq += 1;
     lastFailureUsage = { inputTokens: 0, outputTokens: 0 };
     lastFailureModel = undefined;
     const started = Date.now();
@@ -482,6 +497,14 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
       totalMessage: `Model stream exceeded ${effectiveTotalMs}ms`,
     });
 
+    const thinkSplitter = new ThinkTagSplitter();
+    const thoughtExtractor = opts?.onThoughtSummary
+      ? new ThoughtSummaryExtractor({
+          prefix: `${opts?.node ?? "llm"}-${opts?.outerAttempt ?? 1}-${callSeq}`,
+          onSummary: opts.onThoughtSummary,
+        })
+      : null;
+
     let activeIterator: AsyncIterator<unknown> | undefined;
     const consume = (async (): Promise<{
       text: string;
@@ -493,7 +516,15 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
         const message = await model.invoke(prompt, {
           callbacks: opts?.callbacks,
         });
-        const text = messageText(message) ?? "";
+        const chunkThought = extractChunkThought(message);
+        if (chunkThought) thoughtExtractor?.push(chunkThought);
+        const split = thinkSplitter.push(messageText(message) ?? "");
+        const tail = thinkSplitter.flush();
+        const combinedThought = split.thought + tail.thought;
+        if (combinedThought) thoughtExtractor?.push(combinedThought);
+        thoughtExtractor?.flush();
+        const text = split.content + tail.content;
+        if (text) opts?.onContentDelta?.(text);
         return {
           text,
           usage: usageFromMessage(message),
@@ -521,12 +552,31 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
         }
         const chunk = next.value;
         if (firstTokenMs === undefined) firstTokenMs = Date.now() - started;
-        text += messageText(chunk) ?? "";
+        const chunkThought = extractChunkThought(chunk);
+        if (chunkThought) {
+          thoughtExtractor?.push(chunkThought);
+        }
+        const rawChunkText = messageText(chunk) ?? "";
+        if (rawChunkText) {
+          const split = thinkSplitter.push(rawChunkText);
+          if (split.thought) thoughtExtractor?.push(split.thought);
+          if (split.content) {
+            text += split.content;
+            opts?.onContentDelta?.(split.content);
+          }
+        }
         const counts = usageFromMessage(chunk);
         if (counts.inputTokens > 0 || counts.outputTokens > 0) usage = counts;
         modelId = modelFromMessage(chunk) ?? modelId;
         attempt.armIdle();
       }
+      const tail = thinkSplitter.flush();
+      if (tail.thought) thoughtExtractor?.push(tail.thought);
+      if (tail.content) {
+        text += tail.content;
+        opts?.onContentDelta?.(tail.content);
+      }
+      thoughtExtractor?.flush();
       return { text, usage, modelId, firstTokenMs };
     })();
     consume.catch(() => {});
@@ -572,6 +622,7 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
       }
     } finally {
       attempt.cleanup();
+      thoughtExtractor?.flush();
       if (activeIterator?.return) {
         void activeIterator.return().catch(() => {});
       }

@@ -2,6 +2,7 @@ import {
   InsightReportSchema,
   type ChartType,
   type InsightReport,
+  type SseThoughtSummaryData,
 } from "@shared/contracts";
 import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from "../../constants.js";
 import { serializeUntrusted } from "../../untrusted.js";
@@ -117,10 +118,14 @@ export interface DraftOutcome {
   repairs: number;
 }
 
+export type VizDraftContextOptions = ModelRetryContextOptions & {
+  onThoughtSummary?: (data: SseThoughtSummaryData) => void;
+};
+
 async function invokeDraftModel(
   model: VizModelLike,
   prompt: string,
-  callOpts: ModelRetryContextOptions & { name: string; node: string; outerAttempt: number },
+  callOpts: VizDraftContextOptions & { name: string; node: string; outerAttempt: number },
 ): Promise<InvokeUsageResult<VizDraft>> {
   const hasPlainTransport =
     typeof model.stream === "function" || typeof model.invoke === "function";
@@ -139,7 +144,7 @@ export async function runVizDraft(
   model: VizModelLike,
   input: PromptInput,
   buffer: SelectorBuffer,
-  ctx?: ModelRetryContextOptions,
+  ctx?: VizDraftContextOptions,
 ): Promise<DraftOutcome> {
   const base = buildInsightPrompt(input);
   let prompt = base;
@@ -202,7 +207,7 @@ export async function runClaimRegeneration(
   input: PromptInput,
   buffer: SelectorBuffer,
   diffs: ClaimRepairDiff[],
-  ctx?: ModelRetryContextOptions,
+  ctx?: VizDraftContextOptions,
 ): Promise<ClaimRegenerationOutcome | null> {
   if (diffs.length === 0) return null;
   if (ctx?.budget) {

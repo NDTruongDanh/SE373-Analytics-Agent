@@ -29,6 +29,7 @@ import { PlanReviewPanel, type PlanResumeSubmission } from "@/components/PlanRev
 import { RootCauseView } from "@/components/RootCauseView";
 import { ReasoningAccordion } from "@/components/chat/ReasoningAccordion";
 import { SafeMarkdown } from "@/components/chat/SafeMarkdown";
+import { ThoughtSummaryPanel } from "@/components/chat/ThoughtSummaryPanel";
 import type { InspectorPayload, InspectorTab } from "@/contexts/WorkspaceContext";
 import { ResultDrawer } from "@/drawer";
 import type { ChatMessageItem } from "@/pages/ChatPage";
@@ -141,7 +142,15 @@ export function MessageThread({
     const container = scrollRef.current;
     if (!container || !isNearBottom) return;
     container.scrollTop = container.scrollHeight;
-  }, [history.length, state.events.length, state.phase, state.viz, isNearBottom]);
+  }, [
+    history.length,
+    state.events.length,
+    state.thoughtSections.length,
+    state.streamingAnswer.length,
+    state.phase,
+    state.viz,
+    isNearBottom,
+  ]);
 
   function handleScroll() {
     const container = scrollRef.current;
@@ -178,6 +187,13 @@ export function MessageThread({
   const showLiveReasoning =
     (state.events.length > 0 || busy) &&
     (busy || state.phase === "waiting" || state.phase === "failed" || lastAssistantIndex < 0);
+  const showLiveThought =
+    state.thoughtSections.length > 0 &&
+    (busy || state.phase === "waiting" || state.phase === "failed" || lastAssistantIndex < 0);
+  const isThinking =
+    busy &&
+    state.streamingAnswer.length === 0 &&
+    state.thoughtSections.some((section) => section.phase === "streaming");
 
   const activeInspectorPayload = useMemo(
     () =>
@@ -291,6 +307,14 @@ export function MessageThread({
                 message.text !== turnRootCause.answer?.finalReportMarkdown);
             const renderTurnReasoning =
               turnEvents.length > 0 && !(isLastAssistantMessage && showLiveReasoning);
+            const turnThoughts =
+              message.thoughtSections && message.thoughtSections.length > 0
+                ? message.thoughtSections
+                : isLastAssistantMessage
+                  ? state.thoughtSections
+                  : [];
+            const renderTurnThought =
+              turnThoughts.length > 0 && !(isLastAssistantMessage && showLiveThought);
 
             return (
               <article key={key} className="flex min-w-0 flex-col gap-3">
@@ -301,6 +325,14 @@ export function MessageThread({
                   <strong className="font-semibold text-foreground">Trợ lý phân tích</strong>
                   {timeLabel && <span className="tabular-nums">{timeLabel}</span>}
                 </div>
+
+                {renderTurnThought && (
+                  <ThoughtSummaryPanel
+                    sections={turnThoughts}
+                    thinking={false}
+                    defaultOpen={false}
+                  />
+                )}
 
                 {renderTurnReasoning && (
                   <ReasoningAccordion
@@ -488,6 +520,13 @@ export function MessageThread({
             </div>
           )}
 
+          {showLiveThought && (
+            <ThoughtSummaryPanel
+              sections={state.thoughtSections}
+              thinking={isThinking}
+            />
+          )}
+
           {showLiveReasoning && (
             <ReasoningAccordion
               events={state.events}
@@ -495,6 +534,27 @@ export function MessageThread({
               failed={state.phase === "failed"}
               isLatest={true}
             />
+          )}
+
+          {busy && state.streamingAnswer.length > 0 && (
+            <article
+              className="flex min-w-0 flex-col gap-2"
+              data-testid="streaming-answer"
+            >
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span className="grid size-6 place-items-center rounded-lg bg-primary/10 text-primary">
+                  <Sparkles className="size-3.5" aria-hidden="true" />
+                </span>
+                <strong className="font-semibold text-foreground">Trợ lý phân tích</strong>
+              </div>
+              <div className="min-w-0 px-0.5">
+                <SafeMarkdown content={state.streamingAnswer} />
+                <span
+                  aria-hidden="true"
+                  className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse rounded-xs bg-primary/75"
+                />
+              </div>
+            </article>
           )}
 
           {state.clarification && (waiting || state.phase === "failed" || busy) && (
