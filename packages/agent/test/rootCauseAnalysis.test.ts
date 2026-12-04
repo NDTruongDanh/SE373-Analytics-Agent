@@ -13,6 +13,7 @@ import {
   getNextDimension,
   identifyPrimaryRootCauses,
   parseRcaIntent,
+  sanitizeRcaCandidateTables,
   slugify,
   synthesizeReport,
   toRegionGroup,
@@ -4141,6 +4142,138 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
     );
     expect(expired.status).toBe("error");
     expect(expired.errorCode).toBe("HITL_APPROVAL_TIMEOUT");
+  });
+
+  it("sanitizes hallucinated candidateTables from intent model and falls back to schema tables", () => {
+    expect(sanitizeRcaCandidateTables(["fact_order", "dim_fake"])).toEqual([
+      "orders",
+      "order_items",
+      "customers",
+      "channels",
+      "categories",
+      "products",
+    ]);
+
+    expect(
+      sanitizeRcaCandidateTables(["public.customers", "fact_order", "CHANNELS"]),
+    ).toEqual(["orders", "order_items", "customers", "channels"]);
+  });
+
+  it("extracts scalar baseline and current metrics when executor aliases column as net_revenue instead of val", async () => {
+    const intent = parseRcaIntent("Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?");
+    let call = 0;
+    const result = await validateBaseline(
+      "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?",
+      intent,
+      {
+        executor: {
+          run: async () => {
+            call += 1;
+            const isBase = call === 1;
+            return {
+              status: "ok",
+              sql: isBase
+                ? "SELECT SUM(i.price_vnd)::float AS net_revenue FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'"
+                : "SELECT SUM(i.price_vnd)::float AS net_revenue FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2026-09-01' AND o.purchase_date <= '2026-09-30'",
+              tablesUsed: ["orders", "order_items"],
+              columns: ["net_revenue"],
+              rows: [{ net_revenue: isBase ? 1_000_000 : 800_000 }],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          },
+        },
+      },
+      { runId: "r-alias", userId: "u-alias", roleScope: "admin" },
+    );
+
+    expect(result.isValidBaseline).toBe(true);
+    expect(result.baselineVal).toBe(1_000_000);
+    expect(result.currentVal).toBe(800_000);
+    expect(result.absDelta).toBe(-200_000);
+  });
+
+  it("verifySqlDateFilter accepts TIMESTAMPTZ midnight/end-of-day bounds and rejects bad bounds", async () => {
+    const period = { start: "2026-08-01", end: "2026-08-31" };
+    expect(
+      await verifySqlDateFilter(
+        "SELECT COALESCE(SUM(i.price_vnd), 0)::float AS val FROM public.order_items i JOIN public.orders o ON i.order_id = o.order_id WHERE o.purchase_date >= TIMESTAMPTZ '2026-08-01 00:00:00+00' AND o.purchase_date < TIMESTAMPTZ '2026-09-01 00:00:00+00'",
+        period,
+      ),
+    ).toBe(true);
+
+    expect(
+      await verifySqlDateFilter(
+        "SELECT 1 FROM orders o WHERE o.purchase_date >= '2026-08-01 00:00:00+07'::timestamptz AND o.purchase_date <= '2026-08-31 23:59:59+07'::timestamptz",
+        period,
+      ),
+    ).toBe(true);
+
+    expect(
+      await verifySqlDateFilter(
+        "SELECT 1 FROM orders o WHERE o.purchase_date >= '2026-08-01 23:59:59+00'::timestamptz AND o.purchase_date <= '2026-08-31 23:59:59+00'::timestamptz",
+        period,
+      ),
+    ).toBe(false);
+  });
+
+  it("uses plain JSON transport on intentModel when invoke/stream is available instead of strict json_schema", async () => {
+    const plainIntentModel = {
+      invoke: async () => ({
+        content: JSON.stringify({
+          metricName: "net_revenue",
+          metricType: "additive",
+          direction: "decrease",
+          isExplicitDirection: true,
+          currentPeriod: { start: "2026-09-01", end: "2026-09-30" },
+          baselinePeriod: { start: "2026-08-01", end: "2026-08-31" },
+          candidateTables: ["orders", "order_items"],
+        }),
+      }),
+      withStructuredOutput: () => {
+        throw new Error("should not call strict json_schema withStructuredOutput on plain transport");
+      },
+    };
+    const runtime = createRcaRuntime({
+      intentModel: plainIntentModel as never,
+      fetchBaseline: async (_m, _t, period) => (period.start === "2026-08-01" ? 1_000_000 : 800_000),
+    });
+    const out = await runtime.entry(
+      {
+        question: "Vì sao doanh thu thuần tháng 9/2026 giảm so với tháng 8/2026?",
+        status: "no_data",
+        errorCode: null,
+        answerText: "",
+        sql: null,
+        tablesUsed: [],
+        semanticChunks: [],
+        catalogTables: [],
+        catalogStatus: "unloaded",
+        semanticQuery: null,
+        semanticRetrieveStatus: "unloaded",
+        semanticErrorCode: null,
+        resultPreview: [],
+        columns: [],
+        toolsCalled: [],
+        resultTruncated: false,
+        rowCount: null,
+        budgetExceeded: false,
+        clarificationAttempts: 0,
+        analysisTopicChanged: false,
+        caveats: [],
+        vizSpec: null,
+        pendingClarification: null,
+        analysisPlan: null,
+        rootCauseAnswer: null,
+        turnHistory: [],
+        analysisState: null,
+        budget: { llmCalls: 0, tokensUsed: 0, maxLlmCalls: 20, maxTokens: 60000, deadlineMs: 0 },
+        telemetry: { promptTokens: 0, completionTokens: 0, latencyMs: 0 },
+      } as never,
+      { emit: () => "span" } as never,
+    );
+    expect(out.status).toBe("ok");
+    expect(out.analysisPlan?.isValidBaseline).toBe(true);
   });
 
   it("skips HITL plan review and executes directly when configurable.approvalMode is yolo, while pausing on default", async () => {
