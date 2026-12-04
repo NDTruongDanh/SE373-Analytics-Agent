@@ -232,6 +232,12 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
                 formatReaskLimit: 1,
                 ...(rt.stream
                   ? {
+                      onAttemptStart: (attempt) => {
+                        if (attempt > 1) {
+                          claimsExtractor.reset();
+                          claimStreamAborted = streamedText.length > 0;
+                        }
+                      },
                       onThoughtSummary: (data) =>
                         rt.stream?.({ type: "thought_summary", node: "answer", data }),
                       onContentDelta: (delta) => {

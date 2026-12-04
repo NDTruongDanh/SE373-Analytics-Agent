@@ -170,4 +170,88 @@ describe("K7-safe answer streaming", () => {
     expect(deltaEvents.length).toBeGreaterThan(0);
     expect(deltaEvents.map((e) => e.data.delta).join("")).toBe(update.answerText);
   });
+
+  it("resets claim extractor across format-reask retries when attempt 1 truncates before a full claim", async () => {
+    const events: AgentStreamEvent[] = [];
+    const validDraft = {
+      claims: [
+        {
+          claim: "Khu vực Nam ghi nhận 5200.",
+          derivation: "cell",
+          evidence: [{ column: "revenue", rowKey: "Nam", value: 5200 }],
+        },
+        {
+          claim: "Khu vực Bac ghi nhận 2800.",
+          derivation: "cell",
+          evidence: [{ column: "revenue", rowKey: "Bac", value: 2800 }],
+        },
+      ],
+    };
+    const serialized = JSON.stringify(validDraft);
+    let call = 0;
+    const fakeModel = {
+      invoke: async () => ({ content: serialized }),
+      async *stream() {
+        call += 1;
+        if (call === 1) {
+          yield { content: '{"claims":[{"claim":"Khu vực Nam' };
+          return;
+        }
+        yield { content: serialized };
+      },
+    };
+
+    const synth = createAnswerSynthesizer({ model: fakeModel });
+    const update = await synth(makeState(), makeRuntime(events));
+
+    expect(call).toBe(2);
+    const deltaEvents = events.filter((e) => e.type === "answer_delta");
+    expect(deltaEvents.length).toBeGreaterThan(0);
+    expect(deltaEvents.some((e) => e.data.reset === true)).toBe(false);
+    expect(deltaEvents.map((e) => e.data.delta).join("")).toBe(update.answerText);
+  });
+
+  it("reconciles without duplication when attempt 1 streams a partial draft before failing mid-claim-2", async () => {
+    const events: AgentStreamEvent[] = [];
+    const validDraft = {
+      claims: [
+        {
+          claim: "Khu vực Nam ghi nhận 5200.",
+          derivation: "cell",
+          evidence: [{ column: "revenue", rowKey: "Nam", value: 5200 }],
+        },
+        {
+          claim: "Khu vực Bac ghi nhận 2800.",
+          derivation: "cell",
+          evidence: [{ column: "revenue", rowKey: "Bac", value: 2800 }],
+        },
+      ],
+    };
+    const serialized = JSON.stringify(validDraft);
+    const partialAttempt1 =
+      '{"claims":[{"claim":"Khu vực Nam ghi nhận 5200.","derivation":"cell","evidence":[{"column":"revenue","rowKey":"Nam","value":5200}]},{"claim":"Khu vực Bac';
+    let call = 0;
+    const fakeModel = {
+      invoke: async () => ({ content: serialized }),
+      async *stream() {
+        call += 1;
+        if (call === 1) {
+          yield { content: partialAttempt1 };
+          return;
+        }
+        yield { content: serialized };
+      },
+    };
+
+    const synth = createAnswerSynthesizer({ model: fakeModel });
+    const update = await synth(makeState(), makeRuntime(events));
+
+    expect(call).toBe(2);
+    let rendered = "";
+    for (const event of events) {
+      if (event.type !== "answer_delta") continue;
+      rendered = event.data.reset ? event.data.delta : rendered + event.data.delta;
+    }
+    expect(rendered).toBe(update.answerText);
+  });
 });

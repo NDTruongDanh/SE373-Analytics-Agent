@@ -464,6 +464,7 @@ export interface JsonStreamOptions extends ModelRetryContextOptions {
   formatReaskLimit?: number;
   onThoughtSummary?: (data: SseThoughtSummaryData) => void;
   onContentDelta?: (delta: string) => void;
+  onAttemptStart?: (attempt: number) => void;
 }
 
 const DEFAULT_IDLE_MS = 30000;
@@ -483,6 +484,7 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
   let callSeq = 0;
   const invoke = async (prompt: string, ctx: RetryAttemptContext) => {
     callSeq += 1;
+    opts?.onAttemptStart?.(callSeq);
     lastFailureUsage = { inputTokens: 0, outputTokens: 0 };
     lastFailureModel = undefined;
     const started = Date.now();
