@@ -1527,6 +1527,124 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect((out as Record<string, unknown>)["__interrupt__"]).toBeUndefined();
   });
 
+  it("compiles governed order_count by status even when semantic expansion adds extra candidate tables", async () => {
+    const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
+      semanticChunk({
+        chunkId: "metric:order_count",
+        docType: "metric",
+        tables: ["orders"],
+        metricName: "order_count",
+        content: "order_count = COUNT(DISTINCT o.order_id)",
+        score: 0.96,
+      }),
+      semanticChunk({
+        chunkId: "table:order_items",
+        docType: "table",
+        table: "order_items",
+        tables: ["order_items"],
+        content: "Line items for orders and order status tracking",
+        score: 0.9,
+        aliasMatched: true,
+      }),
+    ];
+    let sqlModelCalled = false;
+    const sqlModel: ChatModelLike = {
+      invoke: async () => {
+        sqlModelCalled = true;
+        return { content: "{}" };
+      },
+      async *stream() {
+        sqlModelCalled = true;
+        yield { content: "{}" };
+      },
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          sqlModelCalled = true;
+          return { sql: "", tablesUsed: [] };
+        },
+      }),
+    };
+    const mcp: McpToolCaller = {
+      call: async (tool, args) => {
+        if (tool === "describe_table") {
+          const table = String(args["table"] ?? "");
+          if (table === "orders") {
+            return {
+              table: "orders",
+              columns: [
+                { name: "order_id", type: "text", nullable: false, sensitive: false },
+                { name: "status", type: "text", nullable: false, sensitive: false },
+                { name: "purchase_date", type: "timestamp", nullable: false, sensitive: false },
+              ],
+              primaryKey: ["order_id"],
+              foreignKeys: [],
+            };
+          }
+          if (table === "order_items") {
+            return {
+              table: "order_items",
+              columns: [
+                { name: "order_item_id", type: "text", nullable: false, sensitive: false },
+                { name: "order_id", type: "text", nullable: false, sensitive: false },
+              ],
+              primaryKey: ["order_item_id"],
+              foreignKeys: [],
+            };
+          }
+        }
+        if (tool === "explain_query") return { estimatedCost: 12, estimatedRows: 4 };
+        if (tool === "run_query") {
+          return {
+            columns: ["status", "order_count"],
+            rows: [
+              { status: "delivered", order_count: 100 },
+              { status: "canceled", order_count: 5 },
+            ],
+            rowCount: 2,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 3,
+          };
+        }
+        throw new Error(`unexpected tool: ${tool}`);
+      },
+    };
+
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: searchFn }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => BASE_CATALOG,
+        semanticSearch: searchFn,
+        intentModel: makeIntentModel({
+          metric: "order_count",
+          dimensions: ["status"],
+          filters: [],
+          timeRange: "2025-01-01/2026-10-01",
+          requestedMetrics: [],
+          schemaEntities: ["orders"],
+          queryMode: "standard_query",
+        }).model,
+        executor: new ValidatedQueryExecutor({
+          model: sqlModel,
+          mcp,
+        }),
+      },
+    });
+
+    const out = await graph.invoke(
+      { question: "How many orders do we have per status?", route: "text-to-sql" },
+      runConfig("t-gov-expanded", "r-gov-expanded", "default"),
+    );
+
+    expect(sqlModelCalled).toBe(false);
+    expect(out.status).toBe("ok");
+    expect(out.governed).toBe(true);
+    expect(out.caveats).toEqual([]);
+    expect((out as Record<string, unknown>)["__interrupt__"]).toBeUndefined();
+  });
+
   it("interrupts for approval on ungoverned SQL in default mode and handles approve/reject", async () => {
     const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
       semanticChunk({
