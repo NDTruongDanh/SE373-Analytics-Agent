@@ -4274,6 +4274,8 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
     );
     expect(out.status).toBe("ok");
     expect(out.analysisPlan?.isValidBaseline).toBe(true);
+  });
+
   it("skips HITL plan review and executes directly when configurable.approvalMode is yolo, while pausing on default", async () => {
     const checkpointer = new MemorySaver();
     const emitted: Array<{ type: string; payload?: unknown }> = [];
