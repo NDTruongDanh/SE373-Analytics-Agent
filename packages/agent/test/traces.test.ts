@@ -457,6 +457,7 @@ describe("run_done totals", () => {
           mcpUrl: "http://127.0.0.1:1/mcp",
           token: "stub-token",
           tracesDir: dir,
+          approvalMode: "yolo",
         },
       },
     );

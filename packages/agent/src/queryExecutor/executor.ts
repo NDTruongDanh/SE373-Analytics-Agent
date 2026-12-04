@@ -57,10 +57,10 @@ import {
   likeDiagnosticTerms,
 } from "./diagnosticCardinality.js";
 import {
-  SemanticQueryCompiler,
-  UNGOVERNED_QUERY_CAVEAT,
-  SemanticQuerySchema,
-  type SemanticQuery,
+  GovernedQueryCompiler,
+  GovernedQuerySchema,
+  isGovernedQuery,
+  type GovernedQuery,
 } from "./semanticCompiler.js";
 
 export { MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
@@ -76,11 +76,11 @@ const MAX_DIAGNOSTIC_FILTER_PROBES = 3;
 export const SqlProposalSchema = z
   .object({
     sql: z.string().optional(),
-    semanticQuery: SemanticQuerySchema.optional(),
+    governedQuery: GovernedQuerySchema.optional(),
     tablesUsed: z.array(z.string()).default([]),
   })
-  .refine((data) => Boolean(data.sql || data.semanticQuery), {
-    message: "Either sql or semanticQuery must be provided",
+  .refine((data) => Boolean(data.sql || data.governedQuery), {
+    message: "Either sql or governedQuery must be provided",
   });
 
 export type SqlProposal = z.infer<typeof SqlProposalSchema>;
@@ -127,7 +127,12 @@ export interface ExecutorRunInput {
   question: string;
   /** Trusted SQL still passes describe, sqlGuard, LocalQuerySafetyGate, explain, and repair. */
   initialSql?: string;
-  semanticQuery?: SemanticQuery;
+  governedQuery?: GovernedQuery;
+  authorizeOperation?: (review: {
+    action: string;
+    sql: string;
+    reason: string;
+  }) => boolean | Promise<boolean>;
   intent?: {
     metric: string | null;
     dimensions: string[];
@@ -834,16 +839,21 @@ export class ValidatedQueryExecutor {
     let lastTablesUsed: string[] = [];
     let timeoutSimplified = false;
     let diagnosticBaseline: { tables: string; projection: string } | null = null;
-    const compiler = new SemanticQueryCompiler();
+    const compiler = new GovernedQueryCompiler();
     let isGoverned = false;
     const caveats: string[] = [];
 
-    if (input.semanticQuery) {
+    if (input.governedQuery && isGovernedQuery(input.governedQuery, catalog)) {
       try {
-        const compiled = compiler.compile(input.semanticQuery);
-        forcedSql = compiled.sql;
-        lastTablesUsed = compiled.tablesUsed;
-        isGoverned = true;
+        const compiled = compiler.compile(input.governedQuery);
+        const compiledGuard = await sqlGuard(compiled.sql, catalog, {
+          aliases: loadSqlIdentifierAliases(),
+        });
+        if (compiledGuard.ok) {
+          forcedSql = compiled.sql;
+          lastTablesUsed = compiled.tablesUsed;
+          isGoverned = true;
+        }
       } catch {}
     }
 
@@ -980,9 +990,10 @@ export class ValidatedQueryExecutor {
             pricingKnown,
           },
         });
-        if (proposal.semanticQuery) {
+        isGoverned = false;
+        if (proposal.governedQuery) {
           try {
-            const compiled = compiler.compile(proposal.semanticQuery);
+            const compiled = compiler.compile(proposal.governedQuery);
             proposal.sql = compiled.sql;
             proposal.tablesUsed = compiled.tablesUsed;
             isGoverned = true;
@@ -993,14 +1004,11 @@ export class ValidatedQueryExecutor {
             status: "error",
             error: dbToolError(
               "INTERNAL_ERROR",
-              "SQL proposal produced neither valid SQL nor compilable semanticQuery",
+              "SQL proposal produced neither valid SQL nor compilable governedQuery",
             ),
             sql: partials.lastSql,
             attempts: attempt,
           };
-        }
-        if (!isGoverned && !caveats.includes(UNGOVERNED_QUERY_CAVEAT)) {
-          caveats.push(UNGOVERNED_QUERY_CAVEAT);
         }
         partials.lastSql = proposal.sql;
         sql = proposal.sql;
@@ -1216,6 +1224,26 @@ export class ValidatedQueryExecutor {
         return executorFailure(error, finalSql, attempt);
       }
 
+      if (!isGoverned && input.authorizeOperation) {
+        const approved = await input.authorizeOperation({
+          action: "run_ungoverned_sql",
+          sql: finalSql,
+          reason:
+            "This query uses exploratory LLM-authored SQL rather than a governed semantic metric. Confirm before executing against the database.",
+        });
+        if (!approved) {
+          return {
+            status: "restricted",
+            error: dbToolError(
+              "SCOPE_DENIED",
+              "Ungoverned SQL execution was rejected by the user.",
+            ),
+            sql: finalSql,
+            attempts: attempt,
+          };
+        }
+      }
+
       // Emit ok/code only (never message/PII) per attempt so run_done can derive attempt/failure counts.
       {
         const check = checkBudget(budget);
@@ -1323,11 +1351,6 @@ export class ValidatedQueryExecutor {
             });
             continue;
           }
-          const finalCaveats = isGoverned
-            ? []
-            : caveats.includes(UNGOVERNED_QUERY_CAVEAT)
-              ? [...caveats]
-              : [UNGOVERNED_QUERY_CAVEAT, ...caveats];
           return {
             status: "no_data",
             sql: finalSql,
@@ -1338,14 +1361,9 @@ export class ValidatedQueryExecutor {
             attempts: attempt,
             diagnostic: diagnostic.note,
             governed: isGoverned,
-            caveats: finalCaveats,
+            caveats: [...caveats],
           };
         }
-        const finalCaveats = isGoverned
-          ? []
-          : caveats.includes(UNGOVERNED_QUERY_CAVEAT)
-            ? [...caveats]
-            : [UNGOVERNED_QUERY_CAVEAT, ...caveats];
         return {
           status: "no_data",
           sql: finalSql,
@@ -1355,14 +1373,9 @@ export class ValidatedQueryExecutor {
           maskedColumns,
           attempts: attempt,
           governed: isGoverned,
-          caveats: finalCaveats,
+          caveats: [...caveats],
         };
       }
-      const finalCaveats = isGoverned
-        ? []
-        : caveats.includes(UNGOVERNED_QUERY_CAVEAT)
-          ? [...caveats]
-          : [UNGOVERNED_QUERY_CAVEAT, ...caveats];
       return {
         status: "ok",
         sql: finalSql,
@@ -1373,7 +1386,7 @@ export class ValidatedQueryExecutor {
         maskedColumns,
         attempts: attempt,
         governed: isGoverned,
-        caveats: finalCaveats,
+        caveats: [...caveats],
       };
     }
 

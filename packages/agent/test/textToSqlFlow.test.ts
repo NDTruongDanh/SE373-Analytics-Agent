@@ -144,7 +144,11 @@ function semanticChunk(
   } as SearchSemanticLayerChunk;
 }
 
-function runConfig(threadId = "t-flow", runId = "r-flow") {
+function runConfig(
+  threadId = "t-flow",
+  runId = "r-flow",
+  approvalMode: "default" | "yolo" = "yolo",
+) {
   return {
     configurable: {
       thread_id: threadId,
@@ -153,6 +157,7 @@ function runConfig(threadId = "t-flow", runId = "r-flow") {
       userId: "u-flow",
       mcpUrl: "http://127.0.0.1:1/mcp",
       token: "tok",
+      approvalMode,
     },
   };
 }
@@ -1422,5 +1427,275 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect(execCalls).toBe(0);
     expect(out["status"]).not.toBe("cannot_answer");
     expect(Array.isArray(out["__interrupt__"])).toBe(true);
+  });
+
+  it("compiles governed order_count by status deterministically in default mode without calling sqlModel or interrupting", async () => {
+    const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
+      semanticChunk({
+        chunkId: "metric:order_count",
+        docType: "metric",
+        tables: ["orders"],
+        metricName: "order_count",
+        content: "order_count = COUNT(DISTINCT o.order_id)",
+        score: 0.96,
+      }),
+    ];
+    let sqlModelCalled = false;
+    const sqlModel: ChatModelLike = {
+      invoke: async () => {
+        sqlModelCalled = true;
+        return { content: "{}" };
+      },
+      async *stream() {
+        sqlModelCalled = true;
+        yield { content: "{}" };
+      },
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          sqlModelCalled = true;
+          return { sql: "", tablesUsed: [] };
+        },
+      }),
+    };
+    const mcp: McpToolCaller = {
+      call: async (tool) => {
+        if (tool === "describe_table") {
+          return {
+            table: "orders",
+            columns: [
+              { name: "order_id", type: "text", nullable: false, sensitive: false },
+              { name: "status", type: "text", nullable: false, sensitive: false },
+              { name: "purchase_date", type: "timestamp", nullable: false, sensitive: false },
+            ],
+            primaryKey: ["order_id"],
+            foreignKeys: [],
+          };
+        }
+        if (tool === "explain_query") return { estimatedCost: 12, estimatedRows: 4 };
+        if (tool === "run_query") {
+          return {
+            columns: ["status", "order_count"],
+            rows: [
+              { status: "delivered", order_count: 100 },
+              { status: "canceled", order_count: 5 },
+            ],
+            rowCount: 2,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 3,
+          };
+        }
+        throw new Error(`unexpected tool: ${tool}`);
+      },
+    };
+
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: searchFn }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => BASE_CATALOG,
+        semanticSearch: searchFn,
+        intentModel: makeIntentModel({
+          metric: "order_count",
+          dimensions: ["status"],
+          filters: [],
+          timeRange: null,
+          requestedMetrics: ["order_count"],
+          schemaEntities: ["orders"],
+          queryMode: "standard_query",
+        }).model,
+        executor: new ValidatedQueryExecutor({
+          model: sqlModel,
+          mcp,
+        }),
+      },
+    });
+
+    const out = await graph.invoke(
+      { question: "Số lượng đơn hàng theo trạng thái là bao nhiêu?", route: "text-to-sql" },
+      runConfig("t-gov-default", "r-gov-default", "default"),
+    );
+
+    expect(sqlModelCalled).toBe(false);
+    expect(out.status).toBe("ok");
+    expect(out.governed).toBe(true);
+    expect(out.caveats).toEqual([]);
+    expect(out.sql).toContain("COUNT(DISTINCT o.order_id)");
+    expect((out as Record<string, unknown>)["__interrupt__"]).toBeUndefined();
+  });
+
+  it("interrupts for approval on ungoverned SQL in default mode and handles approve/reject", async () => {
+    const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
+      semanticChunk({
+        chunkId: "table:orders",
+        docType: "table",
+        table: "orders",
+        tables: ["orders"],
+        content: "Orders table",
+        score: 0.9,
+      }),
+    ];
+    let runQueryCalls = 0;
+    const rawSql = "SELECT o.status, COUNT(*) AS cnt FROM public.orders o GROUP BY o.status";
+    const mcp: McpToolCaller = {
+      call: async (tool) => {
+        if (tool === "describe_table") {
+          return {
+            table: "orders",
+            columns: [
+              { name: "order_id", type: "text", nullable: false, sensitive: false },
+              { name: "status", type: "text", nullable: false, sensitive: false },
+            ],
+            primaryKey: ["order_id"],
+            foreignKeys: [],
+          };
+        }
+        if (tool === "explain_query") return { estimatedCost: 10, estimatedRows: 2 };
+        if (tool === "run_query") {
+          runQueryCalls += 1;
+          return {
+            columns: ["status", "cnt"],
+            rows: [{ status: "delivered", cnt: 10 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 2,
+          };
+        }
+        throw new Error(`unexpected tool: ${tool}`);
+      },
+    };
+
+    const makeGraph = () =>
+      buildRootGraph({
+        checkpointer: new MemorySaver(),
+        retrieve: createRetrieveSemantic({ search: searchFn }),
+        synthesize: createAnswerSynthesizer(),
+        textToSql: {
+          listTables: async () => BASE_CATALOG,
+          semanticSearch: searchFn,
+          intentModel: makeIntentModel({
+            metric: null,
+            dimensions: ["status"],
+            requestedMetrics: [],
+            schemaEntities: ["orders"],
+            queryMode: "standard_query",
+          }).model,
+          executor: new ValidatedQueryExecutor({
+            model: makeSqlModel(rawSql, ["orders"]),
+            mcp,
+          }),
+        },
+      });
+
+    const graphApprove = makeGraph();
+    const first = (await graphApprove.invoke(
+      { question: "Thống kê custom theo trạng thái", route: "text-to-sql" },
+      runConfig("t-ungov-approve", "r-ungov-approve", "default"),
+    )) as Record<string, unknown>;
+
+    expect(runQueryCalls).toBe(0);
+    const interrupts = first["__interrupt__"] as Array<{
+      value?: { action?: string; sql?: string; reason?: string };
+    }>;
+    expect(Array.isArray(interrupts)).toBe(true);
+    expect(interrupts[0]?.value?.action).toBe("run_ungoverned_sql");
+    expect(interrupts[0]?.value?.sql).toBe(rawSql);
+
+    const approvedOut = await graphApprove.invoke(
+      new Command({ resume: "approve" }),
+      runConfig("t-ungov-approve", "r-ungov-approve", "default"),
+    );
+    expect(runQueryCalls).toBe(1);
+    expect(approvedOut.status).toBe("ok");
+    expect(approvedOut.caveats).toEqual([]);
+
+    const graphReject = makeGraph();
+    const second = (await graphReject.invoke(
+      { question: "Thống kê custom theo trạng thái", route: "text-to-sql" },
+      runConfig("t-ungov-reject", "r-ungov-reject", "default"),
+    )) as Record<string, unknown>;
+    expect(Array.isArray(second["__interrupt__"])).toBe(true);
+
+    const rejectedOut = await graphReject.invoke(
+      new Command({ resume: "reject" }),
+      runConfig("t-ungov-reject", "r-ungov-reject", "default"),
+    );
+    expect(runQueryCalls).toBe(1);
+    expect(rejectedOut.status).toBe("restricted");
+  });
+
+  it("auto-approves ungoverned SQL in yolo mode without interrupting", async () => {
+    const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
+      semanticChunk({
+        chunkId: "table:orders",
+        docType: "table",
+        table: "orders",
+        tables: ["orders"],
+        content: "Orders table",
+        score: 0.9,
+      }),
+    ];
+    let runQueryCalls = 0;
+    const rawSql = "SELECT o.status, COUNT(*) AS cnt FROM public.orders o GROUP BY o.status";
+    const mcp: McpToolCaller = {
+      call: async (tool) => {
+        if (tool === "describe_table") {
+          return {
+            table: "orders",
+            columns: [
+              { name: "order_id", type: "text", nullable: false, sensitive: false },
+              { name: "status", type: "text", nullable: false, sensitive: false },
+            ],
+            primaryKey: ["order_id"],
+            foreignKeys: [],
+          };
+        }
+        if (tool === "explain_query") return { estimatedCost: 10, estimatedRows: 2 };
+        if (tool === "run_query") {
+          runQueryCalls += 1;
+          return {
+            columns: ["status", "cnt"],
+            rows: [{ status: "delivered", cnt: 10 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 2,
+          };
+        }
+        throw new Error(`unexpected tool: ${tool}`);
+      },
+    };
+
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: searchFn }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => BASE_CATALOG,
+        semanticSearch: searchFn,
+        intentModel: makeIntentModel({
+          metric: null,
+          dimensions: ["status"],
+          requestedMetrics: [],
+          schemaEntities: ["orders"],
+          queryMode: "standard_query",
+        }).model,
+        executor: new ValidatedQueryExecutor({
+          model: makeSqlModel(rawSql, ["orders"]),
+          mcp,
+        }),
+      },
+    });
+
+    const out = await graph.invoke(
+      { question: "Thống kê custom theo trạng thái", route: "text-to-sql" },
+      runConfig("t-ungov-yolo", "r-ungov-yolo", "yolo"),
+    );
+    expect(runQueryCalls).toBe(1);
+    expect(out.status).toBe("ok");
+    expect(out.caveats).toEqual([]);
+    expect((out as Record<string, unknown>)["__interrupt__"]).toBeUndefined();
   });
 });

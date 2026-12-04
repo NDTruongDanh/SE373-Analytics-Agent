@@ -37,6 +37,7 @@ import {
   type ExecutorRunInput,
   type McpToolCaller,
 } from "../queryExecutor/executor.js";
+import { buildGovernedQueryFromIntent } from "../queryExecutor/index.js";
 import { setTransientQueryBuffer } from "../queryExecutor/transientBuffer.js";
 import {
   callMcpTool,
@@ -47,8 +48,10 @@ import {
 import { loadSkill } from "../skills/loader.js";
 import {
   classifyTableClarificationValue,
+  getApprovalMode,
   isClarificationOption,
   isGraphInterrupt,
+  pauseForApproval,
   pauseForClarification,
   requestClarification,
 } from "../hitl.js";
@@ -555,6 +558,20 @@ function isTimeoutResumeInScratchpad(rt: RootRuntime): boolean {
   if (!scratch) return false;
   if (isTimeoutResumeValue(scratch.nullResume)) return true;
   return Array.isArray(scratch.resume) && scratch.resume.some(isTimeoutResumeValue);
+}
+
+function isApprovedVerdict(verdict: unknown): boolean {
+  if (typeof verdict === "string") {
+    const norm = verdict.trim().toLowerCase();
+    return norm === "approve" || norm === "approved" || norm === "yes";
+  }
+  if (typeof verdict === "object" && verdict !== null && "action" in verdict) {
+    const action = String((verdict as { action?: unknown }).action ?? "")
+      .trim()
+      .toLowerCase();
+    return action === "approve";
+  }
+  return false;
 }
 
 type ClarificationSelectionResult =
@@ -1754,8 +1771,42 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       ? (data: SseThoughtSummaryData) =>
           rt.stream?.({ type: "thought_summary", node: "propose", data })
       : undefined;
+    const approvalMode = getApprovalMode(rt.config);
+    const authorizeOperation = (review: {
+      action: string;
+      sql: string;
+      reason: string;
+    }): boolean => {
+      const verdict = pauseForApproval(review, { approvalMode });
+      if (approvalMode === "yolo") {
+        rt.emit({
+          node: "answer",
+          type: "approval_decided",
+          durationMs: 0,
+          attempt: 0,
+          payload: {
+            kind: "approval",
+            action: review.action,
+            decision: "approve",
+            mode: "yolo",
+            autoApproved: true,
+            reviewer: identity.userId,
+            waitedMs: 0,
+            valueLength: "approve".length,
+          },
+        });
+        return true;
+      }
+      return isApprovedVerdict(verdict);
+    };
+    const governedQuery = buildGovernedQueryFromIntent(
+      activeState.intent,
+      candidateTables,
+    );
     let result = await executor.run({
       question: activeState.question,
+      ...(governedQuery ? { governedQuery } : {}),
+      authorizeOperation,
       timeRange: activeState.intent.timeRange,
       intent: activeState.intent,
       analysisContext: {
@@ -1820,8 +1871,16 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       const applied = applyClarification(activeState, clarification.pendingClarification, selected.value);
       activeState = applied.state;
       clarificationUpdate = { ...clarificationUpdate, ...applied.update };
+      const postClarificationGovernedQuery = buildGovernedQueryFromIntent(
+        activeState.intent,
+        candidateTables,
+      );
       result = await executor.run({
         question: activeState.question,
+        ...(postClarificationGovernedQuery
+          ? { governedQuery: postClarificationGovernedQuery }
+          : {}),
+        authorizeOperation,
         timeRange: activeState.intent.timeRange,
         intent: activeState.intent,
         analysisContext: {

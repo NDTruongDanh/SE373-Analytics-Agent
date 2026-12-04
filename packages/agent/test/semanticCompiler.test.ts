@@ -2,10 +2,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { sqlGuard, warmupSqlGuard, type GuardSuccess } from "@shared/access-policy";
 import type { SchemaCatalog } from "@shared/contracts";
 import {
-  SemanticQueryCompiler,
+  GovernedQueryCompiler,
+  buildGovernedQueryFromIntent,
   isGovernedQuery,
-  UNGOVERNED_QUERY_CAVEAT,
-  type SemanticQuery,
+  type GovernedQuery,
 } from "../src/queryExecutor/semanticCompiler.js";
 import { localQuerySafetyGate } from "../src/queryExecutor/safetyGate.js";
 
@@ -64,22 +64,22 @@ const testCatalog: SchemaCatalog = {
   ],
 };
 
-describe("SemanticQueryCompiler", () => {
-  const compiler = new SemanticQueryCompiler();
+describe("GovernedQueryCompiler", () => {
+  const compiler = new GovernedQueryCompiler();
 
   beforeAll(async () => {
     await warmupSqlGuard();
   });
 
   it("compiles a governed net_revenue query with timeRange and dimensions", async () => {
-    const query: SemanticQuery = {
+    const query: GovernedQuery = {
       metrics: ["net_revenue"],
       dimensions: ["customers.region_group"],
       filters: [{ field: "orders.status", operator: "=", value: "delivered" }],
       timeRange: "purchase_date >= '2026-01-01' AND purchase_date < '2026-04-01'",
     };
 
-    const compiled = compiler.compile(query, testCatalog);
+    const compiled = compiler.compile(query);
     expect(compiled.governed).toBe(true);
     expect(compiled.sql).toContain("-- @citations:");
     expect(compiled.sql).toContain("metric:net_revenue");
@@ -95,14 +95,14 @@ describe("SemanticQueryCompiler", () => {
   });
 
   it("compiles with grain-safe pre-aggregation CTEs when multiple child tables are requested", async () => {
-    const query: SemanticQuery = {
+    const query: GovernedQuery = {
       metrics: ["net_revenue"],
       dimensions: ["payments.value_vnd"],
       filters: [],
       timeRange: "purchase_date >= '2026-01-01'",
     };
 
-    const compiled = compiler.compile(query, testCatalog);
+    const compiled = compiler.compile(query);
     expect(compiled.governed).toBe(true);
     expect(compiled.sql).toContain("WITH items_agg AS");
     expect(compiled.sql).toContain("payments_agg AS");
@@ -117,7 +117,7 @@ describe("SemanticQueryCompiler", () => {
   });
 
   it("compiles a grain dimension using date_trunc", async () => {
-    const query: SemanticQuery = {
+    const query: GovernedQuery = {
       metrics: ["order_count"],
       dimensions: [],
       filters: [],
@@ -125,7 +125,7 @@ describe("SemanticQueryCompiler", () => {
       grain: "month",
     };
 
-    const compiled = compiler.compile(query, testCatalog);
+    const compiled = compiler.compile(query);
     expect(compiled.governed).toBe(true);
     expect(compiled.sql).toContain("date_trunc('month', o.purchase_date)");
     expect(compiled.sql).toContain("COUNT(DISTINCT o.order_id)");
@@ -171,7 +171,64 @@ describe("SemanticQueryCompiler", () => {
     ).toBe(false);
   });
 
-  it("defines the standard ungoverned query caveat", () => {
-    expect(UNGOVERNED_QUERY_CAVEAT).toContain("exploratory / ungoverned-SQL");
+  describe("buildGovernedQueryFromIntent", () => {
+    it("builds a governed query for order_count by status on orders", () => {
+      const built = buildGovernedQueryFromIntent(
+        {
+          metric: "order_count",
+          dimensions: ["status"],
+          filters: [],
+          timeRange: null,
+        },
+        ["orders"],
+      );
+      expect(built).toEqual({
+        metrics: ["order_count"],
+        dimensions: ["status"],
+        filters: [],
+      });
+    });
+
+    it("converts ISO slash range to a SQL purchase_date predicate", () => {
+      const built = buildGovernedQueryFromIntent(
+        {
+          metric: "order_count",
+          dimensions: ["status"],
+          filters: [],
+          timeRange: "2026-01-01/2026-04-01",
+        },
+        ["orders"],
+      );
+      expect(built?.timeRange).toBe(
+        "o.purchase_date >= DATE '2026-01-01' AND o.purchase_date < DATE '2026-04-01'",
+      );
+    });
+
+    it("returns undefined for free-form natural-language timeRange", () => {
+      const built = buildGovernedQueryFromIntent(
+        {
+          metric: "order_count",
+          dimensions: ["status"],
+          filters: [],
+          timeRange: "Q1 2026",
+        },
+        ["orders"],
+      );
+      expect(built).toBeUndefined();
+    });
+
+    it("returns undefined when candidateTables contains an uncovered breakdown table", () => {
+      const built = buildGovernedQueryFromIntent(
+        {
+          metric: "net_revenue",
+          dimensions: [],
+          filters: [],
+          timeRange: null,
+          requestedMetrics: ["net_revenue"],
+        },
+        ["orders", "order_items", "channels"],
+      );
+      expect(built).toBeUndefined();
+    });
   });
 });
