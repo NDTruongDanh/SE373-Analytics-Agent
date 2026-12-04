@@ -329,7 +329,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
     for (const literal of liveLiterals) {
       expect(sseText).not.toContain(literal);
     }
-    expect(sseText).not.toContain(SALES_TOKEN);
+    expect(sseText).not.toContain(APP_TOKEN);
 
     // Live PostgreSQL audit hash-chain proof: verify gateway persisted every tool call cleanly.
     const auditRes = await ports!.lockPool.query(
@@ -494,7 +494,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         maxRows: 1000,
       },
       "e2e-asof-dates",
-      SALES_TOKEN,
+      APP_TOKEN,
     )) as { rows?: Array<{ d: string }> };
     const dates = (dateProbe.rows ?? [])
       .map((r) => String(r.d).slice(0, 10))
@@ -509,7 +509,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
           maxRows: 5,
         },
         "e2e-asof-probe",
-        SALES_TOKEN,
+        APP_TOKEN,
       )) as { rows?: Array<{ val: number }> };
       return Number(out.rows?.[0]?.val ?? 0);
     };
@@ -810,6 +810,6 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
       },
     });
     expect(runnerRes.failures).toEqual([]);
-    expect(runnerRes.evaluatedSubscriptions).toBe(scopedSubs.length);
+    expect(runnerRes.evaluatedSubscriptions).toBe(config.subscriptions.length);
   }, 120_000);
 });
