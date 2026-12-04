@@ -14,6 +14,8 @@ import {
   ValidatedQueryExecutor,
 } from "../src/queryExecutor/executor.js";
 import type { CatalogTable } from "../src/state.js";
+import { createUc03Viz, type Uc03VizSpec } from "../src/subgraphs/uc03/viz.js";
+import { VizDraftSchema, type VizModelLike } from "../src/subgraphs/uc03/synthesize.js";
 
 const BASE_CATALOG: CatalogTable[] = [
   { name: "orders", schema: "public", description: "Orders placed by customers" },
@@ -1697,5 +1699,227 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect(out.status).toBe("ok");
     expect(out.caveats).toEqual([]);
     expect((out as Record<string, unknown>)["__interrupt__"]).toBeUndefined();
+  });
+
+  it("excludes >120s HITL clarification and SQL approval pause times from runDeadlineMs and lets vizSeam succeed", async () => {
+    let currentNow = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => currentNow);
+    try {
+      const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
+        semanticChunk({
+          chunkId: "metric:net_revenue",
+          docType: "metric",
+          table: "orders",
+          tables: ["orders"],
+          metricName: "net_revenue",
+          content: "net_revenue metric",
+          score: 0.9,
+          aliasMatched: true,
+        }),
+        semanticChunk({
+          chunkId: "metric:gross_merchandise_value",
+          docType: "metric",
+          table: "orders",
+          tables: ["orders"],
+          metricName: "gross_merchandise_value",
+          content: "gross_merchandise_value metric",
+          score: 0.9,
+          aliasMatched: true,
+        }),
+        semanticChunk({
+          chunkId: "table:orders",
+          docType: "table",
+          table: "orders",
+          tables: ["orders"],
+          content: "Orders table",
+          score: 0.9,
+          aliasMatched: true,
+        }),
+      ];
+
+      let runQueryCalls = 0;
+      const rawSql =
+        "SELECT TO_CHAR(DATE_TRUNC('month', order_date), 'YYYY-MM') AS month, SUM(total_amount) AS revenue FROM public.orders GROUP BY 1 ORDER BY 1";
+      const mcp: McpToolCaller = {
+        call: async (tool) => {
+          if (tool === "describe_table") {
+            return {
+              table: "orders",
+              columns: [
+                { name: "order_id", type: "text", nullable: false, sensitive: false },
+                { name: "order_date", type: "timestamp", nullable: false, sensitive: false },
+                { name: "total_amount", type: "numeric", nullable: false, sensitive: false },
+              ],
+              primaryKey: ["order_id"],
+              foreignKeys: [],
+            };
+          }
+          if (tool === "explain_query") return { estimatedCost: 10, estimatedRows: 3 };
+          if (tool === "run_query") {
+            runQueryCalls += 1;
+            return {
+              columns: ["month", "revenue"],
+              rows: [
+                { month: "2026-07", revenue: 1200 },
+                { month: "2026-08", revenue: 1500 },
+                { month: "2026-09", revenue: 1800 },
+              ],
+              rowCount: 3,
+              truncated: false,
+              maskedColumns: [],
+              durationMs: 2,
+            };
+          }
+          throw new Error(`unexpected tool: ${tool}`);
+        },
+      };
+
+      const vizModel: VizModelLike = {
+        withStructuredOutput: () => ({
+          invoke: async () =>
+            VizDraftSchema.parse({
+              chartType: "line",
+              chartSpec: {
+                chart: "LineChart",
+                labels: ["2026-07", "2026-08", "2026-09"],
+                series: [{ category: "revenue", values: [1200, 1500, 1800] }],
+              },
+              chartReason: "Three monthly data points fit a line chart.",
+              insights: [
+                {
+                  claim: "Doanh thu tháng 2026-09 đạt 1,800.",
+                  derivation: "cell",
+                  evidence: [{ column: "revenue", rowKey: "2026-09", value: 1800 }],
+                },
+              ],
+              caveats: [],
+            }),
+        }),
+      };
+
+      const graph = buildRootGraph({
+        checkpointer: new MemorySaver(),
+        retrieve: createRetrieveSemantic({ search: searchFn }),
+        viz: createUc03Viz({ model: vizModel }),
+        synthesize: createAnswerSynthesizer(),
+        textToSql: {
+          listTables: async () => BASE_CATALOG,
+          semanticSearch: searchFn,
+          intentModel: makeIntentModel({
+            metric: null,
+            dimensions: ["month"],
+            requestedMetrics: ["net_revenue", "gross_merchandise_value"],
+            schemaEntities: ["orders"],
+            queryMode: "standard_query",
+          }).model,
+          executor: new ValidatedQueryExecutor({
+            model: makeSqlModel(rawSql, ["orders"]),
+            mcp,
+          }),
+        },
+      });
+
+      const cfg = runConfig("t-hitl-deadline-ok", "r-hitl-deadline-ok", "default");
+      const first = (await graph.invoke(
+        { question: "doanh thu theo tháng như thế nào", route: "text-to-sql" },
+        cfg,
+      )) as Record<string, unknown>;
+      expect(Array.isArray(first["__interrupt__"])).toBe(true);
+
+      // Human spends 80s on metric clarification.
+      currentNow += 80_000;
+      const second = (await graph.invoke(
+        new Command({ resume: "net_revenue" }),
+        cfg,
+      )) as Record<string, unknown>;
+      expect(Array.isArray(second["__interrupt__"])).toBe(true);
+      const secondInterrupts = second["__interrupt__"] as Array<{ value?: { action?: string } }>;
+      expect(secondInterrupts[0]?.value?.action).toBe("run_ungoverned_sql");
+
+      // Human spends another 70s (150s total wait > 120s runDeadlineMs) before approving SQL.
+      currentNow += 70_000;
+      const done = await graph.invoke(new Command({ resume: "approve" }), cfg);
+
+      expect(runQueryCalls).toBe(1);
+      expect(done.status).toBe("ok");
+      expect(done.budgetExceeded).toBe(false);
+      expect(done.budget.deadlineMs).toBeGreaterThan(currentNow);
+      expect(done.budget.llmCalls).toBeGreaterThanOrEqual(3);
+      expect(done.budget.tokensUsed).toBeGreaterThan(0);
+      const vizSpec = done.vizSpec as Uc03VizSpec;
+      expect(vizSpec.report.chartType).toBe("line");
+      expect(vizSpec.report.insights).toHaveLength(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("preserves HITL_APPROVAL_TIMEOUT when resuming a timed-out clarification after >120s pause", async () => {
+    let currentNow = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => currentNow);
+    try {
+      const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
+        semanticChunk({
+          chunkId: "metric:net_revenue",
+          docType: "metric",
+          table: "orders",
+          tables: ["orders"],
+          metricName: "net_revenue",
+          content: "net_revenue metric",
+          score: 0.9,
+          aliasMatched: true,
+        }),
+        semanticChunk({
+          chunkId: "metric:gross_merchandise_value",
+          docType: "metric",
+          table: "orders",
+          tables: ["orders"],
+          metricName: "gross_merchandise_value",
+          content: "gross_merchandise_value metric",
+          score: 0.9,
+          aliasMatched: true,
+        }),
+      ];
+
+      const graph = buildRootGraph({
+        checkpointer: new MemorySaver(),
+        retrieve: createRetrieveSemantic({ search: searchFn }),
+        synthesize: createAnswerSynthesizer(),
+        textToSql: {
+          listTables: async () => BASE_CATALOG,
+          semanticSearch: searchFn,
+          intentModel: makeIntentModel({
+            metric: null,
+            dimensions: [],
+            requestedMetrics: ["net_revenue", "gross_merchandise_value"],
+            schemaEntities: ["orders"],
+            queryMode: "standard_query",
+          }).model,
+          executor: {
+            run: async () => {
+              throw new Error("executor must not run on HITL timeout");
+            },
+          },
+        },
+      });
+
+      const cfg = runConfig("t-hitl-timeout-after-wait", "r-hitl-timeout-after-wait", "default");
+      const first = (await graph.invoke(
+        { question: "Cho xem doanh thu", route: "text-to-sql" },
+        cfg,
+      )) as Record<string, unknown>;
+      expect(Array.isArray(first["__interrupt__"])).toBe(true);
+
+      currentNow += 7 * 24 * 60 * 60 * 1000;
+      const timedOut = await graph.invoke(
+        new Command({ resume: { action: "timeout", reason: "HITL_APPROVAL_TIMEOUT" } }),
+        cfg,
+      );
+      expect(timedOut.status).toBe("error");
+      expect(timedOut.errorCode).toBe("HITL_APPROVAL_TIMEOUT");
+      expect(timedOut.budgetExceeded).toBe(false);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

@@ -17,7 +17,11 @@ import {
   type BudgetTripReason,
 } from "../../queryExecutor/budgets.js";
 import { takeTransientQueryBuffer } from "../../queryExecutor/transientBuffer.js";
-import { classifyModelReaskFailure, isRateLimitFailure } from "../../telemetry/retry.js";
+import {
+  classifyModelError,
+  classifyModelReaskFailure,
+  isRateLimitFailure,
+} from "../../telemetry/retry.js";
 import { estimateCostUsd } from "../../telemetry/usage.js";
 import type {
   AgentState,
@@ -27,7 +31,6 @@ import type {
 } from "../../state.js";
 import { BUDGET_LIMITS, RESULT_PREVIEW_MAX } from "../../constants.js";
 import {
-  RENDER_REPAIR_LIMIT,
   buildTableSpec,
   validateChart,
 } from "../../validators/renderChart.js";
@@ -44,6 +47,7 @@ import {
 import { serializeOpenuiLang } from "./serialize.js";
 import { buildSpecForChart } from "./specBuilders.js";
 import {
+  VizDraftValidationError,
   buildInsightPrompt,
   runClaimRegeneration,
   runVizDraft,
@@ -103,11 +107,17 @@ function hasTruncationCaveat(caveats: readonly string[]): boolean {
   return caveats.some((c) => /(truncat|bị cắt|partial result)/i.test(c));
 }
 
+function fallbackArtifactPhrase(chartType: ChartType): string {
+  if (chartType === "table") return "showing the result table instead";
+  if (chartType === "none") return "showing the query results without synthesized insights";
+  return "showing the deterministic chart without synthesized insights";
+}
+
 function fallbackReport(
   buffer: SelectorBuffer,
   chartType: ChartType,
   reason: string,
-  extraCaveats: string[],
+  extraCaveats: string[] | ((effective: ChartType) => string[]),
 ): InsightReport {
   let built = buildSpecForChart(chartType, buffer);
   let effective = chartType;
@@ -120,6 +130,8 @@ function fallbackReport(
   } else if (built.chart === "Table") {
     effective = "table";
   }
+  const resolveCaveats = (effectiveType: ChartType) =>
+    typeof extraCaveats === "function" ? extraCaveats(effectiveType) : extraCaveats;
   const validated = validateChart(effective, built, buffer);
   // Fail-closed guard: unreachable for code-built specs unless a validator regression rejects them.
   if (!validated.ok) {
@@ -128,7 +140,7 @@ function fallbackReport(
       chartSpec: { chart: "None" as const },
       chartReason: reason,
       insights: [],
-      caveats: extraCaveats,
+      caveats: resolveCaveats("none"),
     });
   }
   return InsightReportSchema.parse({
@@ -139,7 +151,7 @@ function fallbackReport(
         ? reason
         : `${reason} Fell back to ${effective}: the buffer backs no ${chartType} chart.`,
     insights: [],
-    caveats: extraCaveats,
+    caveats: resolveCaveats(effective),
   });
 }
 
@@ -273,6 +285,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
         };
         const promptText = buildInsightPrompt(promptInput);
         let rateLimitedFallback = false;
+        let attemptedRepairs = 0;
         try {
           const onThoughtSummary = rt.stream
             ? (data: SseThoughtSummaryData) =>
@@ -283,6 +296,9 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
             deadlineMs: budget.deadlineMs,
             emit: rt.emit,
             node: UC03_VIZ_NODE,
+            onRepair: (count) => {
+              attemptedRepairs = count;
+            },
             ...(onThoughtSummary ? { onThoughtSummary } : {}),
           });
           repairs = outcome.repairs;
@@ -394,7 +410,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
           }
           if (isRateLimitFailure(error)) {
             rateLimitedFallback = true;
-            repairs = 0;
+            repairs = attemptedRepairs;
             promptTokens = 0;
             completionTokens = 0;
             report = fallbackReport(buffer, selection.chartType, selection.reason, [
@@ -402,15 +418,58 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
               "Insight synthesis skipped: model rate-limited.",
             ]);
           } else {
-            const formatFailure = classifyModelReaskFailure(error)?.formatFailure === true;
-            repairs = formatFailure ? 0 : RENDER_REPAIR_LIMIT;
-            promptTokens = estimateTokens(promptText, "fallback");
-            report = fallbackReport(buffer, selection.chartType, selection.reason, [
-              ...baseCaveats,
-              formatFailure
-                ? "Draft validation failed after one format re-ask; showing the result table instead."
-                : "Draft validation failed after 2 chart repairs; showing the result table instead.",
-            ]);
+            const cls = classifyModelError(error);
+            if (cls.reason === "timeout" || cls.reason === "aborted") {
+              repairs = attemptedRepairs;
+              promptTokens = estimateTokens(promptText, "fallback");
+              report = fallbackReport(
+                buffer,
+                selection.chartType,
+                selection.reason,
+                (effective) => [
+                  ...baseCaveats,
+                  cls.reason === "timeout"
+                    ? `Insight synthesis timed out; ${fallbackArtifactPhrase(effective)}.`
+                    : `Insight synthesis was aborted; ${fallbackArtifactPhrase(effective)}.`,
+                ],
+              );
+            } else if (classifyModelReaskFailure(error)?.formatFailure === true) {
+              repairs = attemptedRepairs;
+              promptTokens = estimateTokens(promptText, "fallback");
+              report = fallbackReport(
+                buffer,
+                selection.chartType,
+                selection.reason,
+                (effective) => [
+                  ...baseCaveats,
+                  `Draft validation failed after one format re-ask; ${fallbackArtifactPhrase(effective)}.`,
+                ],
+              );
+            } else if (error instanceof VizDraftValidationError) {
+              repairs = error.repairs;
+              promptTokens = estimateTokens(promptText, "fallback");
+              report = fallbackReport(
+                buffer,
+                selection.chartType,
+                selection.reason,
+                (effective) => [
+                  ...baseCaveats,
+                  `Draft validation failed after ${error.repairs} chart repairs; ${fallbackArtifactPhrase(effective)}.`,
+                ],
+              );
+            } else {
+              repairs = attemptedRepairs;
+              promptTokens = estimateTokens(promptText, "fallback");
+              report = fallbackReport(
+                buffer,
+                selection.chartType,
+                selection.reason,
+                (effective) => [
+                  ...baseCaveats,
+                  `Insight synthesis failed unexpectedly; ${fallbackArtifactPhrase(effective)}.`,
+                ],
+              );
+            }
           }
         }
         if (!rateLimitedFallback && promptTokens === 0 && completionTokens === 0) {

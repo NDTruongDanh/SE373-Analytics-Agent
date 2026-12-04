@@ -181,7 +181,10 @@ async function retryWithFormatReask<T>(
         }
       }
       if (deadlineMs !== undefined && now() >= deadlineMs) {
-        throw timeoutError("Model call exceeded run deadline before format re-ask");
+        throw Object.assign(
+          timeoutError("Model call exceeded run deadline before format re-ask"),
+          { deadlineExceeded: true },
+        );
       }
 
       const failed = failureInfo();
@@ -249,6 +252,9 @@ export async function invokeWithUsage<S extends z.ZodType>(
   const invoke = async (prompt: string, ctx: RetryAttemptContext) => {
     lastFailureUsage = { inputTokens: 0, outputTokens: 0 };
     lastFailureModel = undefined;
+    const totalIsDeadline =
+      ctx.remainingMs !== undefined &&
+      (opts?.totalMs === undefined || ctx.remainingMs <= opts.totalMs);
     const effectiveTotalMs = minPositiveBound(opts?.totalMs, ctx.remainingMs);
     const needAbort =
       effectiveTotalMs !== undefined || ctx.signal !== undefined;
@@ -256,7 +262,10 @@ export async function invokeWithUsage<S extends z.ZodType>(
       ? createAttemptAbort({
           totalMs: effectiveTotalMs,
           signal: ctx.signal,
-          totalMessage: `Model structured call exceeded ${effectiveTotalMs ?? 0}ms`,
+          totalIsDeadline,
+          totalMessage: totalIsDeadline
+            ? "Model call exceeded run deadline"
+            : `Model structured call exceeded ${effectiveTotalMs ?? 0}ms`,
         })
       : undefined;
     try {
@@ -282,9 +291,21 @@ export async function invokeWithUsage<S extends z.ZodType>(
         ) => Promise<unknown>
       )(prompt, invokeConfig);
       callPromise.catch(() => {});
-      const out = attempt
-        ? await Promise.race([callPromise, attempt.abortFailure])
-        : await callPromise;
+      let out: unknown;
+      try {
+        out = attempt
+          ? await Promise.race([callPromise, attempt.abortFailure])
+          : await callPromise;
+      } catch (err) {
+        if (
+          attempt &&
+          (attempt.abortedBy() === "total" || attempt.abortedBy() === "idle") &&
+          attempt.controller.signal.reason instanceof Error
+        ) {
+          throw attempt.controller.signal.reason;
+        }
+        throw err;
+      }
       const rawShape = asRawParsed(out);
       const usage =
         rawShape !== null
@@ -488,15 +509,26 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
     lastFailureUsage = { inputTokens: 0, outputTokens: 0 };
     lastFailureModel = undefined;
     const started = Date.now();
-    const effectiveTotalMs =
-      minPositiveBound(requestedTotalMs, ctx.remainingMs) ?? requestedTotalMs;
+    const totalIsDeadline =
+      ctx.remainingMs !== undefined && ctx.remainingMs <= requestedTotalMs;
+    const effectiveTotalMs = totalIsDeadline
+      ? ctx.remainingMs!
+      : requestedTotalMs;
+    const idleIsDeadline =
+      ctx.remainingMs !== undefined && ctx.remainingMs <= requestedIdleMs;
     const effectiveIdleMs = Math.min(requestedIdleMs, effectiveTotalMs);
     const attempt = createAttemptAbort({
       totalMs: effectiveTotalMs,
       idleMs: effectiveIdleMs,
       signal: ctx.signal,
-      idleMessage: `Model stream stalled: no tokens for ${effectiveIdleMs}ms`,
-      totalMessage: `Model stream exceeded ${effectiveTotalMs}ms`,
+      totalIsDeadline,
+      idleIsDeadline,
+      idleMessage: idleIsDeadline
+        ? "Model call exceeded run deadline"
+        : `Model stream stalled: no tokens for ${effectiveIdleMs}ms`,
+      totalMessage: totalIsDeadline
+        ? "Model call exceeded run deadline"
+        : `Model stream exceeded ${effectiveTotalMs}ms`,
     });
 
     const thinkSplitter = new ThinkTagSplitter();
@@ -584,10 +616,24 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
     consume.catch(() => {});
 
     try {
-      const { text, usage, modelId, firstTokenMs } = await Promise.race([
-        consume,
-        attempt.abortFailure,
-      ]);
+      let raced: {
+        text: string;
+        usage: LlmUsage;
+        modelId: string | undefined;
+        firstTokenMs: number | undefined;
+      };
+      try {
+        raced = await Promise.race([consume, attempt.abortFailure]);
+      } catch (err) {
+        if (
+          (attempt.abortedBy() === "total" || attempt.abortedBy() === "idle") &&
+          attempt.controller.signal.reason instanceof Error
+        ) {
+          throw attempt.controller.signal.reason;
+        }
+        throw err;
+      }
+      const { text, usage, modelId, firstTokenMs } = raced;
       try {
         let rawParsed: unknown;
         if (text === "") {
