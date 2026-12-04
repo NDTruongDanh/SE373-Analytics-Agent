@@ -55,11 +55,32 @@ import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { loadSkill } from "../skills/loader.js";
 import {
   estimateCostUsd,
+  invokeJsonWithUsage,
   invokeWithUsage,
   unaccountedUsage,
+  type PlainJsonModelLike,
   type StructuredModelLike,
 } from "../telemetry/usage.js";
 
+
+export const DEFAULT_RCA_CANDIDATE_TABLES = [
+  "orders",
+  "order_items",
+  "customers",
+  "channels",
+  "categories",
+  "products",
+] as const;
+
+const KNOWN_RCA_SCHEMA_TABLES = new Set<string>([
+  ...DEFAULT_RCA_CANDIDATE_TABLES,
+  "regions",
+  "sellers",
+  "employees",
+  "promotions",
+  "payments",
+  "reviews",
+]);
 
 export const RcaIntentSchema = z.object({
   metricName: z.string().min(1).default("net_revenue"),
@@ -69,14 +90,7 @@ export const RcaIntentSchema = z.object({
   currentPeriod: TimePeriodSchema,
   baselinePeriod: TimePeriodSchema,
   formulaComponents: FormulaComponentsSchema.optional(),
-  candidateTables: z.array(z.string()).default([
-    "orders",
-    "order_items",
-    "customers",
-    "channels",
-    "categories",
-    "products",
-  ]),
+  candidateTables: z.array(z.string()).default([...DEFAULT_RCA_CANDIDATE_TABLES]),
 });
 
 export type RcaIntent = z.infer<typeof RcaIntentSchema>;
@@ -247,8 +261,12 @@ function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function dateLiteralPattern(dateStr: string): string {
-  return String.raw`(?:\bdate\s+)?['"]${escapeRegex(dateStr)}['"](?:::date|::timestamp)?`;
+function dateLiteralPattern(dateStr: string, allowEndOfDay: boolean = false): string {
+  const timeChoices = allowEndOfDay ? "00:00:00|23:59:59" : "00:00:00";
+  const prefix = String.raw`(?:(?:date|timestamptz|timestamp(?:\s+(?:with|without)\s+time\s+zone)?)\s+)?`;
+  const timeSuffix = String.raw`(?:[ T](?:${timeChoices})(?:\.\d+)?(?:\s*(?:Z|[+-]\d{2}(?::?\d{2})?))?)?`;
+  const castSuffix = String.raw`(?:::(?:date|timestamptz|timestamp(?:\s+(?:with|without)\s+time\s+zone)?))?`;
+  return String.raw`${prefix}['"]${escapeRegex(dateStr)}${timeSuffix}['"]${castSuffix}`;
 }
 
 export const DEFAULT_ALLOWED_DATE_COLS = ["purchase_date"];
@@ -421,7 +439,7 @@ function verifyBranchDateFilter(
   };
 
   const betweenPattern = new RegExp(
-    String.raw`${dateColPattern}\s+between\s+${dateLiteralPattern(period.start)}\s+and\s+${dateLiteralPattern(period.end)}`,
+    String.raw`${dateColPattern}\s+between\s+${dateLiteralPattern(period.start)}\s+and\s+${dateLiteralPattern(period.end, true)}`,
     "gi",
   );
   let m: RegExpExecArray | null;
@@ -472,11 +490,11 @@ function verifyBranchDateFilter(
   ];
 
   const endLhsPattern = new RegExp(
-    String.raw`${dateColPattern}\s*(?:<=)\s*${dateLiteralPattern(period.end)}`,
+    String.raw`${dateColPattern}\s*(?:<=)\s*${dateLiteralPattern(period.end, true)}`,
     "gi",
   );
   const endRhsPattern = new RegExp(
-    String.raw`${dateLiteralPattern(period.end)}\s*(?:>=)\s*${dateColPattern}`,
+    String.raw`${dateLiteralPattern(period.end, true)}\s*(?:>=)\s*${dateColPattern}`,
     "gi",
   );
   const endBounds = [
@@ -1091,10 +1109,48 @@ export function parseRcaIntent(question: string): RcaIntent {
   };
 }
 
-export function rcaIntentPrompt(question: string, skillContract: string): string {
+export function sanitizeRcaCandidateTables(
+  rawTables: readonly string[] | undefined,
+  catalogTables?: readonly { name: string }[],
+): string[] {
+  const allowed =
+    catalogTables && catalogTables.length > 0
+      ? new Set(catalogTables.map((t) => t.name.replace(/^public\./i, "").trim().toLowerCase()))
+      : KNOWN_RCA_SCHEMA_TABLES;
+
+  const valid: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rawTables ?? []) {
+    const normalized = raw.replace(/^public\./i, "").trim().toLowerCase();
+    if (!normalized || seen.has(normalized) || !allowed.has(normalized)) continue;
+    seen.add(normalized);
+    valid.push(normalized);
+  }
+
+  if (valid.length === 0) {
+    return [...DEFAULT_RCA_CANDIDATE_TABLES];
+  }
+
+  for (const baseTable of ["customers", "order_items", "orders"]) {
+    if (allowed.has(baseTable) && !seen.has(baseTable)) {
+      seen.add(baseTable);
+      valid.unshift(baseTable);
+    }
+  }
+
+  return valid.length > 2 ? valid : [...new Set([...valid, ...DEFAULT_RCA_CANDIDATE_TABLES])];
+}
+
+export function rcaIntentPrompt(
+  question: string,
+  skillContract: string,
+  availableTables: readonly string[] = [...DEFAULT_RCA_CANDIDATE_TABLES],
+): string {
   return [
     "Extract a structured root cause analysis diagnostic intent from the user question in Vietnamese.",
-    "Identify target metric, metric type (additive or ratio), direction (decrease or increase), and time periods.",
+    "Identify target metric, metric type (additive or ratio), direction (decrease or increase), and time periods (YYYY-MM-DD).",
+    `Only select candidateTables from these actual database tables: ${availableTables.join(", ")}.`,
+    'Return a JSON object with keys: metricName ("net_revenue"|"aov"|"return_rate"), metricType ("additive"|"ratio"), direction ("decrease"|"increase"), isExplicitDirection (boolean), currentPeriod ({start,end}), baselinePeriod ({start,end}), candidateTables (string[]), and optional formulaComponents ({numerator,denominator,formula}).',
     `Skill contract:\n${skillContract}`,
     `Question: ${question}`,
   ].join("\n\n");
@@ -1141,6 +1197,28 @@ export function buildBaselineQuery(
   return `SELECT COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= '${period.start}' AND o.purchase_date <= '${period.end}'${cutoffSql}`;
 }
 
+function extractBaselineScalar(
+  rows: readonly Record<string, unknown>[] | undefined,
+  periodLabel: string,
+): number {
+  const row = rows?.[0];
+  if (!row) {
+    throw new Error(`Dữ liệu ${periodLabel} không chứa giá trị số hợp lệ ('val')`);
+  }
+  const raw =
+    row["val"] !== undefined && row["val"] !== null
+      ? row["val"]
+      : Object.values(row).find((v) => v !== undefined && v !== null);
+  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) {
+    throw new Error(`Dữ liệu ${periodLabel} không chứa giá trị số hợp lệ ('val')`);
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num)) {
+    throw new Error(`Giá trị ${periodLabel} không phải là số hợp lệ: ${String(raw)}`);
+  }
+  return num;
+}
+
 export async function validateBaseline(
   question: string,
   intent: RcaIntent,
@@ -1183,7 +1261,7 @@ export async function validateBaseline(
     let baseRes: ExecutorResult;
     try {
       baseRes = await deps.executor.run({
-        question: `Compute baseline for ${intent.metricName} strictly filtering by ${expectedDateCol} from ${intent.baselinePeriod.start} to ${intent.baselinePeriod.end}.${contractSnippet}\n\nReference SQL: ${baseSql}`,
+        question: `Compute baseline for ${intent.metricName} strictly filtering by ${expectedDateCol} from ${intent.baselinePeriod.start} to ${intent.baselinePeriod.end}. Return a single scalar column aliased as val.${contractSnippet}\n\nReference SQL: ${baseSql}`,
         candidateTables: intent.candidateTables,
         principal,
         ...(deps.budget ? { budget: deps.budget } : {}),
@@ -1232,13 +1310,7 @@ export async function validateBaseline(
       );
     }
 
-    if (!baseRes.rows || baseRes.rows.length === 0 || baseRes.rows[0]["val"] === undefined || baseRes.rows[0]["val"] === null) {
-      throw new Error("Dữ liệu kỳ cơ sở không chứa giá trị số hợp lệ ('val')");
-    }
-    baselineVal = Number(baseRes.rows[0]["val"]);
-    if (!Number.isFinite(baselineVal)) {
-      throw new Error(`Giá trị kỳ cơ sở không phải là số hợp lệ: ${String(baseRes.rows[0]["val"])}`);
-    }
+    baselineVal = extractBaselineScalar(baseRes.rows, "kỳ cơ sở");
 
     throwIfRcaBudgetExceeded(deps.budget, {
       completed: ["Validated the baseline-period value"],
@@ -1252,7 +1324,7 @@ export async function validateBaseline(
     let currRes: ExecutorResult;
     try {
       currRes = await deps.executor.run({
-        question: `Compute current value for ${intent.metricName} strictly filtering by ${expectedDateCol} from ${intent.currentPeriod.start} to ${intent.currentPeriod.end}.${contractSnippet}\n\nReference SQL: ${currSql}`,
+        question: `Compute current value for ${intent.metricName} strictly filtering by ${expectedDateCol} from ${intent.currentPeriod.start} to ${intent.currentPeriod.end}. Return a single scalar column aliased as val.${contractSnippet}\n\nReference SQL: ${currSql}`,
         candidateTables: intent.candidateTables,
         principal,
         ...(deps.budget ? { budget: deps.budget } : {}),
@@ -1302,13 +1374,7 @@ export async function validateBaseline(
       );
     }
 
-    if (!currRes.rows || currRes.rows.length === 0 || currRes.rows[0]["val"] === undefined || currRes.rows[0]["val"] === null) {
-      throw new Error("Dữ liệu kỳ phân tích không chứa giá trị số hợp lệ ('val')");
-    }
-    currentVal = Number(currRes.rows[0]["val"]);
-    if (!Number.isFinite(currentVal)) {
-      throw new Error(`Giá trị kỳ phân tích không phải là số hợp lệ: ${String(currRes.rows[0]["val"])}`);
-    }
+    currentVal = extractBaselineScalar(currRes.rows, "kỳ phân tích");
 
     lastSql = currRes.sql || baseRes.sql || null;
     const distinctTables = new Set<string>();
@@ -3182,41 +3248,76 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
             ))),
     );
 
+    const isEarlyResume =
+      Boolean(earlyConf["__pregel_resuming"]) ||
+      earlyScratch?.nullResume !== undefined ||
+      (earlyScratch?.resume?.length ?? 0) > 0;
+
     const modelToUse =
       isTimeoutResume
         ? undefined
         : deps.intentModel ??
-          (process.env.AGENT_MODEL_API_KEY
-            ? (createChatModel("intent", {
-                semanticCacheContext: createSemanticCacheContext({
-                  analysisState: {
-                    question: state.question,
-                    intent: state.intent,
-                    analysisPlan: state.analysisPlan,
-                  },
-                  semanticChunks: state.semanticChunks,
-                  role: identity.roleScope,
-                  rowScope,
-                }),
-              }) as unknown as IntentModelLike)
-            : undefined);
+          (isEarlyResume
+            ? undefined
+            : process.env.AGENT_MODEL_API_KEY
+              ? (createChatModel("intent", {
+                  semanticCacheContext: createSemanticCacheContext({
+                    analysisState: {
+                      question: state.question,
+                      intent: state.intent,
+                      analysisPlan: state.analysisPlan,
+                    },
+                    semanticChunks: state.semanticChunks,
+                    role: identity.roleScope,
+                    rowScope,
+                  }),
+                }) as unknown as IntentModelLike)
+              : undefined);
     let intent: RcaIntent;
     if (modelToUse) {
-      const intentPrompt = rcaIntentPrompt(state.question, skill.contract);
+      const availableTables =
+        state.catalogTables && state.catalogTables.length > 0
+          ? state.catalogTables.map((t) => t.name)
+          : [...DEFAULT_RCA_CANDIDATE_TABLES];
+      const intentPrompt = rcaIntentPrompt(state.question, skill.contract, availableTables);
       try {
-        const out = await invokeWithUsage(
-          modelToUse as unknown as StructuredModelLike<z.ZodType>,
-          RcaIntentSchema,
-          intentPrompt,
-          {
-            name: "rca_intent",
-            node: "intent",
-            budget: runBudget,
-            deadlineMs: runBudget.deadlineMs,
-            emit: rt.emit,
-          },
-        );
-        intent = out.parsed;
+        const plainCandidate = modelToUse as unknown as Partial<PlainJsonModelLike>;
+        const hasPlainTransport =
+          typeof plainCandidate.stream === "function" ||
+          typeof plainCandidate.invoke === "function";
+        const out =
+          hasPlainTransport
+            ? await invokeJsonWithUsage(
+                plainCandidate as PlainJsonModelLike,
+                RcaIntentSchema,
+                intentPrompt,
+                {
+                  name: "rca_intent",
+                  node: "intent",
+                  budget: runBudget,
+                  deadlineMs: runBudget.deadlineMs,
+                  emit: rt.emit,
+                },
+              )
+            : await invokeWithUsage(
+                modelToUse as unknown as StructuredModelLike<z.ZodType>,
+                RcaIntentSchema,
+                intentPrompt,
+                {
+                  name: "rca_intent",
+                  node: "intent",
+                  budget: runBudget,
+                  deadlineMs: runBudget.deadlineMs,
+                  emit: rt.emit,
+                },
+              );
+        intent = {
+          ...out.parsed,
+          candidateTables: sanitizeRcaCandidateTables(
+            out.parsed.candidateTables,
+            state.catalogTables,
+          ),
+        };
         const successfulUsage = unaccountedUsage(out);
         const realTokens = successfulUsage.inputTokens + successfulUsage.outputTokens;
         recordLlmCall(
