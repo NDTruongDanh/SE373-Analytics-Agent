@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { API_CSP_HEADER, buildApp } from "../src/index.js";
 import { SSE_ALLOWLIST } from "../src/sse.js";
 import { ModelRetryError } from "@shared/agent/telemetry";
+import { createUc03Viz } from "@shared/agent/uc03";
 
 const SEED_PHONES = ["0901111111", "0905555555"];
 const SEED_EMAIL = "an.nguyen@example.vn";
@@ -1068,6 +1069,130 @@ describe("buildApp /api/ask", () => {
         body: JSON.stringify({ question: "Còn quý trước?", threadId: "chat:other:session-1" }),
       });
       expect(wrongThread.status).toBe(400);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("streams Phase 1 answer_delta then Phase 2 viz starting, and cancels Phase 2 via POST /api/runs/:runId/cancel-viz to fall back to a raw table", async () => {
+    const hangingVizModel = {
+      invoke: async () => ({ content: "" }),
+      stream: (_prompt: string, cfg?: { signal?: AbortSignal }) =>
+        ({
+          async *[Symbol.asyncIterator]() {
+            await new Promise<void>((_resolve, reject) => {
+              cfg?.signal?.addEventListener("abort", () => {
+                const err = new Error("Aborted");
+                err.name = "AbortError";
+                reject(err);
+              });
+            });
+            yield { content: "" };
+          },
+        }) as AsyncIterable<unknown>,
+    };
+
+    const app = buildApp({
+      checkpointer: new MemorySaver(),
+      mcpUrl: "http://127.0.0.1:1/mcp",
+      tracesDir,
+      env: stubEnv,
+      allowInMemoryLockForTests: true,
+      routes: {
+        "text-to-sql": async () => ({
+          status: "ok",
+          sql: "SELECT month, revenue FROM orders",
+          columns: ["month", "revenue"],
+          resultPreview: [
+            { month: "2026-08", revenue: 1000 },
+            { month: "2026-09", revenue: 1200 },
+          ],
+          rowCount: 2,
+          tablesUsed: ["orders"],
+          toolsCalled: ["run_query"],
+          answerText: "Doanh thu tháng 2026-09 đạt 1.200.",
+        }),
+      },
+      viz: createUc03Viz({ model: hangingVizModel as never }),
+    });
+
+    const server = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => server.on("listening", resolve));
+    const address = server.address() as AddressInfo;
+    try {
+      const unknownRes = await fetch(`http://127.0.0.1:${address.port}/api/runs/missing-run/cancel-viz`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      expect(unknownRes.status).toBe(404);
+
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/ask`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question: "Doanh thu theo tháng?" }),
+      });
+      expect(response.status).toBe(200);
+      const runId = response.headers.get("x-run-id")!;
+      expect(runId).toBeTruthy();
+
+      const reader = response.body!.getReader();
+      const decoder = new TextDecoder();
+      let streamed = "";
+      while (!streamed.includes('"phase":"starting"')) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error("stream ended before viz starting phase");
+        streamed += decoder.decode(chunk.value, { stream: true });
+      }
+      expect(streamed).toContain("event: answer_delta");
+      expect(streamed).toContain("Doanh thu tháng 2026-09 đạt 1.200.");
+
+      const wrongUserRes = await fetch(
+        `http://127.0.0.1:${address.port}/api/runs/${encodeURIComponent(runId)}/cancel-viz`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ userId: "other_user" }),
+        },
+      );
+      expect(wrongUserRes.status).toBe(403);
+
+      const cancelRes = await fetch(
+        `http://127.0.0.1:${address.port}/api/runs/${encodeURIComponent(runId)}/cancel-viz`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        },
+      );
+      expect(cancelRes.status).toBe(200);
+      expect(await cancelRes.json()).toEqual({ ok: true, runId, cancelled: true });
+
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        streamed += decoder.decode(chunk.value, { stream: true });
+      }
+      const blocks = parseSse(streamed);
+      const vizPayloads = blocks
+        .filter((b) => b.event === "viz")
+        .map((b) => b.data["data"] as Record<string, unknown>);
+      expect(vizPayloads[0]).toEqual({ phase: "starting" });
+      const finalViz = vizPayloads[vizPayloads.length - 1] as {
+        report?: { chartType?: string; chartSpec?: { chart?: string }; caveats?: string[] };
+      };
+      expect(finalViz.report?.chartType).toBe("table");
+      expect(finalViz.report?.chartSpec?.chart).toBe("Table");
+      expect(finalViz.report?.caveats?.join(" ")).toContain("Đã dừng tạo biểu đồ");
+
+      const completed = blocks.find((b) => b.event === "completed")?.data["data"] as {
+        status?: string;
+        answerText?: string;
+        resultPreview?: unknown[];
+      };
+      expect(completed.status).toBe("ok");
+      expect(completed.answerText).toBe("Doanh thu tháng 2026-09 đạt 1.200.");
+      expect(completed.resultPreview).toHaveLength(2);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

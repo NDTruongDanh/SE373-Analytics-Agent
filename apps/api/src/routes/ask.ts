@@ -3,6 +3,7 @@ import { Overwrite } from "@langchain/langgraph";
 import {
   BUDGET_DEFAULTS,
   compactTurnCheckpoint,
+  createVizCancelledError,
   routeQuestion,
   type AgentState,
 } from "@shared/agent";
@@ -99,6 +100,13 @@ export function createAskRouter(ctx: AppContext): Router {
     }
 
     let emit: ReturnType<typeof createSpanEmitter> | undefined;
+    const vizAbort = new AbortController();
+    let registeredVizAbort = false;
+    const onClose = () => {
+      if (!res.writableEnded) {
+        vizAbort.abort(createVizCancelledError());
+      }
+    };
     try {
       const run: StoredRun = {
         threadId,
@@ -109,11 +117,14 @@ export function createAskRouter(ctx: AppContext): Router {
         tracesDir: ctx.tracesDir,
       };
       if (!ctx.runs.has(runId)) ctx.runs.set(runId, run);
+      ctx.vizAbortControllers.set(runId, vizAbort);
+      registeredVizAbort = true;
+      res.on("close", onClose);
 
       res.writeHead(200, { ...SSE_HEADERS, "x-run-id": runId });
       emitSseEvent(res, "intent_parsed", { runId, threadId, node: "understand", data: { phase: "starting" } });
 
-      const built = buildRunGraph(ctx.options, run, runId, res);
+      const built = buildRunGraph(ctx.options, run, runId, res, vizAbort.signal);
       emit = built.emit;
       const graph = built.graph;
       // Reuse runId as LangSmith runId for 1:1 JSONL correlation; custom tracer suppresses env auto-tracing.
@@ -192,6 +203,10 @@ export function createAskRouter(ctx: AppContext): Router {
         });
       }
     } finally {
+      res.off("close", onClose);
+      if (registeredVizAbort && ctx.vizAbortControllers.get(runId) === vizAbort) {
+        ctx.vizAbortControllers.delete(runId);
+      }
       await lock.release();
       if (res.headersSent) {
         res.end();

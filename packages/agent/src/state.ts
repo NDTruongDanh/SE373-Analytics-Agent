@@ -213,7 +213,8 @@ export type SpanEmitter = (event: SpanEvent) => string;
 
 export type AgentStreamEvent =
   | { type: "thought_summary"; node: string; data: SseThoughtSummaryData }
-  | { type: "answer_delta"; node: string; data: SseAnswerDeltaData };
+  | { type: "answer_delta"; node: string; data: SseAnswerDeltaData }
+  | { type: "viz_phase"; node: string; data: { phase: "starting" } };
 
 export type StreamEmitter = (event: AgentStreamEvent) => void;
 
@@ -221,6 +222,7 @@ export interface RootRuntime {
   emit: SpanEmitter;
   config: LangGraphRunnableConfig;
   stream?: StreamEmitter;
+  vizSignal?: AbortSignal;
 }
 
 export type RetrieveFn = (

@@ -19,6 +19,7 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Square,
   XCircle,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -53,6 +54,7 @@ export interface MessageThreadProps {
   onChooseClarification: (value: string) => void;
   onResumePlan: (submission: PlanResumeSubmission) => void;
   onResumeApproval?: (decision: "approve" | "reject") => void;
+  onCancelViz?: () => void;
   onResendPrompt: (prompt: string) => void;
   onSelectFollowUp: (prompt: string) => void;
   onRetryLast?: () => void;
@@ -104,6 +106,7 @@ export function MessageThread({
   onChooseClarification,
   onResumePlan,
   onResumeApproval,
+  onCancelViz,
   onResendPrompt,
   onSelectFollowUp,
   onRetryLast,
@@ -434,6 +437,10 @@ export function MessageThread({
                         report={turnViz.report}
                         resultPreview={turnPreview}
                         truncated={turnViz.truncated}
+                        hidePreviewTable={
+                          turnViz.report.chartType === "table" &&
+                          turnViz.report.insights.length === 0
+                        }
                         activeEvidence={activeEvidence}
                         onSelectEvidence={onSelectEvidence}
                       />
@@ -549,12 +556,50 @@ export function MessageThread({
               </div>
               <div className="min-w-0 px-0.5">
                 <SafeMarkdown content={state.streamingAnswer} />
-                <span
-                  aria-hidden="true"
-                  className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse rounded-xs bg-primary/75"
-                />
+                {state.vizPhase === "idle" && (
+                  <span
+                    aria-hidden="true"
+                    className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse rounded-xs bg-primary/75"
+                  />
+                )}
               </div>
             </article>
+          )}
+
+          {busy && (state.vizPhase === "creating" || state.vizPhase === "cancelling") && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-card/80 px-4 py-3 text-xs"
+              data-testid="viz-creating-panel"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                  <BarChart3 className="size-4 animate-pulse" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <p className="m-0 font-medium text-foreground">
+                    {state.vizPhase === "cancelling"
+                      ? "Đang dừng tạo biểu đồ để hiển thị bảng dữ liệu..."
+                      : "Đang tạo biểu đồ trực quan..."}
+                  </p>
+                  <p className="m-0 text-[11px] text-muted-foreground">
+                    Bước dựng biểu đồ không giới hạn thời gian; bạn có thể dừng bất cứ lúc nào để xem bảng dữ liệu thô.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                disabled={state.vizPhase === "cancelling"}
+                data-testid="cancel-viz-btn"
+                iconLeft={<Square className="size-3" aria-hidden="true" />}
+                onClick={() => onCancelViz?.()}
+              >
+                {state.vizPhase === "cancelling"
+                  ? "Đang dừng..."
+                  : "Dừng & xem bảng dữ liệu"}
+              </Button>
+            </div>
           )}
 
           {state.clarification && (waiting || state.phase === "failed" || busy) && (

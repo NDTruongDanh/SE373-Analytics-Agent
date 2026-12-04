@@ -47,6 +47,7 @@ export interface ModelRetryContextOptions {
   modelName?: string;
   budget?: BudgetState;
   deadlineMs?: number;
+  disableTimeout?: boolean;
   signal?: AbortSignal;
   emit?: RetrySpanEmit;
   outerAttempt?: number;
@@ -127,7 +128,10 @@ function retryOptionsFrom(
       ? resolveModelRetryConfig(process.env, opts.retry)
       : undefined,
     budget: opts?.budget,
-    deadlineMs: minPositiveBound(opts?.deadlineMs, opts?.budget?.deadlineMs),
+    deadlineMs: opts?.disableTimeout
+      ? undefined
+      : minPositiveBound(opts?.deadlineMs, opts?.budget?.deadlineMs),
+    disableTimeout: opts?.disableTimeout,
     signal: opts?.signal,
     emit: opts?.emit,
     outerAttempt: opts?.outerAttempt,
@@ -153,7 +157,9 @@ async function retryWithFormatReask<T>(
     ? Math.max(0, Math.min(1, Math.floor(opts?.formatReaskLimit ?? 1)))
     : 1;
   const now = opts?.now ?? Date.now;
-  const deadlineMs = minPositiveBound(opts?.deadlineMs, opts?.budget?.deadlineMs);
+  const deadlineMs = opts?.disableTimeout
+    ? undefined
+    : minPositiveBound(opts?.deadlineMs, opts?.budget?.deadlineMs);
   let prompt = input;
   let reasks = 0;
   let totalAttempts = 0;
@@ -175,7 +181,12 @@ async function retryWithFormatReask<T>(
       if (!failure || reasks >= limit) throw error;
 
       if (opts?.budget) {
-        const check = checkBudget(opts.budget, now());
+        const check = checkBudget(
+          opts.disableTimeout
+            ? { ...opts.budget, deadlineMs: Number.MAX_SAFE_INTEGER }
+            : opts.budget,
+          now(),
+        );
         if (check.tripped) {
           throw new Error(`Run budget exceeded (${check.reason})`);
         }
@@ -253,9 +264,12 @@ export async function invokeWithUsage<S extends z.ZodType>(
     lastFailureUsage = { inputTokens: 0, outputTokens: 0 };
     lastFailureModel = undefined;
     const totalIsDeadline =
+      !opts?.disableTimeout &&
       ctx.remainingMs !== undefined &&
       (opts?.totalMs === undefined || ctx.remainingMs <= opts.totalMs);
-    const effectiveTotalMs = minPositiveBound(opts?.totalMs, ctx.remainingMs);
+    const effectiveTotalMs = opts?.disableTimeout
+      ? undefined
+      : minPositiveBound(opts?.totalMs, ctx.remainingMs);
     const needAbort =
       effectiveTotalMs !== undefined || ctx.signal !== undefined;
     const attempt = needAbort
@@ -488,8 +502,21 @@ export interface JsonStreamOptions extends ModelRetryContextOptions {
   onAttemptStart?: (attempt: number) => void;
 }
 
-const DEFAULT_IDLE_MS = 30000;
+const DEFAULT_IDLE_MS = 90000;
+const MIN_IDLE_MS = 1000;
 const DEFAULT_TOTAL_MS = 300000;
+
+export function resolveDefaultStreamIdleMs(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env["AGENT_MODEL_STREAM_IDLE_MS"]?.trim();
+  if (!raw) return DEFAULT_IDLE_MS;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed < MIN_IDLE_MS) {
+    return DEFAULT_IDLE_MS;
+  }
+  return Math.min(DEFAULT_TOTAL_MS, parsed);
+}
 
 export async function invokeJsonWithUsage<S extends z.ZodType>(
   model: PlainJsonModelLike,
@@ -497,7 +524,7 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
   input: string,
   opts?: JsonStreamOptions,
 ): Promise<InvokeUsageResult<z.infer<S>>> {
-  const requestedIdleMs = opts?.idleMs ?? DEFAULT_IDLE_MS;
+  const requestedIdleMs = opts?.idleMs ?? resolveDefaultStreamIdleMs();
   const requestedTotalMs = opts?.totalMs ?? DEFAULT_TOTAL_MS;
   const preAccountedUsage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
   let lastFailureUsage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
@@ -510,25 +537,33 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
     lastFailureModel = undefined;
     const started = Date.now();
     const totalIsDeadline =
-      ctx.remainingMs !== undefined && ctx.remainingMs <= requestedTotalMs;
-    const effectiveTotalMs = totalIsDeadline
-      ? ctx.remainingMs!
-      : requestedTotalMs;
+      !opts?.disableTimeout &&
+      ctx.remainingMs !== undefined &&
+      ctx.remainingMs <= requestedTotalMs;
+    const effectiveTotalMs = opts?.disableTimeout
+      ? undefined
+      : totalIsDeadline
+        ? ctx.remainingMs!
+        : requestedTotalMs;
     const idleIsDeadline =
-      ctx.remainingMs !== undefined && ctx.remainingMs <= requestedIdleMs;
-    const effectiveIdleMs = Math.min(requestedIdleMs, effectiveTotalMs);
+      !opts?.disableTimeout &&
+      ctx.remainingMs !== undefined &&
+      ctx.remainingMs <= requestedIdleMs;
+    const effectiveIdleMs = opts?.disableTimeout
+      ? undefined
+      : Math.min(requestedIdleMs, effectiveTotalMs!);
     const attempt = createAttemptAbort({
-      totalMs: effectiveTotalMs,
-      idleMs: effectiveIdleMs,
+      ...(effectiveTotalMs !== undefined ? { totalMs: effectiveTotalMs } : {}),
+      ...(effectiveIdleMs !== undefined ? { idleMs: effectiveIdleMs } : {}),
       signal: ctx.signal,
       totalIsDeadline,
       idleIsDeadline,
       idleMessage: idleIsDeadline
         ? "Model call exceeded run deadline"
-        : `Model stream stalled: no tokens for ${effectiveIdleMs}ms`,
+        : `Model stream stalled: no tokens for ${effectiveIdleMs ?? 0}ms`,
       totalMessage: totalIsDeadline
         ? "Model call exceeded run deadline"
-        : `Model stream exceeded ${effectiveTotalMs}ms`,
+        : `Model stream exceeded ${effectiveTotalMs ?? 0}ms`,
     });
 
     const thinkSplitter = new ThinkTagSplitter();

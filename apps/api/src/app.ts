@@ -22,6 +22,7 @@ export function buildApp(options: BuildAppOptions): express.Express {
 
   // Keyed by runId and write-once so concurrent asks cannot cross-contaminate run identity.
   const runs = new Map<string, StoredRun>();
+  const vizAbortControllers = new Map<string, AbortController>();
   const acquireThreadLock = options.acquireThreadLock ?? createInMemoryLockAcquirer();
 
   const ctx: AppContext = {
@@ -30,6 +31,7 @@ export function buildApp(options: BuildAppOptions): express.Express {
     env,
     registry,
     runs,
+    vizAbortControllers,
     acquireThreadLock,
   };
 
