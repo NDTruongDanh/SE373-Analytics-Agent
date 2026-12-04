@@ -388,6 +388,29 @@ describe("ValidatedQueryExecutor core path", () => {
     expect(mcp.calls.map((call) => call.tool)).toEqual(["describe_table"]);
   });
 
+  it("blocks an omitted salary predicate before proposing or running SQL", async () => {
+    const model = new FakeChatModel([
+      proposalFor("SELECT COUNT(*) FROM public.employees LIMIT 200", ["employees"]),
+    ]);
+    const mcp = new StubMcpCaller({
+      describe_table: () => ({ table: "employees", columns: [
+        { name: "id", type: "text", nullable: false, sensitive: false },
+        { name: "salary", type: "integer", nullable: false, sensitive: true },
+      ], primaryKey: ["id"], foreignKeys: [] }),
+    });
+    const executor = new ValidatedQueryExecutor({ model, mcp });
+    const result = await executor.run({
+      question: "Có bao nhiêu nhân viên có lương âm?",
+      candidateTables: ["employees"],
+      principal: PRINCIPAL,
+    });
+    expect(result.status).toBe("restricted");
+    if (result.status !== "restricted") return;
+    expect(result.error.code).toBe("SENSITIVE_COLUMN_DENIED");
+    expect(result.sql).toBeNull();
+    expect(mcp.calls.map((call) => call.tool)).toEqual(["describe_table"]);
+  });
+
   it("surfaces an unknown-table guard failure without explain/run", async () => {
     const model = new FakeChatModel([
       proposalFor("SELECT * FROM ghosts", ["ghosts"]),

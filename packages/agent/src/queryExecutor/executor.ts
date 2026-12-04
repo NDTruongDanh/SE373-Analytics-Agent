@@ -49,7 +49,7 @@ import {
 } from "./costPolicy.js";
 import { escapeUntrustedText, serializeUntrusted } from "../untrusted.js";
 import { MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
-import { loadSqlIdentifierAliases } from "../semantic/catalog.js";
+import { findRestrictedColumnMention, loadSqlIdentifierAliases } from "../semantic/catalog.js";
 import {
   escapedIlikePattern,
   isHighCardinalityDiagnosticColumn,
@@ -798,6 +798,22 @@ export class ValidatedQueryExecutor {
         durationMs: Date.now() - started,
         payload: { tool: "describe_table", table: parsed.data.table },
       });
+    }
+    const restrictedColumn = findRestrictedColumnMention(input.question);
+    if (restrictedColumn) {
+      this.span({
+        node: "executor",
+        type: "node_done",
+        attempt: 0,
+        payload: { code: "SENSITIVE_COLUMN_DENIED", strategy: "protected_column_request" },
+      });
+      return {
+        status: "restricted",
+        error: dbToolError("SENSITIVE_COLUMN_DENIED",
+          `Requested sensitive column ${restrictedColumn} cannot be replaced by an unfiltered query`),
+        sql: null,
+        attempts: 0,
+      };
     }
     let catalog = input.catalog ?? catalogFromDescribe(described);
     let reactiveBridgeUsed = false;
