@@ -151,6 +151,7 @@ export function MessageThread({
     state.thoughtSections.length,
     state.streamingAnswer.length,
     state.phase,
+    state.vizPhase,
     state.viz,
     isNearBottom,
   ]);
@@ -487,6 +488,82 @@ export function MessageThread({
             );
           })}
 
+          {showLiveThought && (
+            <ThoughtSummaryPanel
+              sections={state.thoughtSections}
+              thinking={isThinking}
+            />
+          )}
+
+          {showLiveReasoning && (
+            <ReasoningAccordion
+              events={state.events}
+              streaming={busy}
+              failed={state.phase === "failed"}
+              isLatest={true}
+            />
+          )}
+
+          {busy && (state.streamingAnswer.length > 0 || state.vizPhase !== "idle") && (
+            <article
+              className="flex min-w-0 flex-col gap-2"
+              data-testid="streaming-answer"
+            >
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span className="grid size-6 place-items-center rounded-lg bg-primary/10 text-primary">
+                  <Sparkles className="size-3.5" aria-hidden="true" />
+                </span>
+                <strong className="font-semibold text-foreground">Trợ lý phân tích</strong>
+              </div>
+              {state.streamingAnswer.length > 0 && (
+                <div className="min-w-0 px-0.5">
+                  <SafeMarkdown content={state.streamingAnswer} />
+                  {state.vizPhase === "idle" && (
+                    <span
+                      aria-hidden="true"
+                      className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse rounded-xs bg-primary/75"
+                    />
+                  )}
+                </div>
+              )}
+              {(state.vizPhase === "creating" || state.vizPhase === "cancelling") && (
+                <div
+                  className="mt-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-card/80 px-4 py-3 text-xs"
+                  data-testid="viz-creating-panel"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                      <BarChart3 className="size-4 animate-pulse" aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 font-medium text-foreground">
+                        {state.vizPhase === "cancelling"
+                          ? "Đang dừng tạo biểu đồ để hiển thị bảng dữ liệu..."
+                          : "Đang tạo biểu đồ trực quan..."}
+                      </p>
+                      <p className="m-0 text-[11px] text-muted-foreground">
+                        Bước dựng biểu đồ không giới hạn thời gian; bạn có thể dừng bất cứ lúc nào để xem bảng dữ liệu thô.
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={state.vizPhase === "cancelling"}
+                    data-testid="cancel-viz-btn"
+                    iconLeft={<Square className="size-3 fill-current" aria-hidden="true" />}
+                    onClick={() => onCancelViz?.()}
+                  >
+                    {state.vizPhase === "cancelling"
+                      ? "Đang dừng..."
+                      : "Dừng & xem bảng dữ liệu"}
+                  </Button>
+                </div>
+              )}
+            </article>
+          )}
+
           {busy && state.viz && (
             <div
               className="flex min-w-0 flex-col gap-3 rounded-xl border border-primary/25 bg-card/70 p-3"
@@ -524,81 +601,6 @@ export function MessageThread({
                 activeEvidence={activeEvidence}
                 onSelectEvidence={onSelectEvidence}
               />
-            </div>
-          )}
-
-          {showLiveThought && (
-            <ThoughtSummaryPanel
-              sections={state.thoughtSections}
-              thinking={isThinking}
-            />
-          )}
-
-          {showLiveReasoning && (
-            <ReasoningAccordion
-              events={state.events}
-              streaming={busy}
-              failed={state.phase === "failed"}
-              isLatest={true}
-            />
-          )}
-
-          {busy && state.streamingAnswer.length > 0 && (
-            <article
-              className="flex min-w-0 flex-col gap-2"
-              data-testid="streaming-answer"
-            >
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span className="grid size-6 place-items-center rounded-lg bg-primary/10 text-primary">
-                  <Sparkles className="size-3.5" aria-hidden="true" />
-                </span>
-                <strong className="font-semibold text-foreground">Trợ lý phân tích</strong>
-              </div>
-              <div className="min-w-0 px-0.5">
-                <SafeMarkdown content={state.streamingAnswer} />
-                {state.vizPhase === "idle" && (
-                  <span
-                    aria-hidden="true"
-                    className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse rounded-xs bg-primary/75"
-                  />
-                )}
-              </div>
-            </article>
-          )}
-
-          {busy && (state.vizPhase === "creating" || state.vizPhase === "cancelling") && (
-            <div
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-card/80 px-4 py-3 text-xs"
-              data-testid="viz-creating-panel"
-            >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                  <BarChart3 className="size-4 animate-pulse" aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <p className="m-0 font-medium text-foreground">
-                    {state.vizPhase === "cancelling"
-                      ? "Đang dừng tạo biểu đồ để hiển thị bảng dữ liệu..."
-                      : "Đang tạo biểu đồ trực quan..."}
-                  </p>
-                  <p className="m-0 text-[11px] text-muted-foreground">
-                    Bước dựng biểu đồ không giới hạn thời gian; bạn có thể dừng bất cứ lúc nào để xem bảng dữ liệu thô.
-                  </p>
-                </div>
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                size="small"
-                disabled={state.vizPhase === "cancelling"}
-                data-testid="cancel-viz-btn"
-                iconLeft={<Square className="size-3" aria-hidden="true" />}
-                onClick={() => onCancelViz?.()}
-              >
-                {state.vizPhase === "cancelling"
-                  ? "Đang dừng..."
-                  : "Dừng & xem bảng dữ liệu"}
-              </Button>
             </div>
           )}
 

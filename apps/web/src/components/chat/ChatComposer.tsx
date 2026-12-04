@@ -2,6 +2,7 @@ import { Tag } from "@openuidev/react-ui";
 import type { ApprovalMode } from "@shared/contracts";
 import { ArrowUp, GitCommitHorizontal, ShieldCheck, Square, Zap } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import type { VizPhase } from "@/chat";
 import { cn } from "@/lib/utils";
 
 export interface ChatComposerProps {
@@ -9,6 +10,7 @@ export interface ChatComposerProps {
   onChange: (value: string) => void;
   onSubmit: () => void;
   onStop?: () => void;
+  vizPhase?: VizPhase;
   approvalMode?: ApprovalMode;
   onApprovalModeChange?: (mode: ApprovalMode) => void;
   threadId?: string | null;
@@ -24,6 +26,7 @@ export function ChatComposer({
   onChange,
   onSubmit,
   onStop,
+  vizPhase = "idle",
   approvalMode = "default",
   onApprovalModeChange,
   threadId,
@@ -189,11 +192,29 @@ export function ChatComposer({
                 <button
                   type="button"
                   onClick={onStop}
-                  aria-label="Dừng phân tích"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-border bg-secondary px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                  disabled={vizPhase === "cancelling"}
+                  aria-label={
+                    vizPhase === "creating"
+                      ? "Dừng tạo biểu đồ"
+                      : vizPhase === "cancelling"
+                        ? "Đang dừng tạo biểu đồ"
+                        : "Dừng phân tích"
+                  }
+                  title={
+                    vizPhase === "creating"
+                      ? "Dừng tạo biểu đồ để xem bảng dữ liệu"
+                      : undefined
+                  }
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-border bg-secondary px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
                 >
                   <Square className="size-3 fill-current" aria-hidden="true" />
-                  <span>Dừng</span>
+                  <span>
+                    {vizPhase === "creating"
+                      ? "Dừng biểu đồ"
+                      : vizPhase === "cancelling"
+                        ? "Đang dừng..."
+                        : "Dừng"}
+                  </span>
                 </button>
               )}
               <button

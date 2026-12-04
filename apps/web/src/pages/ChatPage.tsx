@@ -514,6 +514,9 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
       void handleCancelViz();
       return;
     }
+    if (state.vizPhase === "cancelling") {
+      return;
+    }
     if (!controller.current) return;
     controller.current.abort();
     controller.current = null;
@@ -660,6 +663,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
             onChange={setQuestion}
             onSubmit={() => submitQuestion(question)}
             onStop={handleStop}
+            vizPhase={state.vizPhase}
             approvalMode={approvalMode}
             onApprovalModeChange={setApprovalMode}
             threadId={activeThreadId}

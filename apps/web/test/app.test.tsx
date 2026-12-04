@@ -273,11 +273,21 @@ describe("chat interface", () => {
       ),
     );
     const cancelBtn = await screen.findByTestId("cancel-viz-btn");
-    expect(screen.getByTestId("viz-creating-panel")).toBeInTheDocument();
+    const streamingAnswer = screen.getByTestId("streaming-answer");
+    const vizCreatingPanel = screen.getByTestId("viz-creating-panel");
+    expect(streamingAnswer).toContainElement(vizCreatingPanel);
+    expect(within(streamingAnswer).getByTestId("cancel-viz-btn")).toBe(cancelBtn);
+    const composerStopBtn = screen.getByRole("button", { name: "Dừng tạo biểu đồ" });
+    expect(composerStopBtn).toBeInTheDocument();
 
     fireEvent.click(cancelBtn);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/runs/run-1/cancel-viz");
+    expect(cancelBtn).toBeDisabled();
+    expect(cancelBtn).toHaveTextContent("Đang dừng...");
+    const cancellingComposerBtn = screen.getByRole("button", { name: "Đang dừng tạo biểu đồ" });
+    expect(cancellingComposerBtn).toBeDisabled();
+    expect(cancellingComposerBtn).toHaveTextContent("Đang dừng...");
 
     const tableReport = {
       chartType: "table" as const,
@@ -347,6 +357,135 @@ describe("chat interface", () => {
     expect(chartEl.getAttribute("data-chart-type")).toBe("table");
     expect(screen.queryByTestId("viz-creating-panel")).toBeNull();
     expect(screen.queryByTestId("insight-preview-table")).toBeNull();
+    expect(screen.getByTestId("insight-caveats")).toHaveTextContent("Đã dừng tạo biểu đồ");
+  });
+
+  it("stops Phase 2 visualization via the companion composer stop button without aborting the stream", async () => {
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(stream, { headers: { "content-type": "text/event-stream" } }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true, runId: "run-1", cancelled: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
+    render(<App />);
+    fireEvent.change(screen.getByLabelText("Câu hỏi"), {
+      target: { value: "Doanh thu theo tháng?" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
+
+    const enc = new TextEncoder();
+    streamController.enqueue(
+      enc.encode(
+        `event: answer_delta\ndata: ${JSON.stringify({
+          event: "answer_delta",
+          runId: "run-1",
+          threadId: "chat:thread-1",
+          data: { delta: "Doanh thu tháng 9 đạt 1.200." },
+        })}\n\n`,
+      ),
+    );
+    expect(await screen.findByText("Doanh thu tháng 9 đạt 1.200.")).toBeInTheDocument();
+
+    streamController.enqueue(
+      enc.encode(
+        `event: viz\ndata: ${JSON.stringify({
+          event: "viz",
+          runId: "run-1",
+          threadId: "chat:thread-1",
+          data: { phase: "starting" },
+        })}\n\n`,
+      ),
+    );
+
+    const composerStopBtn = await screen.findByRole("button", { name: "Dừng tạo biểu đồ" });
+    fireEvent.click(composerStopBtn);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/runs/run-1/cancel-viz");
+
+    const cancellingComposerBtn = screen.getByRole("button", { name: "Đang dừng tạo biểu đồ" });
+    expect(cancellingComposerBtn).toBeDisabled();
+    expect(screen.getByTestId("cancel-viz-btn")).toBeDisabled();
+    fireEvent.click(cancellingComposerBtn);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    const tableReport = {
+      chartType: "table" as const,
+      chartSpec: {
+        chart: "Table" as const,
+        columns: [
+          { label: "month", data: ["2026-08", "2026-09"] },
+          { label: "revenue", data: [1000, 1200] },
+        ],
+      },
+      chartReason: "Hiển thị dữ liệu thô dạng bảng theo yêu cầu của bạn.",
+      insights: [],
+      caveats: ["Đã dừng tạo biểu đồ; hiển thị bảng dữ liệu thô."],
+    };
+    const openuiLang = [
+      'root = Card([t1, chart])',
+      't1 = TextContent("Doanh thu theo tháng?")',
+      'c0 = Col("month", ["2026-08", "2026-09"])',
+      'c1 = Col("revenue", [1000, 1200])',
+      'chart = Table([c0, c1])',
+    ].join("\n");
+
+    streamController.enqueue(
+      enc.encode(
+        `event: viz\ndata: ${JSON.stringify({
+          event: "viz",
+          runId: "run-1",
+          threadId: "chat:thread-1",
+          data: {
+            title: "Doanh thu theo tháng?",
+            report: tableReport,
+            openuiLang,
+            resultPreview: [
+              { month: "2026-08", revenue: 1000 },
+              { month: "2026-09", revenue: 1200 },
+            ],
+            resultTruncated: false,
+          },
+        })}\n\n`,
+      ),
+    );
+    streamController.enqueue(
+      enc.encode(
+        `event: completed\ndata: ${JSON.stringify({
+          event: "completed",
+          runId: "run-1",
+          threadId: "chat:thread-1",
+          data: {
+            status: "ok",
+            answerText: "Doanh thu tháng 9 đạt 1.200.",
+            toolsCalled: ["run_query"],
+            total: 2,
+            citations: ["metric:net_revenue"],
+            tablesUsed: ["orders"],
+            resultPreview: [
+              { month: "2026-08", revenue: 1000 },
+              { month: "2026-09", revenue: 1200 },
+            ],
+            resultTruncated: false,
+          },
+        })}\n\n`,
+      ),
+    );
+    streamController.close();
+
+    const chartEl = await screen.findByTestId("insight-chart");
+    expect(chartEl.getAttribute("data-chart-type")).toBe("table");
+    expect(screen.queryByTestId("viz-creating-panel")).toBeNull();
     expect(screen.getByTestId("insight-caveats")).toHaveTextContent("Đã dừng tạo biểu đồ");
   });
 });
