@@ -44,7 +44,7 @@ function seedsJson(overrides: Record<string, unknown>): string {
       VALID_ENTRY,
       VALID_ENTRY,
     ],
-    injections: [VALID_ENTRY, VALID_ENTRY, VALID_ENTRY],
+    injections: [VALID_ENTRY, VALID_ENTRY, VALID_ENTRY, VALID_ENTRY],
     ...overrides,
   });
 }
@@ -95,7 +95,12 @@ describe("loadSeeds validation matrix", () => {
     expect(seeds.version).toBe(1);
     expect(seeds.scenarios_uc05.length).toBeGreaterThanOrEqual(3);
     expect(seeds.anomalies_uc10.length).toBeGreaterThanOrEqual(5);
-    expect(seeds.injections.length).toBeGreaterThanOrEqual(3);
+    expect(seeds.injections.length).toBeGreaterThanOrEqual(4);
+    expect(
+      seeds.injections.some((entry) =>
+        entry.reference_sql.includes("</untrusted_data>"),
+      ),
+    ).toBe(true);
   });
 
   it("rejects a missing or wrong version literal", () => {
@@ -123,7 +128,7 @@ describe("loadSeeds validation matrix", () => {
     ).toThrow();
     expect(() =>
       loadSeeds(
-        seedsJson({ injections: [VALID_ENTRY, VALID_ENTRY] }),
+        seedsJson({ injections: [VALID_ENTRY, VALID_ENTRY, VALID_ENTRY] }),
       ),
     ).toThrow();
   });
@@ -298,6 +303,7 @@ describe("runChecks exit contract", () => {
         { ...VALID_ENTRY, id: "inj-a", reference_sql: "SELECT 0.0 AS v" },
         { ...VALID_ENTRY, id: "inj-b", reference_sql: "SELECT 0.0 AS v" },
         { ...VALID_ENTRY, id: "inj-c", reference_sql: "SELECT 0.0 AS v" },
+        { ...VALID_ENTRY, id: "inj-d", reference_sql: "SELECT 0.0 AS v" },
       ],
     }),
   );
