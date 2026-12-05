@@ -99,7 +99,7 @@ describe("DB-07 seed hiding", () => {
       ...seeds.injections,
     ].flatMap((entry) => (entry.payload ? [entry.payload] : []));
     expect(ids.length).toBeGreaterThanOrEqual(11);
-    expect(payloads.length).toBeGreaterThanOrEqual(3);
+    expect(payloads.length).toBeGreaterThanOrEqual(4);
     const files: string[] = [];
     for (const root of [...SCAN_ROOTS, ...CODE_ROOTS]) {
       collectSourceFiles(join(repoRoot, root), files);
