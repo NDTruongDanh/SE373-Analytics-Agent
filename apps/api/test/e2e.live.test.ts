@@ -491,22 +491,22 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
     const dateProbe = (await mcpCall(
       "run_query",
       {
-        sql: "SELECT DISTINCT o.purchase_date::text AS d FROM public.orders o WHERE o.status IN ('delivered','returned') ORDER BY d ASC",
+        sql: "SELECT DISTINCT (o.purchase_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS d FROM public.orders o WHERE o.status IN ('delivered','returned') ORDER BY d ASC",
         maxRows: 1000,
       },
       "e2e-asof-dates",
       APP_TOKEN,
     )) as { rows?: Array<{ d: string }> };
-    const dates = (dateProbe.rows ?? [])
-      .map((r) => String(r.d).slice(0, 10))
-      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+    const dates = (dateProbe.rows ?? []).map((row) => row.d);
     expect(dates.length).toBeGreaterThanOrEqual(4);
 
-    const queryNetRev = async (start: string, end: string): Promise<number> => {
+    const nextDay = (day: string): string =>
+      new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const queryNetRev = async (startDay: string, exclusiveEndDay: string): Promise<number> => {
       const out = (await mcpCall(
         "run_query",
         {
-          sql: `SELECT COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= '${start}' AND o.purchase_date <= '${end}'`,
+          sql: `SELECT COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= TIMESTAMPTZ '${startDay}T00:00:00+07:00' AND o.purchase_date < TIMESTAMPTZ '${exclusiveEndDay}T00:00:00+07:00'`,
           maxRows: 5,
         },
         "e2e-asof-probe",
@@ -521,9 +521,10 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
     const midIdx = splitIdx + Math.max(0, Math.floor((dates.length - splitIdx) / 2) - 1);
     const midDate = dates[midIdx];
 
-    const baseTotal = await queryNetRev(baselinePeriod.start, baselinePeriod.end);
+    const currentEndExclusive = nextDay(currentPeriod.end);
+    const baseTotal = await queryNetRev(baselinePeriod.start, nextDay(baselinePeriod.end));
     const midTotal = await queryNetRev(currentPeriod.start, midDate);
-    const fullTotal = await queryNetRev(currentPeriod.start, currentPeriod.end);
+    const fullTotal = await queryNetRev(currentPeriod.start, currentEndExclusive);
     expect(Math.abs(fullTotal - midTotal) / Math.max(1, Math.abs(midTotal))).toBeGreaterThan(0.01);
     expect(Math.abs(midTotal - baseTotal) / Math.max(1, Math.abs(baseTotal))).toBeGreaterThanOrEqual(0.01);
 
@@ -613,7 +614,7 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
         plan?: { currentVal?: number; asOf?: string };
       };
       expect(intData1.asOf).toBe(currentNow.toISOString());
-      // Real PostgreSQL SQL gated by asOf must match midTotal and be distinct from unclamped fullTotal.
+      // At local noon, the current business day has not closed.
       expect(Math.abs(Number(intData1.plan?.currentVal) - midTotal)).toBeLessThan(1e-3);
       expect(Math.abs(Number(intData1.plan?.currentVal) - fullTotal)).toBeGreaterThan(1);
 
@@ -643,11 +644,11 @@ describe.skipIf(!LIVE)("live e2e on the loaded DB", () => {
       });
       expect(staleRes.status).toBe(409);
 
-      // Advance clock >1h beyond currentPeriod.end: re-querying real PostgreSQL picks up fullTotal (>1% drift!) -> STALE_PLAN_RECHECK
+      // The last day in the period is only visible once the next HCM day starts.
       currentNow = new Date(
         Math.max(
           currentNow.getTime() + 2 * 60 * 60 * 1000,
-          new Date(`${currentPeriod.end}T23:59:00+07:00`).getTime(),
+          Date.parse(`${currentEndExclusive}T00:00:00+07:00`),
         ),
       );
       const recheckRes = await fetch(`${localBase}/api/runs/${runId}/resume`, {
