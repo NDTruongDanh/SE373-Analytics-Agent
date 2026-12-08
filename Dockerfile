@@ -17,7 +17,8 @@ ENV PATH="${PNPM_HOME}:${PATH}"
 
 # Pin the package manager from package.json so the lockfile resolves exactly
 # as it does on the host (`packageManager: pnpm@11.25.0`).
-RUN npm install --global pnpm@11.25.0
+RUN npm install --global pnpm@11.25.0 \
+ && pnpm --version
 
 WORKDIR /app
 
@@ -30,14 +31,17 @@ COPY packages/agent/package.json packages/agent/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/data/package.json packages/data/
 COPY packages/mcp-server/package.json packages/mcp-server/
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile \
+ && test -d node_modules
 
 # Build layer: compiled dist for every package, then the Vite bundle.
 # `--force` ignores any incremental state that may have entered the context
 # while dist/ was excluded; every reference must emit inside the image.
 COPY . .
 RUN pnpm exec tsc -b --force \
- && pnpm --filter @shared/web build
+ && pnpm --filter @shared/web build \
+ && test -f apps/api/dist/index.js \
+ && test -f apps/web/dist/site/index.html
 
 # --- Runtime: API + MCP gateway -------------------------------------------
 FROM node:24-bookworm-slim AS app

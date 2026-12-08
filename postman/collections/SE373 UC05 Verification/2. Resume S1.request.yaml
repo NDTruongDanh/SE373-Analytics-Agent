@@ -1,0 +1,19 @@
+$kind: http-request
+url: "{{apiBaseUrl}}/api/runs/{{runId}}/resume"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: "{\r
+
+    \  \"checkpointId\": \"{{checkpointId}}\",\r
+
+    \  \"value\": {\r
+
+    \    \"action\": \"approve\"\r
+
+    \  }\r
+
+    }"
+order: 2000

@@ -1,0 +1,13 @@
+$kind: http-request
+url: "{{apiBaseUrl}}/api/ask"
+method: POST
+headers:
+  Content-Type: application/json
+body:
+  type: json
+  content: |
+    {
+      "question": "Vì sao doanh thu thuần tháng 9/2026 giảm so với tháng 8/2026?",
+      "approvalMode": "default"
+    }
+order: 1000
