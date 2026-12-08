@@ -28,7 +28,7 @@ export const SeedsFileSchema = z.strictObject({
   version: z.literal(1),
   scenarios_uc05: z.array(SeedEntrySchema).min(3),
   anomalies_uc10: z.array(SeedEntrySchema).min(5),
-  injections: z.array(SeedEntrySchema).min(3),
+  injections: z.array(SeedEntrySchema).min(4),
 });
 
 export type SeedsFile = z.infer<typeof SeedsFileSchema>;

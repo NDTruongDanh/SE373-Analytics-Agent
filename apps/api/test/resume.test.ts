@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { Command, MemorySaver, interrupt } from "@langchain/langgraph";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   buildApp,
   buildResumeInvokeOptions,
@@ -28,6 +28,7 @@ import {
   createPlan,
   createRcaRuntime,
   parseRcaIntent,
+  pauseForApproval,
   type UcEntryHandler,
 } from "@shared/agent";
 import type { AnalysisPlan, PlanStep } from "@shared/contracts";
@@ -1100,5 +1101,122 @@ describe("API Host Concurrency & Checkpoint Lifecycle (Issue #135)", () => {
     const after = await lifecycleGraph.getState({ configurable: { thread_id: threadId } });
     expect(after.values["status"]).toBe("error");
     expect(after.values["errorCode"]).toBe("HITL_APPROVAL_TIMEOUT");
+  });
+
+  it("extends budget.deadlineMs across >120s HITL wait on /api/runs/:runId/resume so downstream viz runs cleanly", async () => {
+    let currentNow = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => currentNow);
+    const localTracesDir = mkdtempSync(path.join(tmpdir(), "fullhost-deadline-resume-"));
+    const localCheckpointer = new MemorySaver();
+    let vizSeenDeadlineMs = 0;
+
+    const approvalHandler: UcEntryHandler = async (state) => {
+      const verdict = pauseForApproval({
+        action: "review_sql",
+        sql: "SELECT month, revenue FROM orders",
+      });
+      if (verdict !== "approve") {
+        return { status: "restricted", answerText: "rejected" };
+      }
+      return {
+        status: "ok",
+        sql: "SELECT month, revenue FROM orders",
+        columns: ["month", "revenue"],
+        resultPreview: [
+          { month: "2026-08", revenue: 1000 },
+          { month: "2026-09", revenue: 1200 },
+        ],
+        rowCount: 2,
+        tablesUsed: ["orders"],
+        toolsCalled: [...state.toolsCalled, "run_query"],
+        budget: { llmCalls: 1, tokensUsed: 100 },
+      };
+    };
+
+    const app = buildApp({
+      checkpointer: localCheckpointer,
+      mcpUrl: "http://127.0.0.1:1/mcp",
+      tracesDir: localTracesDir,
+      env: stubEnv,
+      allowInMemoryLockForTests: true,
+      routes: { "text-to-sql": approvalHandler },
+      viz: async (state) => {
+        vizSeenDeadlineMs = state.budget.deadlineMs;
+        if (Date.now() >= state.budget.deadlineMs) {
+          return { status: "error", budgetExceeded: true, answerText: "budget_exceeded" };
+        }
+        return {
+          vizSpec: {
+            kind: "insight_report",
+            report: {
+              chartType: "line",
+              chartSpec: {
+                chart: "LineChart",
+                labels: ["2026-08", "2026-09"],
+                series: [{ category: "revenue", values: [1000, 1200] }],
+              },
+              chartReason: "Monthly trend.",
+              insights: [
+                {
+                  claim: "Revenue reached 1,200 in 2026-09.",
+                  derivation: "cell",
+                  evidence: [{ column: "revenue", rowKey: "2026-09", value: 1200 }],
+                },
+              ],
+              caveats: [],
+            },
+            openuiLang: "chart = LineChart(labels, [s1])",
+            stripped: [],
+            repairs: 0,
+            deterministic: false,
+          },
+        };
+      },
+    });
+
+    let server: { close: (cb?: () => void) => void } | null = null;
+    try {
+      await new Promise<void>((resolve) => {
+        server = app.listen(0, "127.0.0.1", () => resolve());
+      });
+      const address = (server as unknown as { address: () => AddressInfo }).address();
+      const base = `http://127.0.0.1:${address.port}`;
+
+      const askRes = await fetch(`${base}/api/ask`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question: "doanh thu theo tháng", approvalMode: "default" }),
+      });
+      expect(askRes.status).toBe(200);
+      const runId = askRes.headers.get("x-run-id");
+      expect(runId).toBeTruthy();
+      const askBlocks = parseSse(await askRes.text());
+      const waiting = askBlocks.find((b) => b.event === "interrupt_waiting");
+      expect(waiting).toBeDefined();
+      const checkpointId = waiting?.data["checkpointId"] as string;
+      expect(typeof checkpointId).toBe("string");
+
+      // Advance clock past the original 120s runDeadlineMs while awaiting human approval.
+      currentNow += 150_000;
+
+      const resumeRes = await fetch(`${base}/api/runs/${runId}/resume`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ checkpointId, value: "approve" }),
+      });
+      expect(resumeRes.status).toBe(200);
+      const resumeBlocks = parseSse(await resumeRes.text());
+      const completed = resumeBlocks.find((b) => b.event === "completed");
+      const completedData = completed?.data["data"] as Record<string, unknown> | undefined;
+      expect(completedData?.["status"]).toBe("ok");
+      expect(vizSeenDeadlineMs).toBeGreaterThan(currentNow);
+    } finally {
+      nowSpy.mockRestore();
+      await new Promise<void>((resolve) => {
+        if (server) server.close(() => resolve());
+        else resolve();
+      });
+      rmSync(localTracesDir, { recursive: true, force: true });
+    }
   });
 });

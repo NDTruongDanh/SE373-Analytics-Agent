@@ -499,7 +499,28 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
     });
   }
 
+  async function handleCancelViz() {
+    if (!state.runId || state.vizPhase !== "creating") return;
+    dispatch({ type: "viz_cancelling" });
+    try {
+      await fetch(`/api/runs/${encodeURIComponent(state.runId)}/cancel-viz`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+    } catch {
+      // Stream close/abort handles recovery if the cancel request itself fails.
+    }
+  }
+
   function handleStop() {
+    if (state.vizPhase === "creating") {
+      void handleCancelViz();
+      return;
+    }
+    if (state.vizPhase === "cancelling") {
+      return;
+    }
     if (!controller.current) return;
     controller.current.abort();
     controller.current = null;
@@ -634,6 +655,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
             onChooseClarification={choose}
             onResumePlan={resumePlan}
             onResumeApproval={resumeApproval}
+            onCancelViz={handleCancelViz}
             onResendPrompt={(prompt) => submitQuestion(prompt)}
             onSelectFollowUp={(prompt) => submitQuestion(prompt)}
             onRetryLast={handleRetryLast}
@@ -645,6 +667,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
             onChange={setQuestion}
             onSubmit={() => submitQuestion(question)}
             onStop={handleStop}
+            vizPhase={state.vizPhase}
             approvalMode={approvalMode}
             onApprovalModeChange={setApprovalMode}
             threadId={activeThreadId}

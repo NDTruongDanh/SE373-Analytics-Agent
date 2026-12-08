@@ -22,3 +22,4 @@ export {
 } from "./answer/synthesize.js";
 export { escapeUntrustedText, serializeUntrusted } from "./untrusted.js";
 export { getApprovalMode, pauseForApproval } from "./hitl.js";
+export { createVizCancelledError } from "./subgraphs/uc03/viz.js";

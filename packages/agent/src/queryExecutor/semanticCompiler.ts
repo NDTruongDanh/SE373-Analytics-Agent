@@ -1,35 +1,40 @@
 import { z } from "zod";
 import type { SchemaCatalog } from "@shared/contracts";
 
-export const UNGOVERNED_QUERY_CAVEAT =
-  "Query is exploratory / ungoverned-SQL (fallback: authored directly by LLM rather than compiled deterministically from governed semantic metric definitions).";
-
-export const SemanticQueryFilterSchema = z.object({
+export const GovernedQueryFilterSchema = z.object({
   field: z.string().min(1),
   operator: z.string().default("="),
   value: z.unknown(),
 });
 
-export type SemanticQueryFilter = z.infer<typeof SemanticQueryFilterSchema>;
+export type GovernedQueryFilter = z.infer<typeof GovernedQueryFilterSchema>;
 
-export const SemanticQueryOrderBySchema = z.object({
+export const GovernedQueryOrderBySchema = z.object({
   field: z.string().min(1),
   direction: z.enum(["ASC", "DESC"]).default("ASC"),
 });
 
-export type SemanticQueryOrderBy = z.infer<typeof SemanticQueryOrderBySchema>;
+export type GovernedQueryOrderBy = z.infer<typeof GovernedQueryOrderBySchema>;
 
-export const SemanticQuerySchema = z.object({
+export const GovernedQuerySchema = z.object({
   metrics: z.array(z.string()).min(1),
   dimensions: z.array(z.string()).default([]),
-  filters: z.array(SemanticQueryFilterSchema).default([]),
+  filters: z.array(GovernedQueryFilterSchema).default([]),
   timeRange: z.string().nullable().optional(),
   grain: z.string().nullable().optional(),
-  orderBy: z.array(SemanticQueryOrderBySchema).optional(),
+  orderBy: z.array(GovernedQueryOrderBySchema).optional(),
   limit: z.number().int().positive().optional(),
 });
 
-export type SemanticQuery = z.infer<typeof SemanticQuerySchema>;
+export type GovernedQuery = z.infer<typeof GovernedQuerySchema>;
+
+export interface GovernedIntentLike {
+  metric: string | null;
+  dimensions: string[];
+  filters: Array<{ field: string; operator: string; value: unknown }>;
+  timeRange: string | null;
+  requestedMetrics?: string[];
+}
 
 interface MetricDefinition {
   metricName: string;
@@ -348,7 +353,7 @@ function escapeLiteral(value: unknown): string {
   return `'${str}'`;
 }
 
-function formatFilterPredicate(filter: SemanticQueryFilter): string {
+function formatFilterPredicate(filter: GovernedQueryFilter): string {
   const ref = resolveColumnReference(filter.field);
   const op = filter.operator.toUpperCase().trim();
   if (op === "IN" || op === "NOT IN") {
@@ -362,7 +367,7 @@ function formatFilterPredicate(filter: SemanticQueryFilter): string {
 }
 
 export function isGovernedQuery(
-  query: SemanticQuery,
+  query: GovernedQuery,
   catalog?: SchemaCatalog,
 ): boolean {
   if (!query.metrics || query.metrics.length === 0) return false;
@@ -387,16 +392,114 @@ export function isGovernedQuery(
   return true;
 }
 
-export interface CompiledSemanticResult {
+const ISO_DATE_RANGE_RE = /^(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})$/;
+const SQL_TIME_PREDICATE_RE =
+  /(>=|<=|<>|!=|=|<|>|\bBETWEEN\b|\bINTERVAL\b|\bCURRENT_DATE\b|\bNOW\s*\()/i;
+
+function isKnownFieldReference(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const parts = trimmed.split(".");
+  if (parts.length === 2) {
+    const table = parts[0]!.toLowerCase();
+    const col = parts[1]!.toLowerCase();
+    return Boolean(TABLE_ALIASES[table]) && /^[a-z_][a-z0-9_]*$/.test(col);
+  }
+  if (parts.length === 1) {
+    return Boolean(COLUMN_TO_TABLE[trimmed.toLowerCase()]);
+  }
+  return false;
+}
+
+function normalizeIntentTimeRange(raw: string | null): { ok: true; value?: string } | { ok: false } {
+  const trimmed = raw?.trim();
+  if (!trimmed) return { ok: true };
+  const isoMatch = ISO_DATE_RANGE_RE.exec(trimmed);
+  if (isoMatch) {
+    return {
+      ok: true,
+      value: `o.purchase_date >= DATE '${isoMatch[1]}' AND o.purchase_date < DATE '${isoMatch[2]}'`,
+    };
+  }
+  if (SQL_TIME_PREDICATE_RE.test(trimmed)) {
+    return { ok: true, value: trimmed };
+  }
+  return { ok: false };
+}
+
+export function buildGovernedQueryFromIntent(
+  intent: GovernedIntentLike,
+  candidateTables?: readonly string[],
+): GovernedQuery | undefined {
+  const rawMetrics = [
+    ...(intent.metric ? [intent.metric] : []),
+    ...(intent.requestedMetrics ?? []),
+  ]
+    .map((m) => m.trim())
+    .filter((m) => m.length > 0);
+  if (rawMetrics.length === 0) return undefined;
+
+  const metrics: string[] = [];
+  const seenMetrics = new Set<string>();
+  for (const raw of rawMetrics) {
+    const norm = normalizeMetricName(raw);
+    if (!norm) return undefined;
+    if (!seenMetrics.has(norm)) {
+      seenMetrics.add(norm);
+      metrics.push(norm);
+    }
+  }
+
+  const timeRangeResult = normalizeIntentTimeRange(intent.timeRange);
+  if (!timeRangeResult.ok) return undefined;
+
+  for (const dim of intent.dimensions) {
+    if (!isKnownFieldReference(dim)) return undefined;
+  }
+  for (const filter of intent.filters) {
+    if (!isKnownFieldReference(filter.field)) return undefined;
+  }
+
+  const candidate: GovernedQuery = {
+    metrics,
+    dimensions: [...intent.dimensions],
+    filters: intent.filters.map((f) => ({
+      field: f.field,
+      operator: f.operator,
+      value: f.value,
+    })),
+    ...(timeRangeResult.value ? { timeRange: timeRangeResult.value } : {}),
+  };
+
+  let compiled: CompiledGovernedResult;
+  try {
+    compiled = new GovernedQueryCompiler().compile(candidate);
+  } catch {
+    return undefined;
+  }
+
+  if (candidateTables && candidateTables.length > 0) {
+    const used = new Set(compiled.tablesUsed.map((t) => t.toLowerCase()));
+    for (const table of candidateTables) {
+      if (!used.has(table.toLowerCase())) {
+        return undefined;
+      }
+    }
+  }
+
+  return candidate;
+}
+
+export interface CompiledGovernedResult {
   sql: string;
   tablesUsed: string[];
   governed: true;
 }
 
-export class SemanticQueryCompiler {
+export class GovernedQueryCompiler {
   compile(
-    query: SemanticQuery,
-  ): CompiledSemanticResult {
+    query: GovernedQuery,
+  ): CompiledGovernedResult {
     const metricDefs: MetricDefinition[] = [];
     for (const m of query.metrics) {
       const norm = normalizeMetricName(m);

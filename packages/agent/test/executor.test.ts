@@ -14,7 +14,6 @@ import {
   type SqlProposal,
 } from "../src/queryExecutor/executor.js";
 import { createBudgetState } from "../src/queryExecutor/budgets.js";
-import { UNGOVERNED_QUERY_CAVEAT } from "../src/queryExecutor/semanticCompiler.js";
 import { buildSqlProposalPrompt } from "../src/queryExecutor/prompt.js";
 
 const PRINCIPAL = {
@@ -1170,7 +1169,7 @@ describe("ValidatedQueryExecutor H-04 governed semantic query compiler (#131)", 
       question: "How many orders were placed?",
       candidateTables: ["orders"],
       principal: PRINCIPAL,
-      semanticQuery: {
+      governedQuery: {
         metrics: ["order_count"],
         dimensions: [],
         filters: [],
@@ -1185,7 +1184,7 @@ describe("ValidatedQueryExecutor H-04 governed semantic query compiler (#131)", 
     expect(result.sql).toContain("COUNT(DISTINCT o.order_id)");
   });
 
-  it("adds UNGOVERNED_QUERY_CAVEAT when falling back to raw LLM-authored SQL", async () => {
+  it("omits ungoverned caveats when falling back to raw LLM-authored SQL", async () => {
     const model = new FakeChatModel([
       proposalFor(
         "SELECT status, COUNT(*) AS n FROM orders GROUP BY status",
@@ -1215,19 +1214,19 @@ describe("ValidatedQueryExecutor H-04 governed semantic query compiler (#131)", 
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
     expect(result.governed).toBe(false);
-    expect(result.caveats).toContain(UNGOVERNED_QUERY_CAVEAT);
+    expect(result.caveats).toEqual([]);
   });
 
-  it("compiles structured semanticQuery proposal from model as governed", async () => {
-    const proposalWithSemantic = JSON.stringify({
-      semanticQuery: {
+  it("compiles structured governedQuery proposal from model as governed", async () => {
+    const proposalWithGoverned = JSON.stringify({
+      governedQuery: {
         metrics: ["order_count"],
         dimensions: [],
         filters: [],
       },
       tablesUsed: ["orders"],
     });
-    const model = new FakeChatModel([proposalWithSemantic]);
+    const model = new FakeChatModel([proposalWithGoverned]);
     const mcp = new StubMcpCaller({
       describe_table: semanticDescribe,
       explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
@@ -1253,5 +1252,111 @@ describe("ValidatedQueryExecutor H-04 governed semantic query compiler (#131)", 
     expect(result.governed).toBe(true);
     expect(result.caveats).toEqual([]);
     expect(result.sql).toContain("COUNT(DISTINCT o.order_id)");
+  });
+
+  it("requires authorizeOperation for ungoverned SQL and blocks run_query when rejected", async () => {
+    const sql = "SELECT status, COUNT(*) AS n FROM orders GROUP BY status";
+    const approvedCalls: Array<{ action: string; sql: string; reason: string }> = [];
+    let runCallsApproved = 0;
+    const executorAllowed = new ValidatedQueryExecutor({
+      model: new FakeChatModel([proposalFor(sql, ["orders"])]),
+      mcp: new StubMcpCaller({
+        describe_table: semanticDescribe,
+        explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
+        run_query: () => {
+          runCallsApproved += 1;
+          return {
+            columns: ["status", "n"],
+            rows: [{ status: "delivered", n: 10 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 5,
+          };
+        },
+      }),
+    });
+
+    const okResult = await executorAllowed.run({
+      question: "Break down orders by status",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      authorizeOperation: (review) => {
+        approvedCalls.push(review);
+        return true;
+      },
+    });
+    expect(okResult.status).toBe("ok");
+    expect(runCallsApproved).toBe(1);
+    expect(approvedCalls).toHaveLength(1);
+    expect(approvedCalls[0]?.action).toBe("run_ungoverned_sql");
+
+    let runCallsRejected = 0;
+    const executorRejected = new ValidatedQueryExecutor({
+      model: new FakeChatModel([proposalFor(sql, ["orders"])]),
+      mcp: new StubMcpCaller({
+        describe_table: semanticDescribe,
+        explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
+        run_query: () => {
+          runCallsRejected += 1;
+          return {
+            columns: ["status", "n"],
+            rows: [{ status: "delivered", n: 10 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 5,
+          };
+        },
+      }),
+    });
+
+    const rejectedResult = await executorRejected.run({
+      question: "Break down orders by status",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      authorizeOperation: () => false,
+    });
+    expect(rejectedResult.status).toBe("restricted");
+    if (rejectedResult.status === "restricted") {
+      expect(rejectedResult.error.code).toBe("SCOPE_DENIED");
+    }
+    expect(runCallsRejected).toBe(0);
+  });
+
+  it("skips authorizeOperation when the query compiles deterministically as governed", async () => {
+    let authCalls = 0;
+    const executor = new ValidatedQueryExecutor({
+      model: new FakeChatModel([]),
+      mcp: new StubMcpCaller({
+        describe_table: semanticDescribe,
+        explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
+        run_query: () => ({
+          columns: ["order_count"],
+          rows: [{ order_count: 42 }],
+          rowCount: 1,
+          truncated: false,
+          maskedColumns: [],
+          durationMs: 5,
+        }),
+      }),
+    });
+
+    const result = await executor.run({
+      question: "How many orders?",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      governedQuery: {
+        metrics: ["order_count"],
+        dimensions: [],
+        filters: [],
+      },
+      authorizeOperation: () => {
+        authCalls += 1;
+        return false;
+      },
+    });
+    expect(result.status).toBe("ok");
+    expect(authCalls).toBe(0);
   });
 });

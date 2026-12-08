@@ -1,7 +1,11 @@
 // UC-03 VIZ seam tests: deterministic path, live path, repairs, fallback.
 import { describe, expect, it } from "vitest";
-import type { AgentState, RootRuntime } from "../src/state.js";
-import { createUc03Viz, type Uc03VizSpec } from "../src/subgraphs/uc03/viz.js";
+import type { AgentState, AgentStreamEvent, RootRuntime } from "../src/state.js";
+import {
+  createUc03Viz,
+  createVizCancelledError,
+  type Uc03VizSpec,
+} from "../src/subgraphs/uc03/viz.js";
 import {
   buildInsightPrompt,
   VizDraftSchema,
@@ -637,5 +641,231 @@ describe("UC-03 VIZ seam", () => {
     const cavSpec = cavOut.vizSpec as Uc03VizSpec;
     expect(cavSpec.narrativeDowngraded).toBe(true);
     expect(cavSpec.report.insights).toEqual([]);
+  });
+
+  it("classifies TimeoutError and AbortError accurately and falls back to a raw data table instead of a chart", async () => {
+    const timeoutModel: VizModelLike = {
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          const err = new Error("Model stream stalled: no tokens for 30000ms");
+          err.name = "TimeoutError";
+          throw err;
+        },
+      }),
+    };
+    const { rt } = harness();
+    const timeoutOut = await createUc03Viz({ model: timeoutModel })(
+      stateOf({
+        status: "ok",
+        ...BAR_BUFFER,
+        resultPreview: BAR_BUFFER.rows,
+        budget: {
+          llmCalls: 0,
+          tokensUsed: 0,
+          maxLlmCalls: 20,
+          maxTokens: 60000,
+          deadlineMs: Date.now() + 60_000,
+        },
+      }),
+      rt,
+    );
+    const timeoutSpec = timeoutOut.vizSpec as Uc03VizSpec;
+    expect(timeoutSpec.repairs).toBe(0);
+    expect(timeoutSpec.report.chartType).toBe("table");
+    expect(timeoutSpec.report.chartSpec.chart).toBe("Table");
+    expect(timeoutSpec.report.caveats.join(" ")).toBe(
+      "Insight synthesis timed out; showing the result table instead.",
+    );
+
+    const abortModel: VizModelLike = {
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          const err = new Error("Request aborted");
+          err.name = "AbortError";
+          throw err;
+        },
+      }),
+    };
+    const { rt: rtAbort } = harness();
+    const abortOut = await createUc03Viz({ model: abortModel })(
+      stateOf({
+        status: "ok",
+        ...BAR_BUFFER,
+        resultPreview: BAR_BUFFER.rows,
+        budget: {
+          llmCalls: 0,
+          tokensUsed: 0,
+          maxLlmCalls: 20,
+          maxTokens: 60000,
+          deadlineMs: Date.now() + 60_000,
+        },
+      }),
+      rtAbort,
+    );
+    const abortSpec = abortOut.vizSpec as Uc03VizSpec;
+    expect(abortSpec.repairs).toBe(0);
+    expect(abortSpec.report.chartType).toBe("table");
+    expect(abortSpec.report.chartSpec.chart).toBe("Table");
+    expect(abortSpec.report.caveats.join(" ")).toBe(
+      "Insight synthesis was aborted; showing the result table instead.",
+    );
+  });
+
+  it("runs Phase 2 viz without wall-clock deadline timeout while still enforcing maxLlmCalls", async () => {
+    const expiredDeadline = Date.now() - 60_000;
+    const { seen, rt } = harness();
+    const out = await createUc03Viz({ model: scriptedModel([barDraft()], seen) })(
+      stateOf({
+        status: "ok",
+        ...BAR_BUFFER,
+        resultPreview: BAR_BUFFER.rows,
+        budget: {
+          llmCalls: 0,
+          tokensUsed: 0,
+          maxLlmCalls: 20,
+          maxTokens: 60000,
+          deadlineMs: expiredDeadline,
+        },
+      }),
+      rt,
+    );
+    expect(out.budgetExceeded).toBeUndefined();
+    const spec = out.vizSpec as Uc03VizSpec;
+    expect(spec.report.chartType).toBe("bar");
+    expect(spec.report.insights).toHaveLength(1);
+  });
+
+  it("emits viz_phase starting and cancels in-flight viz_draft via vizSignal to show the raw data table", async () => {
+    const controller = new AbortController();
+    const streamEvents: AgentStreamEvent[] = [];
+    const hangingStreamModel: VizModelLike = {
+      withStructuredOutput: () => {
+        throw new Error("should use stream");
+      },
+      invoke: async () => ({ content: "" }),
+      stream: (_prompt: string, cfg?: { signal?: AbortSignal }) =>
+        ({
+          async *[Symbol.asyncIterator]() {
+            queueMicrotask(() => controller.abort(createVizCancelledError()));
+            await new Promise<void>((_resolve, reject) => {
+              cfg?.signal?.addEventListener("abort", () => {
+                const err = new Error("Aborted");
+                err.name = "AbortError";
+                reject(err);
+              });
+            });
+            yield { content: "" };
+          },
+        }) as AsyncIterable<unknown>,
+    };
+    const { rt } = harness();
+    const rtWithSignal = {
+      ...rt,
+      vizSignal: controller.signal,
+      stream: (ev: AgentStreamEvent) => {
+        streamEvents.push(ev);
+      },
+    } as unknown as RootRuntime;
+
+    const out = await createUc03Viz({ model: hangingStreamModel })(
+      stateOf({
+        question: "Doanh thu theo khu vực?",
+        status: "ok",
+        ...BAR_BUFFER,
+        resultPreview: BAR_BUFFER.rows,
+      }),
+      rtWithSignal,
+    );
+
+    expect(streamEvents).toContainEqual({
+      type: "viz_phase",
+      node: "viz",
+      data: { phase: "starting" },
+    });
+    const spec = out.vizSpec as Uc03VizSpec;
+    expect(spec.cancelledByUser).toBe(true);
+    expect(spec.repairs).toBe(0);
+    expect(spec.report.chartType).toBe("table");
+    expect(spec.report.chartSpec.chart).toBe("Table");
+    expect(spec.report.insights).toEqual([]);
+    expect(spec.report.caveats.join(" ")).toContain("Đã dừng tạo biểu đồ");
+  });
+
+  it("reports unexpected synthesis errors and genuine 2-repair chart validation failures as raw tables", async () => {
+    const crashModel: VizModelLike = {
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          throw new Error("socket hang up");
+        },
+      }),
+    };
+    const { rt } = harness();
+    const crashOut = await createUc03Viz({ model: crashModel })(
+      stateOf({ status: "ok", ...BAR_BUFFER, resultPreview: BAR_BUFFER.rows }),
+      rt,
+    );
+    const crashSpec = crashOut.vizSpec as Uc03VizSpec;
+    expect(crashSpec.repairs).toBe(0);
+    expect(crashSpec.report.chartType).toBe("table");
+    expect(crashSpec.report.chartSpec.chart).toBe("Table");
+    expect(crashSpec.report.caveats.join(" ")).toBe(
+      "Insight synthesis failed unexpectedly; showing the result table instead.",
+    );
+
+    // Mismatched chartSpec.series values trigger chart validation repairs (3 attempts -> 2 repairs)
+    const badBarDraft = {
+      chartType: "bar",
+      chartSpec: {
+        chart: "BarChart",
+        labels: ["Nam", "Trung", "Bac"],
+        series: [{ category: "revenue", values: [999, 999, 999] }],
+        variant: "grouped",
+      },
+      chartReason: "Mismatched values.",
+      insights: [],
+      caveats: [],
+    };
+    const { seen: seenBar, rt: rtBar } = harness();
+    const barFailOut = await createUc03Viz({
+      model: scriptedModel([badBarDraft, badBarDraft, badBarDraft], seenBar),
+    })(stateOf({ status: "ok", ...BAR_BUFFER, resultPreview: BAR_BUFFER.rows }), rtBar);
+    const barFailSpec = barFailOut.vizSpec as Uc03VizSpec;
+    expect(barFailSpec.repairs).toBe(2);
+    expect(barFailSpec.report.chartType).toBe("table");
+    expect(barFailSpec.report.chartSpec.chart).toBe("Table");
+    expect(barFailSpec.report.caveats.join(" ")).toBe(
+      "Draft validation failed after 2 chart repairs; showing the result table instead.",
+    );
+
+    const tableBuffer = {
+      columns: ["region", "product", "revenue"],
+      rows: [
+        { region: "Nam", product: "Nồi cơm", revenue: 5200 },
+        { region: "Bac", product: "Áo thun", revenue: 2800 },
+      ],
+    };
+    const badTableDraft = {
+      chartType: "table",
+      chartSpec: {
+        chart: "Table",
+        columns: [
+          { label: "region", data: ["Wrong", "Row"] },
+          { label: "revenue", data: [1, 2] },
+        ],
+      },
+      chartReason: "Mismatched table.",
+      insights: [],
+      caveats: [],
+    };
+    const { seen: seenTable, rt: rtTable } = harness();
+    const tableFailOut = await createUc03Viz({
+      model: scriptedModel([badTableDraft, badTableDraft, badTableDraft], seenTable),
+    })(stateOf({ status: "ok", ...tableBuffer, resultPreview: tableBuffer.rows }), rtTable);
+    const tableFailSpec = tableFailOut.vizSpec as Uc03VizSpec;
+    expect(tableFailSpec.repairs).toBe(2);
+    expect(tableFailSpec.report.chartType).toBe("table");
+    expect(tableFailSpec.report.caveats.join(" ")).toBe(
+      "Draft validation failed after 2 chart repairs; showing the result table instead.",
+    );
   });
 });

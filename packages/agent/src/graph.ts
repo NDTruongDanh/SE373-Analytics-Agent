@@ -26,7 +26,12 @@ import { createRcaRuntime } from "./subgraphs/rootCauseAnalysis.js";
 import { createAnswerSynthesizer } from "./answer/synthesize.js";
 import { RCA_ROUTE, TEXT_TO_SQL_ROUTE, type Route } from "./constants.js";
 import { routeQuestion } from "./router.js";
-import { formatBudgetTripTemplate, type BudgetTripReason } from "./budgetTemplate.js";
+import {
+  formatBudgetTripTemplate,
+  isResumingConfig,
+  resolveResumedDeadlineMs,
+  type BudgetTripReason,
+} from "./budgetTemplate.js";
 import { finalizeTurnMemory } from "./multiTurn.js";
 
 export interface RootGraphDeps {
@@ -38,6 +43,7 @@ export interface RootGraphDeps {
   synthesize?: SynthesizeFn;
   emitSpan?: SpanEmitter;
   onStream?: StreamEmitter;
+  vizSignal?: AbortSignal;
   textToSql?: TextToSqlRuntimeDeps;
 }
 
@@ -61,12 +67,43 @@ export function buildRootGraph(deps: RootGraphDeps = {}) {
     return async (
       state: AgentState,
       config: RootRuntime["config"],
-    ): Promise<AgentUpdate> =>
-      fn(state, {
+    ): Promise<AgentUpdate> => {
+      const startedAtMs = Date.now();
+      const update = await fn(state, {
         emit,
         config,
         ...(deps.onStream ? { stream: deps.onStream } : {}),
+        ...(deps.vizSignal ? { vizSignal: deps.vizSignal } : {}),
       });
+      const budgetUpdate =
+        update.budget && typeof update.budget === "object" && !("__overwrite__" in update.budget)
+          ? update.budget
+          : undefined;
+      const hasBudgetOverwrite =
+        Boolean(update.budget && typeof update.budget === "object" && "__overwrite__" in update.budget);
+      if (
+        isResumingConfig(config) &&
+        state.budget.deadlineMs > 0 &&
+        !hasBudgetOverwrite &&
+        budgetUpdate?.deadlineMs === undefined
+      ) {
+        const deadlineMs = await resolveResumedDeadlineMs(
+          state.budget.deadlineMs,
+          config,
+          startedAtMs,
+        );
+        if (deadlineMs !== state.budget.deadlineMs) {
+          return {
+            ...update,
+            budget: {
+              ...budgetUpdate,
+              deadlineMs,
+            },
+          };
+        }
+      }
+      return update;
+    };
   };
 
   const graph = new StateGraph(AgentStateSchema)
@@ -200,14 +237,15 @@ export function buildRootGraph(deps: RootGraphDeps = {}) {
     )
     .addEdge("textToSqlEntry", "statusCheck")
     .addEdge("rcaEntry", "statusCheck")
-    .addConditionalEdges("statusCheck", (state: AgentState) =>
+    .addEdge("statusCheck", "answer")
+    .addConditionalEdges("answer", (state: AgentState) =>
       (state.status === "ok" || state.status === "no_data") &&
+      !state.budgetExceeded &&
       state.intent.queryMode !== "definition_lookup"
         ? "vizSeam"
-        : "answer",
+        : END,
     )
-    .addEdge("vizSeam", "answer")
-    .addEdge("answer", END)
+    .addEdge("vizSeam", END)
     .compile({ checkpointer: deps.checkpointer ?? new MemorySaver() });
 
   return graph;

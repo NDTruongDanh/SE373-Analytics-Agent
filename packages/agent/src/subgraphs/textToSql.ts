@@ -37,6 +37,7 @@ import {
   type ExecutorRunInput,
   type McpToolCaller,
 } from "../queryExecutor/executor.js";
+import { buildGovernedQueryFromIntent } from "../queryExecutor/index.js";
 import { setTransientQueryBuffer } from "../queryExecutor/transientBuffer.js";
 import {
   callMcpTool,
@@ -47,10 +48,13 @@ import {
 import { loadSkill } from "../skills/loader.js";
 import {
   classifyTableClarificationValue,
+  getApprovalMode,
   isClarificationOption,
   isGraphInterrupt,
+  pauseForApproval,
   pauseForClarification,
   requestClarification,
+  resolveResumedDeadlineMs,
 } from "../hitl.js";
 import {
   IntentSchema,
@@ -557,6 +561,20 @@ function isTimeoutResumeInScratchpad(rt: RootRuntime): boolean {
   return Array.isArray(scratch.resume) && scratch.resume.some(isTimeoutResumeValue);
 }
 
+function isApprovedVerdict(verdict: unknown): boolean {
+  if (typeof verdict === "string") {
+    const norm = verdict.trim().toLowerCase();
+    return norm === "approve" || norm === "approved" || norm === "yes";
+  }
+  if (typeof verdict === "object" && verdict !== null && "action" in verdict) {
+    const action = String((verdict as { action?: unknown }).action ?? "")
+      .trim()
+      .toLowerCase();
+    return action === "approve";
+  }
+  return false;
+}
+
 type ClarificationSelectionResult =
   | { ok: true; value: string }
   | { ok: false; reason: "timeout" | "exhausted" };
@@ -564,10 +582,11 @@ type ClarificationSelectionResult =
 function clarificationSelection(
   state: AgentState,
   request: PendingClarification,
+  budget?: Pick<BudgetState, "deadlineMs">,
 ): ClarificationSelectionResult {
   for (let attempt = clarificationAttemptsOf(state); attempt < 2; attempt += 1) {
     const pending = { ...request, attempts: attempt };
-    const value = pauseForClarification(pending);
+    const value = pauseForClarification(pending, budget ? { budget } : undefined);
     if (isTimeoutResumeValue(value)) {
       return { ok: false, reason: "timeout" };
     }
@@ -657,12 +676,13 @@ function tryTableClarificationSelection(
   state: AgentState,
   request: PendingClarification,
   catalogTables: readonly CatalogTable[],
+  budget?: Pick<BudgetState, "deadlineMs">,
 ): SafeTableClarificationSelection {
   const allowedNames = catalogTables.map((t) => t.name);
   try {
     for (let attempt = clarificationAttemptsOf(state); attempt < 2; attempt += 1) {
       const pending = { ...request, attempts: attempt };
-      const rawValue = pauseForClarification(pending);
+      const rawValue = pauseForClarification(pending, budget ? { budget } : undefined);
       if (
         typeof rawValue === "object" &&
         rawValue !== null &&
@@ -1208,10 +1228,25 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     if (activeState.status === "cannot_answer" || activeState.status === "error") {
       return {};
     }
+    const resolvedDeadlineMs = await resolveResumedDeadlineMs(
+      activeState.budget.deadlineMs,
+      rt.config,
+    );
+    const budget: BudgetState = {
+      llmCalls: activeState.budget.llmCalls,
+      tokensUsed: activeState.budget.tokensUsed,
+      deadlineMs: resolvedDeadlineMs,
+      maxLlmCalls: activeState.budget.maxLlmCalls,
+      maxTokens: activeState.budget.maxTokens,
+    };
     let clarificationUpdate: AgentUpdate = {};
     let regroundAfterClarification = false;
     if (activeState.status === "needs_clarification" && activeState.pendingClarification) {
-      const selected = clarificationSelection(activeState, activeState.pendingClarification);
+      const selected = clarificationSelection(
+        activeState,
+        activeState.pendingClarification,
+        budget,
+      );
       if (!selected.ok) {
         if (selected.reason === "timeout") {
           return {
@@ -1247,7 +1282,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       };
     }
     if (ambiguousMetric) {
-      const selected = clarificationSelection(activeState, ambiguousMetric);
+      const selected = clarificationSelection(activeState, ambiguousMetric, budget);
       if (!selected.ok) {
         if (selected.reason === "timeout") {
           return {
@@ -1312,16 +1347,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         entryPreTools.push("list_tables");
       }
     }
-    const budget: BudgetState = {
-      llmCalls: activeState.budget.llmCalls,
-      tokensUsed: activeState.budget.tokensUsed,
-      deadlineMs:
-        activeState.budget.deadlineMs > 0
-          ? activeState.budget.deadlineMs
-          : Date.now() + BUDGET_LIMITS.runDeadlineMs,
-      maxLlmCalls: activeState.budget.maxLlmCalls,
-      maxTokens: activeState.budget.maxTokens,
-    };
 
     const resolveCurrent = (
       targetState: AgentState,
@@ -1596,6 +1621,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         activeState,
         clarification.pendingClarification,
         effectiveCatalogTables,
+        budget,
       );
       if (!selection.ok) {
         if (selection.reason === "timeout") {
@@ -1693,6 +1719,8 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     }
 
     const candidateTables = resolved.tables;
+    const governedRequiredTables =
+      resolved.requiredTables.length > 0 ? resolved.requiredTables : candidateTables;
     rt.emit({
       node: "describe",
       type: "node_done",
@@ -1754,8 +1782,42 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       ? (data: SseThoughtSummaryData) =>
           rt.stream?.({ type: "thought_summary", node: "propose", data })
       : undefined;
+    const approvalMode = getApprovalMode(rt.config);
+    const authorizeOperation = (review: {
+      action: string;
+      sql: string;
+      reason: string;
+    }): boolean => {
+      const verdict = pauseForApproval(review, { approvalMode, budget });
+      if (approvalMode === "yolo") {
+        rt.emit({
+          node: "answer",
+          type: "approval_decided",
+          durationMs: 0,
+          attempt: 0,
+          payload: {
+            kind: "approval",
+            action: review.action,
+            decision: "approve",
+            mode: "yolo",
+            autoApproved: true,
+            reviewer: identity.userId,
+            waitedMs: 0,
+            valueLength: "approve".length,
+          },
+        });
+        return true;
+      }
+      return isApprovedVerdict(verdict);
+    };
+    const governedQuery = buildGovernedQueryFromIntent(
+      activeState.intent,
+      governedRequiredTables,
+    );
     let result = await executor.run({
       question: activeState.question,
+      ...(governedQuery ? { governedQuery } : {}),
+      authorizeOperation,
       timeRange: activeState.intent.timeRange,
       intent: activeState.intent,
       analysisContext: {
@@ -1796,7 +1858,11 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         options,
         activeState.clarificationAttempts,
       );
-      const selected = clarificationSelection(activeState, clarification.pendingClarification);
+      const selected = clarificationSelection(
+        activeState,
+        clarification.pendingClarification,
+        budget,
+      );
       if (!selected.ok) {
         if (selected.reason === "timeout") {
           return {
@@ -1820,8 +1886,16 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       const applied = applyClarification(activeState, clarification.pendingClarification, selected.value);
       activeState = applied.state;
       clarificationUpdate = { ...clarificationUpdate, ...applied.update };
+      const postClarificationGovernedQuery = buildGovernedQueryFromIntent(
+        activeState.intent,
+        governedRequiredTables,
+      );
       result = await executor.run({
         question: activeState.question,
+        ...(postClarificationGovernedQuery
+          ? { governedQuery: postClarificationGovernedQuery }
+          : {}),
+        authorizeOperation,
         timeRange: activeState.intent.timeRange,
         intent: activeState.intent,
         analysisContext: {

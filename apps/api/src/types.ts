@@ -52,5 +52,6 @@ export interface AppContext {
   env: NodeJS.ProcessEnv;
   registry: ClientRegistry;
   runs: Map<string, StoredRun>;
+  vizAbortControllers: Map<string, AbortController>;
   acquireThreadLock: ThreadLockAcquirer;
 }

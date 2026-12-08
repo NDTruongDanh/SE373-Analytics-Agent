@@ -15,7 +15,11 @@ import {
   type ExecutorSpan,
   type McpToolCaller,
 } from "../src/queryExecutor/executor.js";
-import { createBudgetState, recordLlmCall } from "../src/queryExecutor/budgets.js";
+import {
+  budgetTripReasonFromError,
+  createBudgetState,
+  recordLlmCall,
+} from "../src/queryExecutor/budgets.js";
 import { ModelRetryError } from "../src/telemetry/retry.js";
 import { loadModelPricing } from "../src/telemetry/pricing.js";
 import {
@@ -24,6 +28,7 @@ import {
   invokeJsonWithUsage,
   invokeWithUsage,
   modelFromMessage,
+  resolveDefaultStreamIdleMs,
   type PlainJsonModelLike,
   unaccountedUsage,
   usageFromMessage,
@@ -604,6 +609,123 @@ describe("invokeJsonWithUsage", () => {
     ).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
     expect((error as Error).name).toBe("TimeoutError");
+  });
+
+  it("surfaces deadline-tagged TimeoutError when stream rejects with AbortError 1-2ms shy of budget.deadlineMs", async () => {
+    let clock = 1_000_000;
+    const budget = createBudgetState({
+      nowMs: clock,
+      maxLlmCalls: 10,
+      runDeadlineMs: 25,
+    });
+    const abortRejectingStream = (_prompt: string, cfg?: { signal?: AbortSignal }) =>
+      ({
+        async *[Symbol.asyncIterator]() {
+          await new Promise<void>((_resolve, reject) => {
+            cfg?.signal?.addEventListener("abort", () => {
+              clock = budget.deadlineMs - 2;
+              const err = new Error("Aborted");
+              err.name = "AbortError";
+              reject(err);
+            });
+          });
+          yield { content: "" };
+        },
+      }) as AsyncIterable<unknown>;
+
+    const err = await invokeJsonWithUsage(
+      { invoke: async () => ({}), stream: abortRejectingStream },
+      SqlProposalSchema,
+      "q",
+      {
+        budget,
+        idleMs: 30_000,
+        totalMs: 300_000,
+        now: () => clock,
+      },
+    ).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(Error);
+    expect(budgetTripReasonFromError(err)).toBe("deadline");
+  });
+
+  it("resolves default stream idle timeout to 90000ms and validates AGENT_MODEL_STREAM_IDLE_MS overrides", () => {
+    expect(resolveDefaultStreamIdleMs({} as NodeJS.ProcessEnv)).toBe(90_000);
+    expect(
+      resolveDefaultStreamIdleMs({ AGENT_MODEL_STREAM_IDLE_MS: "120000" } as unknown as NodeJS.ProcessEnv),
+    ).toBe(120_000);
+    expect(
+      resolveDefaultStreamIdleMs({ AGENT_MODEL_STREAM_IDLE_MS: "500000" } as unknown as NodeJS.ProcessEnv),
+    ).toBe(300_000);
+    expect(
+      resolveDefaultStreamIdleMs({ AGENT_MODEL_STREAM_IDLE_MS: "500" } as unknown as NodeJS.ProcessEnv),
+    ).toBe(90_000);
+    expect(
+      resolveDefaultStreamIdleMs({ AGENT_MODEL_STREAM_IDLE_MS: "not-a-number" } as unknown as NodeJS.ProcessEnv),
+    ).toBe(90_000);
+    expect(
+      resolveDefaultStreamIdleMs({ AGENT_MODEL_STREAM_IDLE_MS: "12.5" } as unknown as NodeJS.ProcessEnv),
+    ).toBe(90_000);
+  });
+
+  it("ignores idle, total, and deadline timers when disableTimeout is true while still aborting on signal", async () => {
+    const controller = new AbortController();
+    const budget = createBudgetState({ nowMs: 1_000, runDeadlineMs: 1 });
+    const stream = (_prompt: string, cfg?: { signal?: AbortSignal }) =>
+      ({
+        async *[Symbol.asyncIterator]() {
+          await new Promise((r) => setTimeout(r, 35));
+          if (cfg?.signal?.aborted) {
+            const err = new Error("Aborted");
+            err.name = "AbortError";
+            throw err;
+          }
+          yield { content: JSON.stringify(PARSED), usage_metadata: USAGE };
+        },
+      }) as AsyncIterable<unknown>;
+
+    const ok = await invokeJsonWithUsage(
+      { invoke: async () => ({}), stream },
+      SqlProposalSchema,
+      "q",
+      {
+        budget,
+        idleMs: 5,
+        totalMs: 10,
+        disableTimeout: true,
+        signal: controller.signal,
+      },
+    );
+    expect(ok.parsed).toEqual(PARSED);
+
+    const abortController = new AbortController();
+    const hanging = (_prompt: string, cfg?: { signal?: AbortSignal }) =>
+      ({
+        async *[Symbol.asyncIterator]() {
+          setTimeout(() => abortController.abort(new Error("user stopped")), 10);
+          await new Promise<void>((_resolve, reject) => {
+            cfg?.signal?.addEventListener("abort", () => {
+              reject(cfg.signal?.reason ?? new Error("Aborted"));
+            });
+          });
+          yield { content: "" };
+        },
+      }) as AsyncIterable<unknown>;
+
+    await expect(
+      invokeJsonWithUsage(
+        { invoke: async () => ({}), stream: hanging },
+        SqlProposalSchema,
+        "q",
+        {
+          budget,
+          idleMs: 5,
+          totalMs: 10,
+          disableTimeout: true,
+          signal: abortController.signal,
+        },
+      ),
+    ).rejects.toThrow("user stopped");
   });
 
   it("extracts JSON from prose with stray braces or earlier non-JSON fences", async () => {

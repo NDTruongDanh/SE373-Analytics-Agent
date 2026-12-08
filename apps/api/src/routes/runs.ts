@@ -3,6 +3,7 @@ import { Command } from "@langchain/langgraph";
 import {
   compactTurnCheckpoint,
   validateRcaPlanEdit,
+  createVizCancelledError,
   RCA_ROUTE,
   TEXT_TO_SQL_ROUTE,
   type AgentState,
@@ -100,8 +101,16 @@ export function createRunsRouter(ctx: AppContext): Router {
     }
 
     let emit: ReturnType<typeof createSpanEmitter> | undefined;
+    const vizAbort = new AbortController();
+    ctx.vizAbortControllers.set(runId, vizAbort);
+    const onClose = () => {
+      if (!res.writableEnded) {
+        vizAbort.abort(createVizCancelledError());
+      }
+    };
+    res.on("close", onClose);
     try {
-      const built = buildRunGraph(ctx.options, stored, runId, res);
+      const built = buildRunGraph(ctx.options, stored, runId, res, vizAbort.signal);
       emit = built.emit;
       const graph = built.graph;
       const saved = await graph.getState({ configurable: configurableForRun(stored, runId) });
@@ -216,12 +225,55 @@ export function createRunsRouter(ctx: AppContext): Router {
         });
       }
     } finally {
+      res.off("close", onClose);
+      if (ctx.vizAbortControllers.get(runId) === vizAbort) {
+        ctx.vizAbortControllers.delete(runId);
+      }
       await lock.release();
       if (res.headersSent) {
         res.end();
       }
       void flushLangSmith({ timeoutMs: LANGSMITH_FLUSH_TIMEOUT_MS });
     }
+  });
+
+  router.post("/runs/:runId/cancel-viz", (req: Request, res: Response) => {
+    const runId = req.params["runId"];
+    if (typeof runId !== "string" || runId.length === 0) {
+      res.status(404).json(dbToolError("INVALID_PARAMS", "unknown runId ''"));
+      return;
+    }
+    const stored =
+      ctx.runs.get(runId) ??
+      rehydrateRun(runId, ctx.registry, ctx.env, ctx.options.mcpUrl, ctx.tracesDir);
+    if (!stored) {
+      res.status(404).json(dbToolError("INVALID_PARAMS", `unknown runId '${runId}'`));
+      return;
+    }
+    if (!ctx.runs.has(runId)) ctx.runs.set(runId, stored);
+
+    const claimedUserId =
+      typeof req.body?.["userId"] === "string" && req.body["userId"].trim().length > 0
+        ? req.body["userId"].trim()
+        : typeof req.header("x-user-id") === "string" && req.header("x-user-id")!.trim().length > 0
+          ? req.header("x-user-id")!.trim()
+          : undefined;
+    if (claimedUserId !== undefined && claimedUserId !== stored.userId) {
+      res.status(403).json(
+        dbToolError(
+          "SCOPE_DENIED",
+          "only the user who initiated this run may cancel its visualization",
+        ),
+      );
+      return;
+    }
+
+    const controller = ctx.vizAbortControllers.get(runId);
+    const active = controller !== undefined && !controller.signal.aborted;
+    if (active) {
+      controller.abort(createVizCancelledError());
+    }
+    res.status(200).json({ ok: true, runId, cancelled: active });
   });
 
   return router;

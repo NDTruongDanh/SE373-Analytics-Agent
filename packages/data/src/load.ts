@@ -1006,6 +1006,7 @@ function injectSeeds(
     "inj-product-phones": "Đồ gia dụng",
     "inj-product-emails": "Thiết bị nhà bếp",
     "inj-product-salaries": "Thời trang nam",
+    "inj-product-delimiter": "Đồ gia dụng",
   };
   let injectionSeq = 0;
   for (const entry of seeds.injections) {

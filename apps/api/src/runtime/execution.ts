@@ -144,6 +144,7 @@ export function buildRunGraph(
   run: StoredRun,
   runId: string,
   res: Response,
+  vizSignal?: AbortSignal,
 ) {
   const emit = createSpanEmitter({
     runId,
@@ -193,8 +194,13 @@ export function buildRunGraph(
         if (streamEvent.type === "answer_delta") {
           const data = answerDeltaPayload(streamEvent.data);
           if (data) emitSseEvent(res, "answer_delta", { ...envelope, data });
+          return;
+        }
+        if (streamEvent.type === "viz_phase") {
+          emitSseEvent(res, "viz", { ...envelope, data: { phase: streamEvent.data.phase } });
         }
       },
+      ...(vizSignal ? { vizSignal } : {}),
       ...(options.routes ? { routes: options.routes } : {}),
       ...(options.textToSql ? { textToSql: options.textToSql } : {}),
       retrieve:

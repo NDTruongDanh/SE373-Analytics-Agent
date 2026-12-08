@@ -78,7 +78,7 @@ function skipModelAfterVizFailure(vizSpec: unknown): boolean {
   if (!("report" in vizSpec)) return false;
   const report = InsightReportSchema.safeParse(vizSpec.report);
   return report.success && report.data.caveats.some((value) =>
-    /rate-limited|draft validation failed|budget exceeded|nhận định đã bị loại|no verifiable claims/i.test(value)
+    /rate-limited|draft validation failed|budget exceeded|insight synthesis (?:timed out|was aborted|failed unexpectedly)|nhận định đã bị loại|no verifiable claims/i.test(value)
   );
 }
 

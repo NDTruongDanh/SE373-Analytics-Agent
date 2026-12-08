@@ -4844,4 +4844,74 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
       expect(dimCauses.some((c) => c.dimensionValue === "Shopee")).toBe(false);
     });
   });
+  it("excludes >120s HITL plan approval pause from runDeadlineMs and preserves HITL_APPROVAL_TIMEOUT on timeout resume", async () => {
+    let currentNow = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => currentNow);
+    try {
+      const checkpointer = new MemorySaver();
+      const runtime = createRcaRuntime({
+        fetchBaseline: async (_m, _t, period) => (period.start.includes("08") ? 2_500_000_000 : 2_040_000_000),
+        fetchStepMetrics: async () => ({ baselineVal: 500_000_000, currentVal: 200_000_000 }),
+      });
+      const graph = new StateGraph(AgentStateSchema)
+        .addNode("rca", runtime.entry)
+        .addEdge(START, "rca")
+        .addEdge("rca", END)
+        .compile({ checkpointer });
+
+      const approveThread = makeThreadId("u_hitl_rca", "s_approve_wait");
+      const paused = await graph.invoke(
+        {
+          question: "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?",
+          route: RCA_ROUTE,
+          budget: {
+            llmCalls: 0,
+            tokensUsed: 0,
+            maxLlmCalls: 20,
+            maxTokens: 60_000,
+            deadlineMs: currentNow + 120_000,
+          },
+        },
+        { configurable: { thread_id: approveThread } },
+      );
+      expect((paused as { __interrupt__?: unknown[] }).__interrupt__).toHaveLength(1);
+
+      currentNow += 180_000;
+      const resumed = (await graph.invoke(
+        resumeDecision({ action: "APPROVE" }),
+        { configurable: { thread_id: approveThread } },
+      )) as AgentState;
+      expect(resumed.status).toBe("ok");
+      expect(resumed.budgetExceeded).toBe(false);
+      expect(resumed.budget.deadlineMs).toBeGreaterThan(currentNow);
+
+      const timeoutThread = makeThreadId("u_hitl_rca", "s_timeout_wait");
+      const paused2 = await graph.invoke(
+        {
+          question: "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?",
+          route: RCA_ROUTE,
+          budget: {
+            llmCalls: 0,
+            tokensUsed: 0,
+            maxLlmCalls: 20,
+            maxTokens: 60_000,
+            deadlineMs: currentNow + 120_000,
+          },
+        },
+        { configurable: { thread_id: timeoutThread } },
+      );
+      expect((paused2 as { __interrupt__?: unknown[] }).__interrupt__).toHaveLength(1);
+
+      currentNow += 7 * 24 * 60 * 60 * 1000;
+      const timedOut = (await graph.invoke(
+        resumeDecision({ action: "timeout", reason: "HITL_APPROVAL_TIMEOUT" }),
+        { configurable: { thread_id: timeoutThread } },
+      )) as AgentState;
+      expect(timedOut.status).toBe("error");
+      expect(timedOut.errorCode).toBe("HITL_APPROVAL_TIMEOUT");
+      expect(timedOut.budgetExceeded).toBe(false);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });

@@ -118,8 +118,21 @@ export interface DraftOutcome {
   repairs: number;
 }
 
+export class VizDraftValidationError extends Error {
+  readonly repairs: number;
+  readonly issue: ChartIssue;
+
+  constructor(issue: ChartIssue, repairs: number) {
+    super(`viz draft failed validation: [${issue.field}] ${issue.message}`);
+    this.name = "VizDraftValidationError";
+    this.repairs = repairs;
+    this.issue = issue;
+  }
+}
+
 export type VizDraftContextOptions = ModelRetryContextOptions & {
   onThoughtSummary?: (data: SseThoughtSummaryData) => void;
+  onRepair?: (repairs: number) => void;
 };
 
 async function invokeDraftModel(
@@ -189,9 +202,10 @@ export async function runVizDraft(
             message: `chartType "${draft.chartType}" differs from the required "${input.chartType}".`,
           };
     if (repairs >= RENDER_REPAIR_LIMIT) {
-      throw new Error(`viz draft failed validation: [${issue.field}] ${issue.message}`);
+      throw new VizDraftValidationError(issue, repairs);
     }
     repairs += 1;
+    ctx?.onRepair?.(repairs);
     prompt = `${base}\n\n${buildRepairPrompt(issue, repairs)}`;
   }
 }

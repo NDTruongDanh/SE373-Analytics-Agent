@@ -56,7 +56,11 @@ import {
   createSemanticCacheContext,
 } from "../models/factory.js";
 import { callMcpTool, type TracerRunConfig } from "../mcpClient.js";
-import { getApprovalMode, pauseForApproval } from "../hitl.js";
+import {
+  getApprovalMode,
+  pauseForApproval,
+  resolveResumedDeadlineMs,
+} from "../hitl.js";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { loadSkill } from "../skills/loader.js";
 import {
@@ -4717,15 +4721,22 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       llmCalls: stateBudget.llmCalls ?? 0,
       tokensUsed: stateBudget.tokensUsed ?? 0,
     };
+    const rawRtEntry = rt as unknown as Record<string, unknown> | undefined;
+    const rcaConfig =
+      rt?.config ??
+      (rawRtEntry?.["configurable"]
+        ? (rawRtEntry as unknown as RootRuntime["config"])
+        : undefined);
+    const resolvedDeadlineMs = await resolveResumedDeadlineMs(
+      stateBudget.deadlineMs,
+      rcaConfig,
+    );
     const runBudget: BudgetState = {
       llmCalls: stateBudget.llmCalls ?? 0,
       tokensUsed: stateBudget.tokensUsed ?? 0,
       maxLlmCalls: stateBudget.maxLlmCalls ?? BUDGET_LIMITS.maxLlmCalls,
       maxTokens: stateBudget.maxTokens ?? BUDGET_LIMITS.maxTokens,
-      deadlineMs:
-        stateBudget.deadlineMs > 0
-          ? stateBudget.deadlineMs
-          : Date.now() + BUDGET_LIMITS.runDeadlineMs,
+      deadlineMs: resolvedDeadlineMs,
     };
     const withBudget = (update: AgentUpdate): AgentUpdate => ({
       ...update,
@@ -5366,12 +5377,15 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
 
     if ((hasExecutionBackend || isResume) && !skipHitl) {
       try {
-        const feedback = pauseForApproval({
-          action: "review_analysis_plan",
-          plan,
-          currentPlan: plan,
-          ...(plan.asOf ? { asOf: plan.asOf } : {}),
-        });
+        const feedback = pauseForApproval(
+          {
+            action: "review_analysis_plan",
+            plan,
+            currentPlan: plan,
+            ...(plan.asOf ? { asOf: plan.asOf } : {}),
+          },
+          { budget: runBudget },
+        );
         const firstOutcome = resolveHitlFeedback(feedback, plan);
         if (firstOutcome.outcome === "return") {
           return withBudget(firstOutcome.update);
@@ -5451,13 +5465,16 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                 reason: "STALE_PLAN_RECHECK",
               },
             });
-            const feedback2 = pauseForApproval({
-              action: "review_analysis_plan",
-              plan: staleCandidatePlan,
-              currentPlan: staleCandidatePlan,
-              ...(staleCandidatePlan.asOf ? { asOf: staleCandidatePlan.asOf } : {}),
-              reason: "STALE_PLAN_RECHECK",
-            });
+            const feedback2 = pauseForApproval(
+              {
+                action: "review_analysis_plan",
+                plan: staleCandidatePlan,
+                currentPlan: staleCandidatePlan,
+                ...(staleCandidatePlan.asOf ? { asOf: staleCandidatePlan.asOf } : {}),
+                reason: "STALE_PLAN_RECHECK",
+              },
+              { budget: runBudget },
+            );
             const secondOutcome = resolveHitlFeedback(feedback2, staleCandidatePlan);
             if (secondOutcome.outcome === "return") {
               return withBudget(secondOutcome.update);
