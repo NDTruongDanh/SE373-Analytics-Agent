@@ -104,6 +104,25 @@ describe("LocalQuerySafetyGate", () => {
     await warmupSqlGuard();
   });
 
+  it("resolves same-named columns by table alias and preserves sensitive CTE lineage", async () => {
+    const catalog: SchemaCatalog = { tables: [
+      { name: "customers", columns: [col("id"), col("name", true)] },
+      { name: "products", columns: [col("id"), col("name")] },
+    ] };
+    const safe = await gate("SELECT p.name FROM products p JOIN customers c ON p.id = c.id WHERE p.name = 'sample'", catalog);
+    expect(safe.verdict).toBe("pass");
+    for (const sql of [
+      "SELECT p.name FROM products p JOIN customers c ON p.id = c.id WHERE c.name = 'sample'",
+      "SELECT * FROM customers",
+    ]) {
+      expect(await gate(sql, catalog)).toMatchObject({ verdict: "deny", error: { code: "SENSITIVE_COLUMN_DENIED" } });
+    }
+    expect(await gate("WITH private_names AS (SELECT id, name AS label FROM customers) SELECT c.label FROM private_names c JOIN products p ON p.id = c.id", catalog))
+      .toMatchObject({ verdict: "deny" });
+    expect(await gate("SELECT name FROM products p JOIN customers c ON p.id = c.id", catalog))
+      .toMatchObject({ verdict: "deny" });
+  });
+
   it("denies a sensitive column referenced in WHERE", async () => {
     const result = await gate(
       "SELECT id FROM customers WHERE email = 'a@b.vn'",

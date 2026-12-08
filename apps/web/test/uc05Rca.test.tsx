@@ -207,14 +207,19 @@ describe("PlanReviewPanel (UC-05 HITL plan review & editor)", () => {
     expect(screen.queryByTestId("plan-step-row-step_factor_aov")).toBeNull();
 
     // Add a new custom dimension via the form
+    expect(screen.queryByRole("option", { name: /payment/i })).not.toBeInTheDocument();
+    expect(screen.getByTestId("plan-add-step-btn")).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Chiều / Nhân tử"), {
-      target: { value: "payment_type" },
+      target: { value: "channel" },
     });
-    fireEvent.change(screen.getByLabelText("Giá trị phân khúc (tuỳ chọn)"), {
-      target: { value: "COD" },
+    fireEvent.change(screen.getByLabelText("Nhánh cha"), {
+      target: { value: "step_region_central" },
+    });
+    fireEvent.change(screen.getByLabelText("Giá trị phân khúc"), {
+      target: { value: "Shopee" },
     });
     fireEvent.click(screen.getByTestId("plan-add-step-btn"));
-    expect(screen.getByText("payment_type: COD")).toBeInTheDocument();
+    expect(screen.getByText("channel: Shopee")).toBeInTheDocument();
 
     // Submit modified plan
     fireEvent.click(screen.getByTestId("plan-approve-btn"));
@@ -226,8 +231,9 @@ describe("PlanReviewPanel (UC-05 HITL plan review & editor)", () => {
     expect(submission.steps.map((s: PlanStep) => s.dimensionOrFactor)).toEqual([
       "region",
       "region",
-      "payment_type",
+      "channel",
     ]);
+    expect(submission.steps[2]).toMatchObject({ dimensionValue: "Shopee", parentId: "step_region_central" });
     expect(submission.steps[1]?.status).toBe("skipped");
     expect(submission.value.updated_plan.steps).toHaveLength(3);
   });
@@ -261,6 +267,33 @@ describe("PlanReviewPanel (UC-05 HITL plan review & editor)", () => {
 });
 
 describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL drawers)", () => {
+  it("shows a zero-baseline increase in percentage points and keeps cause axes separate", () => {
+    const baseCause = makeSampleRootCause().primaryCauses[0]!;
+    const answer = makeSampleRootCause({
+      question: "Vì sao tỷ lệ hoàn hàng tháng 9/2026 tăng so với tháng 8/2026?",
+      metricName: "return_rate", metricType: "ratio", baselineVal: 0, currentVal: 0.015,
+      absDelta: 0.015, pctDelta: 0,
+      primaryCauses: [
+        { ...baseCause, stepId: "returned-orders", axis: "formula", delta: 0.015, contributionPct: 100 },
+        { ...baseCause, stepId: "central-region", delta: 0.015, contributionPct: 100 },
+      ],
+    });
+    const exploratoryStep: PlanStep = {
+      stepId: "exploratory-channel", axis: "dimension", dimensionOrFactor: "channel",
+      dimensionValue: "Shopee", dimensionPath: ["Miền Trung", "Shopee"],
+      parentId: "central-region", depth: 1, status: "done", delta: 0.072456, contributionPct: 483.04,
+      sql: null, retryCount: 0,
+    };
+    render(<RootCauseView answer={answer} steps={[exploratoryStep]} />);
+    expect(screen.getAllByText(/không xác định % tương đối/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/1\.50 điểm phần trăm/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Không cộng tỷ lệ giữa hai trục/i)).toBeInTheDocument();
+    const branch = screen.getByTestId("rca-step-row-exploratory-channel");
+    expect(branch).toHaveTextContent("Δ chỉ số trong nhánh");
+    expect(branch).toHaveTextContent("tham khảo");
+    expect(branch).not.toHaveTextContent("483.04%");
+  });
+
   it("renders completed RootCauseAnswer with OpenUI BarChart/Table toggle, Contribution% bars, step statuses, and evidence SQL drawers", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const answer = makeSampleRootCause();
@@ -455,6 +488,12 @@ describe("App end-to-end UC-05 HITL flow", () => {
         }),
       )
       .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: "INVALID_PARAMS", message: "Kiểm tra lại phân khúc" }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
         new Response(JSON.stringify({ code: "CONFLICT", message: "try again" }), {
           status: 409,
           headers: { "content-type": "application/json" },
@@ -496,7 +535,11 @@ describe("App end-to-end UC-05 HITL flow", () => {
     fireEvent.click(screen.getByTestId("plan-step-toggle-step_region_north"));
     fireEvent.click(screen.getByTestId("plan-approve-btn"));
 
-    // First resume triggers 409 Conflict cleanly while preserving the plan review panel
+    const invalidPlan = await screen.findByTestId("plan-review-error");
+    expect(invalidPlan.textContent).toContain("Kiểm tra lại phân khúc");
+    expect(screen.getByTestId("plan-step-row-step_region_north").getAttribute("data-step-status")).toBe("skipped");
+    fireEvent.click(screen.getByTestId("plan-approve-btn"));
+
     const conflict = await screen.findByTestId("plan-review-conflict");
     expect(conflict.textContent).toContain("409");
     expect(screen.getByTestId("plan-step-row-step_region_north").getAttribute("data-step-status")).toBe("skipped");
@@ -509,9 +552,9 @@ describe("App end-to-end UC-05 HITL flow", () => {
     expect(screen.getByTestId("rca-step-status-step_region_north").textContent).toContain("skipped");
     expect(screen.getByTestId("rca-step-status-step_region_central").textContent).toContain("done");
 
-    expect(fetchMock).toHaveBeenCalledTimes(3);
-    const resumeCallBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body));
-    expect(fetchMock.mock.calls[2]?.[0]).toBe("/api/runs/run-uc05/resume");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const resumeCallBody = JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body));
+    expect(fetchMock.mock.calls[3]?.[0]).toBe("/api/runs/run-uc05/resume");
     expect(resumeCallBody.checkpointId).toBe("ckpt-e2e-1");
     expect(resumeCallBody.value.action).toBe("modify");
   });

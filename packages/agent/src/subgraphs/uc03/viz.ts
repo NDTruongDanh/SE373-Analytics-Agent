@@ -213,7 +213,8 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
       },
     });
 
-    const model = resolveModel(deps, state);
+    const hasRcaReportWithoutRows = Boolean(state.rootCauseAnswer && buffer.rows.length === 0);
+    const model = hasRcaReportWithoutRows ? null : resolveModel(deps, state);
     const stateCaveats = state.caveats ?? [];
     const baseCaveats = [
       ...(state.status === "no_data"
@@ -238,7 +239,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
 
     if (model === null || state.status === "no_data") {
       const caveats =
-        model === null && state.status === "ok"
+        model === null && state.status === "ok" && !hasRcaReportWithoutRows
           ? [...baseCaveats, "Insight synthesis skipped: no model key configured."]
           : baseCaveats;
       report = fallbackReport(buffer, selection.chartType, selection.reason, caveats);

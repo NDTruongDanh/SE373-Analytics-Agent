@@ -8,6 +8,7 @@ import {
   SseAnswerDeltaDataSchema,
   SseThoughtSummaryDataSchema,
   TimePeriodSchema,
+  readRcaRelativeChange,
   type AnalysisPlan,
   type InsightReport,
   type PlanStep,
@@ -125,6 +126,7 @@ export interface ChatRootCauseState {
   currentVal?: number;
   absDelta?: number;
   pctDelta?: number;
+  relativeChangePct?: number | null;
   baselinePeriod?: TimePeriod;
   currentPeriod?: TimePeriod;
   sql?: string | null;
@@ -474,6 +476,10 @@ export function extractRootCausePayload(
     rca?.absDelta ?? finiteNumber(data.absDelta) ?? plan?.absDelta;
   const pctDelta =
     rca?.pctDelta ?? finiteNumber(data.pctDelta) ?? plan?.pctDelta;
+  const relativeChangePct = baselineVal === 0 ? null
+    : rca ? readRcaRelativeChange(rca)
+    : data.relativeChangePct === null ? null
+    : finiteNumber(data.relativeChangePct) ?? (plan ? readRcaRelativeChange(plan) : pctDelta);
 
   const baselinePeriod =
     rca?.baselinePeriod ??
@@ -503,6 +509,7 @@ export function extractRootCausePayload(
     ...(currentVal !== undefined ? { currentVal } : {}),
     ...(absDelta !== undefined ? { absDelta } : {}),
     ...(pctDelta !== undefined ? { pctDelta } : {}),
+    ...(relativeChangePct !== undefined ? { relativeChangePct } : {}),
     ...(baselinePeriod !== undefined ? { baselinePeriod } : {}),
     ...(currentPeriod !== undefined ? { currentPeriod } : {}),
     ...(sql !== null ? { sql } : {}),
@@ -513,6 +520,7 @@ export type ChatAction =
   | { type: "start" }
   | { type: "resume" }
   | { type: "conflict"; message: string }
+  | { type: "invalid-plan"; message: string }
   | { type: "event"; event: SseProgressEvent }
   | { type: "error"; message: string; retryable?: boolean; code?: string | null }
   | { type: "reset" };
@@ -567,6 +575,14 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         error: action.message,
         errorRetryable: false,
         errorCode: "CONFLICT",
+      };
+    case "invalid-plan":
+      return {
+        ...state,
+        phase: "waiting",
+        error: action.message,
+        errorRetryable: false,
+        errorCode: "INVALID_PARAMS",
       };
     case "reset": return initialChat;
     case "error":

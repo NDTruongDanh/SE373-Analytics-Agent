@@ -1,5 +1,8 @@
 import {
   PlanStepSchema,
+  RCA_DIMENSIONS,
+  rcaFormulaFactors,
+  readRcaRelativeChange,
   type AnalysisPlan,
   type PlanStep,
   type PlanStepAxis,
@@ -59,55 +62,26 @@ export interface PlanReviewPanelProps {
   onSubmit?: (submission: PlanResumeSubmission) => void | Promise<void>;
 }
 
-const DIMENSION_PRESETS: Array<{
-  axis: PlanStepAxis;
-  dimensionOrFactor: string;
-  label: string;
-  defaultHypothesis: string;
-}> = [
-  {
-    axis: "dimension",
-    dimensionOrFactor: "region",
-    label: "Region (Khu vực)",
-    defaultHypothesis: "Phân rã biến động theo khu vực địa lý",
-  },
-  {
-    axis: "dimension",
-    dimensionOrFactor: "channel",
-    label: "Channel (Kênh bán)",
-    defaultHypothesis: "Phân rã biến động theo kênh bán hàng",
-  },
-  {
-    axis: "dimension",
-    dimensionOrFactor: "category",
-    label: "Category (Ngành hàng)",
-    defaultHypothesis: "Phân rã biến động theo ngành hàng",
-  },
-  {
-    axis: "dimension",
-    dimensionOrFactor: "product",
-    label: "Product (Sản phẩm)",
-    defaultHypothesis: "Phân rã biến động theo sản phẩm chi tiết",
-  },
-  {
-    axis: "dimension",
-    dimensionOrFactor: "payment_type",
-    label: "Payment Type (Thanh toán)",
-    defaultHypothesis: "Phân rã biến động theo phương thức thanh toán",
-  },
-  {
-    axis: "formula",
-    dimensionOrFactor: "orders",
-    label: "Orders (Số đơn hàng)",
-    defaultHypothesis: "Phân rã tác động từ số lượng đơn hàng (Orders × AOV)",
-  },
-  {
-    axis: "formula",
-    dimensionOrFactor: "aov",
-    label: "AOV (Giá trị trung bình đơn)",
-    defaultHypothesis: "Phân rã tác động từ giá trị trung bình đơn (Orders × AOV)",
-  },
-];
+const DIMENSION_LABELS = {
+  region: "Region (Khu vực)",
+  channel: "Channel (Kênh bán)",
+  category: "Category (Ngành hàng)",
+  product: "Product (Sản phẩm)",
+};
+
+function branchIds(steps: PlanStep[], rootId: string): Set<string> {
+  const ids = new Set([rootId]);
+  const queue = [rootId];
+  for (const parentId of queue) {
+    for (const step of steps) {
+      if (step.parentId === parentId && !ids.has(step.stepId)) {
+        ids.add(step.stepId);
+        queue.push(step.stepId);
+      }
+    }
+  }
+  return ids;
+}
 
 function cloneSteps(steps: PlanStep[]): PlanStep[] {
   return steps.map((step) => ({
@@ -146,6 +120,7 @@ function formatSignedDelta(
 ): string {
   if (!Number.isFinite(absDelta)) return "—";
   const sign = absDelta > 0 ? "+" : absDelta < 0 ? "-" : "";
+  if (metricName === "return_rate") return `${sign}${(Math.abs(absDelta) * 100).toFixed(2)} điểm phần trăm`;
   return `${sign}${formatMetricValue(Math.abs(absDelta), metricName, metricType)}`;
 }
 
@@ -189,8 +164,8 @@ export function PlanReviewPanel({
   const [isModified, setIsModified] = useState(false);
   const [newAxis, setNewAxis] = useState<PlanStepAxis>("dimension");
   const [newDimension, setNewDimension] = useState("channel");
+  const [newParentId, setNewParentId] = useState("");
   const [newValue, setNewValue] = useState("");
-  const [newHypothesis, setNewHypothesis] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [internalConflict, setInternalConflict] = useState<string | null>(null);
   const [internalError, setInternalError] = useState<string | null>(null);
@@ -198,6 +173,7 @@ export function PlanReviewPanel({
   const axisSelectId = useId();
   const dimInputId = useId();
   const valInputId = useId();
+  const parentInputId = useId();
 
   useEffect(() => {
     setSteps(cloneSteps(plan.steps));
@@ -219,15 +195,31 @@ export function PlanReviewPanel({
   const effectiveConflict = conflictError ?? internalConflict;
   const effectiveError = error ?? internalError;
   const formulaLabel = plan.formulaComponents?.formula ?? "Orders × AOV";
+  const relativeChange = readRcaRelativeChange(plan);
+  const dimensionOptions = RCA_DIMENSIONS.filter((dimension) => !plan.scopedFilters?.[dimension]);
+  const factorOptions = rcaFormulaFactors(plan.metricName);
+  const stepOptions: readonly string[] = newAxis === "dimension" ? dimensionOptions : factorOptions;
+  const selectedStep = stepOptions.includes(newDimension) ? newDimension : stepOptions[0] ?? "";
+  const dimensionPosition = RCA_DIMENSIONS.findIndex((dimension) => dimension === selectedStep);
+  const possibleParents = newAxis === "formula" ? [] : steps.filter((step) =>
+    step.axis === "dimension" && step.status !== "skipped" && step.dimensionValue &&
+    step.depth < Math.min(4, plan.maxDepthLimit) &&
+    RCA_DIMENSIONS.findIndex((dimension) => dimension === step.dimensionOrFactor) < dimensionPosition,
+  );
+  const selectedParent = possibleParents.find((step) => step.stepId === newParentId);
 
   function handleToggleStep(stepId: string) {
-    setSteps((prev) =>
-      prev.map((step) =>
-        step.stepId === stepId
-          ? { ...step, status: step.status === "skipped" ? "todo" : "skipped" }
-          : step,
-      ),
-    );
+    setSteps((prev) => {
+      const target = prev.find((step) => step.stepId === stepId);
+      if (!target) return prev;
+      if (target.status === "skipped" && prev.some((step) => step.stepId === target.parentId && step.status === "skipped")) {
+        return prev;
+      }
+      const affected = target.status === "skipped" ? new Set([stepId]) : branchIds(prev, stepId);
+      return prev.map((step) => affected.has(step.stepId)
+        ? { ...step, status: target.status === "skipped" ? "todo" : "skipped" }
+        : step);
+    });
     setIsModified(true);
   }
 
@@ -247,7 +239,10 @@ export function PlanReviewPanel({
   }
 
   function handleRemoveStep(stepId: string) {
-    setSteps((prev) => prev.filter((step) => step.stepId !== stepId));
+    setSteps((prev) => {
+      const removed = branchIds(prev, stepId);
+      return prev.filter((step) => !removed.has(step.stepId));
+    });
     setIsModified(true);
   }
 
@@ -255,11 +250,17 @@ export function PlanReviewPanel({
     axis: PlanStepAxis,
     dimensionOrFactor: string,
     dimensionValue: string | null,
-    hypothesis?: string,
   ) {
     const cleanDim = dimensionOrFactor.trim();
-    if (!cleanDim) return;
-    const cleanVal = dimensionValue?.trim() ? dimensionValue.trim() : null;
+    const cleanVal = axis === "dimension" ? dimensionValue?.trim() || null : null;
+    if (!stepOptions.includes(cleanDim) || (axis === "dimension" && cleanVal === null)) return;
+    const parentId = selectedParent?.stepId ?? null;
+    const related = steps.filter((step) => step.axis === axis && step.parentId === parentId && step.status !== "skipped");
+    if (related.some((step) => step.dimensionOrFactor === cleanDim && step.dimensionValue === cleanVal) ||
+      (axis === "dimension" && related.some((step) => step.dimensionOrFactor !== cleanDim || step.dimensionValue === null))) {
+      setInternalError("Các bước cùng nhánh phải thuộc cùng một chiều và có giá trị riêng.");
+      return;
+    }
     const baseSlug = slugifyId(`${axis}_${cleanDim}_${cleanVal ?? "all"}`) || "custom";
     let candidateId = `step_${baseSlug}`;
     const existingIds = new Set(steps.map((s) => s.stepId));
@@ -272,9 +273,7 @@ export function PlanReviewPanel({
     const stepPath =
       axis === "formula"
         ? ["formula", cleanDim]
-        : cleanVal
-          ? [cleanDim, cleanVal]
-          : [cleanDim];
+        : [...(selectedParent?.dimensionPath ?? []), cleanVal!];
 
     const parsedStep = PlanStepSchema.parse({
       stepId: candidateId,
@@ -282,32 +281,27 @@ export function PlanReviewPanel({
       dimensionOrFactor: cleanDim,
       dimensionValue: cleanVal,
       dimensionPath: stepPath,
-      parentId: null,
-      depth: 0,
+      parentId,
+      depth: selectedParent ? selectedParent.depth + 1 : 0,
       status: "todo",
       delta: 0,
       contributionPct: 0,
       sql: null,
       retryCount: 0,
-      hypothesis:
-        hypothesis?.trim() ||
-        (axis === "formula"
-          ? `Phân rã theo nhân tử ${cleanDim}`
-          : cleanVal
-            ? `Phân rã theo ${cleanDim} = ${cleanVal}`
-            : `Phân rã theo chiều ${cleanDim}`),
+      hypothesis: axis === "formula"
+        ? `Phân rã theo nhân tử ${cleanDim}`
+        : `Phân rã theo ${cleanDim} = ${cleanVal}`,
     });
 
+    setInternalError(null);
     setSteps((prev) => [...prev, parsedStep]);
     setIsModified(true);
   }
 
   function handleAddStepForm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!newDimension.trim()) return;
-    appendStep(newAxis, newDimension, newValue || null, newHypothesis);
+    appendStep(newAxis, selectedStep, newValue || null);
     setNewValue("");
-    setNewHypothesis("");
   }
 
   function handleReset() {
@@ -490,7 +484,7 @@ export function PlanReviewPanel({
           </span>
           <MetricIndicatorInline
             className={plan.absDelta < 0 ? "text-destructive" : "text-primary"}
-            value={`${formatSignedDelta(plan.absDelta, plan.metricName, plan.metricType)} (${formatSignedPct(plan.pctDelta)})`}
+            value={`${formatSignedDelta(plan.absDelta, plan.metricName, plan.metricType)} (${relativeChange === null ? "không xác định % tương đối" : formatSignedPct(relativeChange)})`}
             subtext={`Tối đa ${plan.maxDepthLimit} tầng · ${plan.maxQueriesLimit} truy vấn · Ngưỡng ≥ ${plan.drilldownThreshold}%`}
           />
         </Card>
@@ -647,25 +641,6 @@ export function PlanReviewPanel({
       </div>
 
       <Card variant="sunk" width="full" className="space-y-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 font-semibold text-foreground">Thêm nhanh chiều:</span>
-          {DIMENSION_PRESETS.map((preset) => (
-            <Button
-              key={`${preset.axis}-${preset.dimensionOrFactor}`}
-              type="button"
-              variant="secondary"
-              size="extra-small"
-              disabled={isDisabled}
-              iconLeft={<Plus className="size-3" aria-hidden="true" />}
-              onClick={() =>
-                appendStep(preset.axis, preset.dimensionOrFactor, null, preset.defaultHypothesis)
-              }
-            >
-              {preset.label}
-            </Button>
-          ))}
-        </div>
-
         <form
           onSubmit={handleAddStepForm}
           className="grid gap-2.5 sm:grid-cols-4 sm:items-end"
@@ -679,11 +654,14 @@ export function PlanReviewPanel({
               id={axisSelectId}
               value={newAxis}
               disabled={isDisabled}
-              onChange={(event) => setNewAxis(event.target.value as PlanStepAxis)}
+              onChange={(event) => {
+                setNewAxis(event.target.value as PlanStepAxis);
+                setNewParentId("");
+              }}
               className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <option value="dimension">Chiều ngang (dimension)</option>
-              <option value="formula">Chiều dọc (formula)</option>
+              <option value="formula" disabled={factorOptions.length === 0}>Chiều dọc (formula)</option>
             </select>
           </div>
 
@@ -691,36 +669,59 @@ export function PlanReviewPanel({
             <label htmlFor={dimInputId} className="block font-semibold text-foreground">
               Chiều / Nhân tử
             </label>
-            <Input
+            <select
               id={dimInputId}
-              size="small"
-              value={newDimension}
-              disabled={isDisabled}
-              onChange={(event) => setNewDimension(event.target.value)}
-              placeholder="VD: channel, payment_type, aov"
-            />
+              value={selectedStep}
+              disabled={isDisabled || stepOptions.length === 0}
+              onChange={(event) => {
+                setNewDimension(event.target.value);
+                setNewParentId("");
+              }}
+              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs"
+            >
+              {stepOptions.map((option) => (
+                <option key={option} value={option}>{DIMENSION_LABELS[option as keyof typeof DIMENSION_LABELS] ?? option}</option>
+              ))}
+            </select>
           </div>
 
-          <div className="space-y-1">
+          {newAxis === "dimension" && <div className="space-y-1">
             <label htmlFor={valInputId} className="block font-semibold text-foreground">
-              Giá trị phân khúc (tuỳ chọn)
+              Giá trị phân khúc
             </label>
             <Input
               id={valInputId}
               size="small"
               value={newValue}
+              required
               disabled={isDisabled}
               onChange={(event) => setNewValue(event.target.value)}
               placeholder="VD: Shopee, Miền Nam"
             />
-          </div>
+          </div>}
+
+          {possibleParents.length > 0 && <div className="space-y-1">
+            <label htmlFor={parentInputId} className="block font-semibold text-foreground">Nhánh cha</label>
+            <select
+              id={parentInputId}
+              value={selectedParent?.stepId ?? ""}
+              disabled={isDisabled}
+              onChange={(event) => setNewParentId(event.target.value)}
+              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs"
+            >
+              <option value="">Cấp gốc</option>
+              {possibleParents.map((parent) => (
+                <option key={parent.stepId} value={parent.stepId}>{parent.dimensionPath.join(" → ")}</option>
+              ))}
+            </select>
+          </div>}
 
           <div className="space-y-1">
             <Button
               type="submit"
               variant="secondary"
               size="small"
-              disabled={isDisabled || !newDimension.trim()}
+              disabled={isDisabled || !selectedStep || (newAxis === "dimension" && !newValue.trim())}
               data-testid="plan-add-step-btn"
               iconLeft={<Plus className="size-3.5" aria-hidden="true" />}
               className="w-full"

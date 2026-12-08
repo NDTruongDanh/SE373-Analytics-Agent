@@ -21,7 +21,7 @@ import { createCheckpointer } from "../src/ports/index.js";
 import { CHECKPOINT_SCHEMA } from "../src/constants.js";
 import { makeThreadId, resumeDecision } from "../src/hitl.js";
 import { AgentStateSchema, type AgentState } from "../src/state.js";
-import { createRcaRuntime } from "../src/subgraphs/rootCauseAnalysis.js";
+import { buildAsOfCutoffClause, createRcaRuntime, parseRcaIntent } from "../src/subgraphs/rootCauseAnalysis.js";
 import type { PlanStep } from "@shared/contracts";
 import path from "node:path";
 import fs from "node:fs";
@@ -49,6 +49,10 @@ const EXPECTED_TABLES = [
 
 /** Minimal structural handle on the saver's own pool (no pg import). */
 interface SaverPool {
+  connect(): Promise<{
+    query(text: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>;
+    release(): void;
+  }>;
   query(
     text: string,
     params?: unknown[],
@@ -77,6 +81,36 @@ function hasNoFunctions(value: unknown): boolean {
 }
 
 describeLive("ports live (requires HARNESS_STATE_DATABASE_URL)", () => {
+  it("freezes closed HCM days identically in UTC and HCM PostgreSQL sessions", async () => {
+    const saver = await createCheckpointer(LIVE_URL as string);
+    const client = await saverPool(saver).connect();
+    try {
+      const session = await client.query("SHOW timezone");
+      console.info("UC-05 PostgreSQL session timezone:", session.rows[0]);
+      await client.query("BEGIN");
+      const cutoff = buildAsOfCutoffClause("2026-09-25T16:30:00Z");
+      for (const timezone of ["UTC", "Asia/Ho_Chi_Minh"]) {
+        await client.query("SELECT set_config('TimeZone', $1, true)", [timezone]);
+        const result = await client.query(`
+          WITH samples(id, purchase_date) AS (VALUES
+            (1, TIMESTAMPTZ '2026-09-24T16:59:59.999999Z'),
+            (2, TIMESTAMPTZ '2026-09-24T17:00:00Z'),
+            (3, TIMESTAMPTZ '2026-09-25T00:00:00Z'),
+            (4, TIMESTAMPTZ '2026-09-25T10:00:00Z'))
+          SELECT id FROM samples o WHERE ${cutoff} ORDER BY id`);
+        expect(result.rows).toEqual([{ id: 1 }]);
+        const dateResult = await client.query(`
+          WITH samples(starts_on) AS (VALUES (DATE '2026-09-24'), (DATE '2026-09-25'))
+          SELECT COUNT(*)::int AS n FROM samples o
+          WHERE ${buildAsOfCutoffClause("2026-09-25T16:30:00Z", "o", "starts_on")}`);
+        expect(dateResult.rows).toEqual([{ n: 1 }]);
+      }
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+      await saver.end();
+    }
+  });
   it("setup-as-harness_state creates the four checkpoint tables", async () => {
     const saver = await createCheckpointer(LIVE_URL as string);
     try {
@@ -175,6 +209,11 @@ describeLive("ports live (requires HARNESS_STATE_DATABASE_URL)", () => {
     let baselineQueryCalls = 0;
     const executedStepIds: string[] = [];
     const deps = {
+      intentModel: {
+        withStructuredOutput: () => ({
+          invoke: async () => parseRcaIntent("Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?"),
+        }),
+      },
       fetchBaseline: async (_m: string, _t: "additive" | "ratio", period: { start: string }) => {
         baselineQueryCalls++;
         return period.start.includes("08") ? 2_500_000_000 : 2_040_000_000;
@@ -229,7 +268,8 @@ describeLive("ports live (requires HARNESS_STATE_DATABASE_URL)", () => {
       expect(baselineQueryCalls).toBe(2);
       // Steps executed successfully
       expect(executedStepIds.length).toBeGreaterThan(0);
-      expect(resumed.answerText).toContain("Đã hoàn thành phân tích bóc tách");
+      expect(resumed.analysisPlan?.unexploredBranches.some((branch) => branch.reason === "MAX_QUERIES_REACHED")).toBe(true);
+      expect(resumed.answerText).toContain("Phân tích chưa đầy đủ");
     } finally {
       await saver2.end();
     }
@@ -241,6 +281,11 @@ describeLive("ports live (requires HARNESS_STATE_DATABASE_URL)", () => {
     let shouldCrashAfterStep1 = true;
 
     const deps = {
+      intentModel: {
+        withStructuredOutput: () => ({
+          invoke: async () => parseRcaIntent("Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?"),
+        }),
+      },
       fetchBaseline: async (_m: string, _t: "additive" | "ratio", period: { start: string }) => {
         baselineQueryCalls++;
         return period.start.includes("08") ? 2_500_000_000 : 2_040_000_000;
@@ -250,7 +295,7 @@ describeLive("ports live (requires HARNESS_STATE_DATABASE_URL)", () => {
         return { baselineVal: 500_000_000, currentVal: 400_000_000 };
       },
       onStepExecuted: async (step: PlanStep) => {
-        if (shouldCrashAfterStep1 && step.stepId.includes("north")) {
+        if (shouldCrashAfterStep1 && step.stepId === "step_region_north") {
           throw new Error("Simulated host process crash after step 1 checkpoint to Postgres");
         }
       },
@@ -295,7 +340,7 @@ describeLive("ports live (requires HARNESS_STATE_DATABASE_URL)", () => {
         .addEdge("rca", END)
         .compile({ checkpointer: saver2 as unknown as BaseCheckpointSaver });
 
-      const step1CallsBeforeRestart = executedStepIds.filter((id) => id.includes("north")).length;
+      const step1CallsBeforeRestart = executedStepIds.filter((id) => id === "step_region_north").length;
       expect(step1CallsBeforeRestart).toBe(1);
 
       const resumed = (await graph2.invoke(
@@ -305,7 +350,7 @@ describeLive("ports live (requires HARNESS_STATE_DATABASE_URL)", () => {
 
       expect(resumed.status).toBe("ok");
       // Step 1 was checkpointed in Postgres, so on restart it was skipped and NOT re-executed!
-      const step1CallsAfterRestart = executedStepIds.filter((id) => id.includes("north")).length;
+      const step1CallsAfterRestart = executedStepIds.filter((id) => id === "step_region_north").length;
       expect(step1CallsAfterRestart).toBe(1); // Exactly 1 call across entire process lifecycle!
       expect(baselineQueryCalls).toBe(2); // Baseline was NOT re-run!
     } finally {

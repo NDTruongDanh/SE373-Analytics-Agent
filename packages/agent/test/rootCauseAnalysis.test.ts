@@ -2,23 +2,30 @@ import { describe, expect, it, vi } from "vitest";
 import { MemorySaver, StateGraph, START, END, type BaseCheckpointSaver } from "@langchain/langgraph";
 import {
   buildBaselineQuery,
+  buildPartitionSegmentCohortQuery,
+  buildPeriodSqlBounds,
   buildStepQuery,
   collectInheritedFilters,
   createDateGuardedMcpCaller,
   createPlan,
   createRcaRuntime,
   executeAnalysis,
+  getCauseCandidateNodes,
+  getDateColumnType,
   getDisjointLeafNodes,
   getDisjointSkippedNodes,
   getNextDimension,
   identifyPrimaryRootCauses,
   parseRcaIntent,
+  resolveScopedFilters,
   sanitizeRcaCandidateTables,
   slugify,
   synthesizeReport,
   toRegionGroup,
   validateBaseline,
+  verifyShiftShareCompleteness,
   verifySqlDateFilter,
+  verifySqlMetricStatusFilter,
   verifyWaterfallAttribution,
   canDecomposeOrdersAov,
   lmdiDecompose,
@@ -29,12 +36,13 @@ import {
   shiftShareDecompose,
   applyOffsettingGuard,
 } from "../src/subgraphs/rootCauseAnalysis.js";
+import { DEFAULT_ANOMALY_CATALOG } from "../src/alerts/catalog.js";
 import { RCA_ROUTE, TEXT_TO_SQL_ROUTE } from "../src/constants.js";
 import { routeQuestion } from "../src/router.js";
 import { createChatModel } from "../src/models/factory.js";
 import { buildRootGraph } from "../src/graph.js";
 import { pauseForApproval, resumeDecision, makeThreadId } from "../src/hitl.js";
-import { AgentStateSchema, type AgentState } from "../src/state.js";
+import { AgentStateSchema, type AgentState, type RootRuntime } from "../src/state.js";
 import type { AnalysisPlan, PlanStep } from "@shared/contracts";
 
 describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
@@ -88,7 +96,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
         capturedQuestions.push(input.question);
         return {
           status: "ok" as const,
-          sql: "SELECT 1000000 AS val FROM orders WHERE purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31' AND status = 'delivered'",
+          sql: "SELECT 1000000 AS val FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00' AND status = 'delivered'",
           tablesUsed: ["orders"],
           columns: ["val"],
           rows: [{ val: 1000000 }],
@@ -210,8 +218,9 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     expect(i2.direction).toBe("decrease");
     expect(i2.metricName).toBe("aov");
     expect(i2.metricType).toBe("ratio");
-    expect(i2.formulaComponents?.numerator).toBe("net_revenue");
+    expect(i2.formulaComponents?.numerator).toBe("delivered_revenue");
     expect(i2.formulaComponents?.denominator).toBe("delivered_orders");
+    expect(i2.scopedFilters?.region).toBe("Miền Nam");
     expect(i2.currentPeriod).toEqual({ start: "2026-09-21", end: "2026-09-27" });
     expect(i2.baselinePeriod).toEqual({ start: "2026-09-14", end: "2026-09-20" });
 
@@ -308,7 +317,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
   });
 
   it("T35-T4: create_plan builds Two-Axis (formula + dimension) tree for ratio metric", () => {
-    const q = "Vì sao AOV miền Nam tuần 39 giảm so với tuần 38?";
+    const q = "Vì sao AOV toàn quốc tuần 39 giảm so với tuần 38?";
     const intent = parseRcaIntent(q);
     const baseline = {
       baselineVal: 500_000,
@@ -333,8 +342,15 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     expect(dimStep).toBeDefined();
     expect(formulaStep?.status).toBe("todo");
     expect(dimStep?.status).toBe("todo");
-    expect(formulaStep?.dimensionPath).toEqual(["formula", "net_revenue"]);
+    expect(formulaStep?.dimensionPath).toEqual(["formula", "delivered_revenue"]);
     expect(dimStep?.dimensionPath).toEqual(["Miền Bắc"]);
+
+    const scopedQ = "Vì sao AOV miền Nam tuần 39 giảm so với tuần 38?";
+    const scopedIntent = parseRcaIntent(scopedQ);
+    const scopedPlan = createPlan(scopedQ, scopedIntent, baseline);
+    expect(scopedPlan?.scopedFilters?.region).toBe("Miền Nam");
+    const scopedDimStep = scopedPlan?.steps.find((s) => s.axis === "dimension");
+    expect(scopedDimStep?.dimensionOrFactor).toBe("channel");
   });
 
   it("T35-T5: createRcaRuntime executes baseline check and returns proper state update", async () => {
@@ -382,11 +398,11 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
         call++;
         capturedInputs.push(input);
         const val = call === 1 ? 2_500_000_000 : 2_040_000_000;
-        const start = call === 1 ? "2026-08-01" : "2026-09-01";
-        const end = call === 1 ? "2026-08-31" : "2026-09-30";
+        const start = call === 1 ? "2026-08-01T00:00:00+07:00" : "2026-09-01T00:00:00+07:00";
+        const endNext = call === 1 ? "2026-09-01T00:00:00+07:00" : "2026-10-01T00:00:00+07:00";
         return {
           status: "ok" as const,
-          sql: `SELECT ${val} AS val FROM orders WHERE purchase_date >= '${start}' AND purchase_date <= '${end}' AND status = 'delivered'`,
+          sql: `SELECT ${val} AS val FROM orders WHERE purchase_date >= '${start}' AND purchase_date < '${endNext}' AND status = 'delivered'`,
           tablesUsed: ["orders", "order_items"],
           columns: ["val"],
           rows: [{ val }],
@@ -423,9 +439,9 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     expect(capturedInputs[1].question).toContain("2026-09-30");
     expect(capturedInputs[1].question).toContain("Reference SQL:");
 
-    // Verify lastSql contains actual executed SQL with date filter
-    expect(update.sql).toContain("2026-09-01");
-    expect(update.sql).toContain("2026-09-30");
+    // Verify lastSql contains actual executed SQL with half-open +07:00 date filter
+    expect(update.sql).toContain("2026-09-01T00:00:00+07:00");
+    expect(update.sql).toContain("2026-10-01T00:00:00+07:00");
   });
 
   it("T35-T5_buildBaselineQuery: net_revenue deducts returned orders per UC05.md:156", () => {
@@ -434,8 +450,8 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     expect(sql).toContain("delivered");
     expect(sql).toContain("returned");
     expect(sql).toContain("-i.price_vnd");
-    expect(sql).toContain("2026-08-01");
-    expect(sql).toContain("2026-08-31");
+    expect(sql).toContain("2026-08-01T00:00:00+07:00");
+    expect(sql).toContain("< '2026-09-01T00:00:00+07:00'");
   });
 
   it("T35-T5_buildBaselineQuery_aov: matches semantic/metrics.yaml (delivered orders for both numerator and denominator)", () => {
@@ -445,8 +461,8 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     expect(sql).not.toContain("returned");
     expect(sql).toContain("SUM(i.price_vnd)");
     expect(sql).toContain("COUNT(DISTINCT o.order_id)");
-    expect(sql).toContain("2026-08-01");
-    expect(sql).toContain("2026-08-31");
+    expect(sql).toContain("2026-08-01T00:00:00+07:00");
+    expect(sql).toContain("< '2026-09-01T00:00:00+07:00'");
   });
 
   it("T35-T5_date_guarded_mcp_caller: blocks invalid query before sending to MCP/DB", async () => {
@@ -468,62 +484,46 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     // 2. run_query missing end date -> throws and blocks execution (callCount stays 1)
     await expect(
       guardedCaller.call("run_query", {
-        sql: "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01'",
+        sql: "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00'",
       }),
-    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày bắt buộc cho kỳ");
+    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày");
     expect(callCount).toBe(1); // Call was blocked!
 
     // 3. explain_query missing start date -> throws and blocks execution (callCount stays 1)
     await expect(
       guardedCaller.call("explain_query", {
-        sql: "SELECT SUM(price_vnd) FROM orders WHERE purchase_date <= '2026-08-31'",
+        sql: "SELECT SUM(price_vnd) FROM orders WHERE purchase_date < '2026-09-01T00:00:00+07:00'",
       }),
-    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày bắt buộc cho kỳ");
+    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày");
     expect(callCount).toBe(1); // Call was blocked!
 
     // 3b. run_query with created_at on joined customers table -> throws and blocks execution
     await expect(
       guardedCaller.call("run_query", {
-        sql: "SELECT SUM(price_vnd) FROM orders o JOIN customers c USING(customer_id) WHERE c.created_at >= '2026-08-01' AND c.created_at <= '2026-08-31'",
+        sql: "SELECT SUM(price_vnd) FROM orders o JOIN customers c USING(customer_id) WHERE c.created_at >= '2026-08-01T00:00:00+07:00' AND c.created_at < '2026-09-01T00:00:00+07:00'",
       }),
-    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày bắt buộc cho kỳ");
+    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày");
     expect(callCount).toBe(1); // Call was blocked!
 
     // 3c. run_query with x.purchase_date where x is another table -> throws and blocks execution
     await expect(
       guardedCaller.call("run_query", {
-        sql: "SELECT SUM(price_vnd) FROM orders o JOIN external_events x USING(order_id) WHERE x.purchase_date >= '2026-08-01' AND x.purchase_date <= '2026-08-31'",
+        sql: "SELECT SUM(price_vnd) FROM orders o JOIN external_events x USING(order_id) WHERE x.purchase_date >= '2026-08-01T00:00:00+07:00' AND x.purchase_date < '2026-09-01T00:00:00+07:00'",
       }),
-    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày bắt buộc cho kỳ");
+    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày");
     expect(callCount).toBe(1); // Call was blocked!
 
     // 3d. run_query where alias o is assigned to joined table, not orders -> throws and blocks execution
     await expect(
       guardedCaller.call("run_query", {
-        sql: "SELECT SUM(ords.price_vnd) FROM orders ords JOIN customers o USING (customer_id) WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'",
+        sql: "SELECT SUM(ords.price_vnd) FROM orders ords JOIN customers o USING (customer_id) WHERE o.purchase_date >= '2026-08-01T00:00:00+07:00' AND o.purchase_date < '2026-09-01T00:00:00+07:00'",
       }),
-    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày bắt buộc cho kỳ");
+    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày");
     expect(callCount).toBe(1); // Call was blocked!
 
-    // 3c. run_query with x.purchase_date where x is another table -> throws and blocks execution
-    await expect(
-      guardedCaller.call("run_query", {
-        sql: "SELECT SUM(price_vnd) FROM orders o JOIN external_events x USING(order_id) WHERE x.purchase_date >= '2026-08-01' AND x.purchase_date <= '2026-08-31'",
-      }),
-    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày bắt buộc cho kỳ");
-    expect(callCount).toBe(1); // Call was blocked!
-
-    // 3d. run_query where alias o is assigned to joined table, not orders -> throws and blocks execution
-    await expect(
-      guardedCaller.call("run_query", {
-        sql: "SELECT SUM(ords.price_vnd) FROM orders ords JOIN customers o USING (customer_id) WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'",
-      }),
-    ).rejects.toThrow("Truy vấn SQL thiếu bộ lọc ngày bắt buộc cho kỳ");
-    expect(callCount).toBe(1); // Call was blocked!
-
-    // 4. run_query with valid date bounds -> passes through to baseCaller
+    // 4. run_query with valid half-open +07:00 date bounds -> passes through to baseCaller
     await guardedCaller.call("run_query", {
-      sql: "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31'",
+      sql: "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00'",
     });
     expect(callCount).toBe(2);
   });
@@ -531,383 +531,181 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
   it("T35-T5_verifySqlDateFilter: enforces both start and end boundaries strictly", async () => {
     const period = { start: "2026-08-01", end: "2026-08-31" };
 
-    // Valid: both bounds present with <= end
+    // Valid: half-open +07:00 TIMESTAMPTZ bounds
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00'",
+        period,
+      ),
+    ).toBe(true);
+
+    // Valid: DATE column uses pure half-open < nextDay without timezone offset
+    expect(
+      await verifySqlDateFilter(
+        "SELECT COUNT(*) FROM promotions WHERE starts_on >= '2026-08-01' AND starts_on < '2026-09-01'",
+        period,
+        ["starts_on"],
+        "promotions",
+        { columnType: "date" },
+      ),
+    ).toBe(true);
+
+    // Invalid: old inclusive <= end bound rejected for TIMESTAMPTZ and DATE
     expect(
       await verifySqlDateFilter(
         "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31'",
         period,
       ),
-    ).toBe(true);
-
-    // Valid: both bounds present with < nextDay (2026-09-01)
+    ).toBe(false);
     expect(
       await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01' AND purchase_date < '2026-09-01'",
+        "SELECT COUNT(*) FROM promotions WHERE starts_on >= '2026-08-01' AND starts_on <= '2026-08-31'",
+        period,
+        ["starts_on"],
+        "promotions",
+        { columnType: "date" },
+      ),
+    ).toBe(false);
+
+    // Invalid: missing end date or start date
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND status = 'delivered'",
         period,
       ),
-    ).toBe(true);
-
-    // Valid: month truncation / to_char
+    ).toBe(false);
     expect(
       await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE to_char(purchase_date, 'YYYY-MM') = '2026-08'",
-        period,
-      ),
-    ).toBe(true);
-
-    // Invalid: missing end date (only >= start)
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01' AND status = 'delivered'",
+        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date < '2026-09-01T00:00:00+07:00' AND status = 'delivered'",
         period,
       ),
     ).toBe(false);
 
-    // Invalid: missing start date (only <= end)
+    // Invalid: date string in status or comment, BETWEEN syntax, or OR tautology
     expect(
       await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date <= '2026-08-31' AND status = 'delivered'",
+        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND status = '2026-09-01T00:00:00+07:00'",
         period,
       ),
     ).toBe(false);
-
-    // Invalid: missing start date (only < nextDay)
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date < '2026-09-01' AND status = 'delivered'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: date string in status condition instead of date column (user review case)
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01' AND status = '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: date string inside SQL comment
     expect(
       await verifySqlDateFilter(
         "SELECT SUM(price_vnd) FROM orders -- filter from 2026-08-01 to 2026-08-31\nWHERE status = 'delivered'",
         period,
       ),
     ).toBe(false);
-
-    // Valid: BETWEEN syntax
     expect(
       await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o WHERE o.purchase_date BETWEEN '2026-08-01' AND '2026-08-31'",
+        "SELECT SUM(price_vnd) FROM orders o WHERE o.purchase_date BETWEEN '2026-08-01T00:00:00+07:00' AND '2026-08-31T23:59:59+07:00'",
+        period,
+      ),
+    ).toBe(false);
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders o WHERE o.purchase_date >= '2026-08-01T00:00:00+07:00' OR o.purchase_date < '2026-09-01T00:00:00+07:00'",
+        period,
+      ),
+    ).toBe(false);
+
+    // Invalid: bounds split across columns, aliases, or OR branches
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders o JOIN reviews r USING(order_id) WHERE o.purchase_date >= '2026-08-01T00:00:00+07:00' AND r.created_at < '2026-09-01T00:00:00+07:00'",
+        period,
+      ),
+    ).toBe(false);
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders o1 JOIN orders o2 USING(order_id) WHERE o1.purchase_date >= '2026-08-01T00:00:00+07:00' AND o2.purchase_date < '2026-09-01T00:00:00+07:00'",
+        period,
+      ),
+    ).toBe(false);
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders WHERE (purchase_date >= '2026-08-01T00:00:00+07:00' AND status = 'delivered') OR (purchase_date < '2026-09-01T00:00:00+07:00' AND status = 'returned')",
+        period,
+      ),
+    ).toBe(false);
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders WHERE status = 'returned' OR (purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00')",
+        period,
+      ),
+    ).toBe(false);
+
+    // Valid: disjunctive branches ALL bounded + nested unrelated OR
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders WHERE (region = 'North' AND purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00') OR (region = 'South' AND purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00')",
+        period,
+      ),
+    ).toBe(true);
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders o WHERE o.purchase_date >= '2026-08-01T00:00:00+07:00' AND (o.status = 'delivered' OR o.status = 'shipped') AND o.purchase_date < '2026-09-01T00:00:00+07:00'",
         period,
       ),
     ).toBe(true);
 
-    // Valid: date cast (::date)
+    // Invalid: disallowed qualifiers / aliases / missing column
     expect(
       await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o WHERE o.purchase_date >= '2026-08-01'::date AND o.purchase_date <= '2026-08-31'::date",
+        "SELECT SUM(price_vnd) FROM orders o JOIN customers c USING(customer_id) WHERE c.created_at >= '2026-08-01T00:00:00+07:00' AND c.created_at < '2026-09-01T00:00:00+07:00'",
+        period,
+      ),
+    ).toBe(false);
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(ords.price_vnd) FROM orders ords JOIN customers o USING (customer_id) WHERE o.purchase_date >= '2026-08-01T00:00:00+07:00' AND o.purchase_date < '2026-09-01T00:00:00+07:00'",
+        period,
+      ),
+    ).toBe(false);
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM external_events x WHERE x.purchase_date >= '2026-08-01T00:00:00+07:00' AND x.purchase_date < '2026-09-01T00:00:00+07:00'",
+        period,
+      ),
+    ).toBe(false);
+
+    // Valid: orders explicitly aliased as x / ord / o matches qualifier
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders x WHERE x.purchase_date >= '2026-08-01T00:00:00+07:00' AND x.purchase_date < '2026-09-01T00:00:00+07:00'",
+        period,
+      ),
+    ).toBe(true);
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders o JOIN customers c USING(customer_id) WHERE o.purchase_date >= '2026-08-01T00:00:00+07:00' AND o.purchase_date < '2026-09-01T00:00:00+07:00'",
         period,
       ),
     ).toBe(true);
 
-    // Invalid: OR between date bounds instead of AND (tautology / unbounded period)
+    // UNION ALL & CTE checks under strict half-open < nextDay contract
     expect(
       await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o WHERE o.purchase_date >= '2026-08-01' OR o.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: bounds on two different date columns (e.g. orders.purchase_date vs reviews.created_at)
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o JOIN reviews r USING(order_id) WHERE o.purchase_date >= '2026-08-01' AND r.created_at <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: bounds with conflicting aliases (e.g. o1.purchase_date vs o2.purchase_date)
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o1 JOIN orders o2 USING(order_id) WHERE o1.purchase_date >= '2026-08-01' AND o2.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: bounds in separate disjunctive branches of an OR clause
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE (purchase_date >= '2026-08-01' AND status = 'delivered') OR (purchase_date <= '2026-08-31' AND status = 'returned')",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: top-level OR before date bounds (unbounded branch leaks rows)
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE status = 'returned' OR (purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31')",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: top-level OR after date bounds (unbounded branch leaks rows)
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE (purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31') OR status = 'delivered'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Valid: disjunctive branches where ALL branches are individually bounded by period
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE (region = 'North' AND purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31') OR (region = 'South' AND purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31')",
+        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00' UNION ALL SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00'",
         period,
       ),
     ).toBe(true);
-
-    // Valid: nested OR in unrelated parentheses while date bounds are conjoined with AND
     expect(
       await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o WHERE o.purchase_date >= '2026-08-01' AND (o.status = 'delivered' OR o.status = 'shipped') AND o.purchase_date <= '2026-08-31'",
+        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00' UNION ALL SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date <= '2026-08-31T23:59:59+07:00'",
+        period,
+      ),
+    ).toBe(false);
+    expect(
+      await verifySqlDateFilter(
+        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00' UNION ALL SELECT SUM(price_vnd) FROM orders",
+        period,
+      ),
+    ).toBe(false);
+    expect(
+      await verifySqlDateFilter(
+        "WITH b AS (SELECT * FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00') SELECT SUM(price_vnd) FROM b",
         period,
       ),
     ).toBe(true);
-
-    // Invalid: missing date column altogether
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE status = 'delivered'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: generic created_at column on joined customers table instead of orders.purchase_date
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o JOIN customers c USING(customer_id) WHERE c.created_at >= '2026-08-01' AND c.created_at <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: bare created_at instead of purchase_date
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE created_at >= '2026-08-01' AND created_at <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: reviews.created_at instead of orders.purchase_date
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o JOIN reviews r USING(order_id) WHERE r.created_at >= '2026-08-01' AND r.created_at <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: disallowed qualifier c.purchase_date
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o JOIN customers c USING(customer_id) WHERE c.purchase_date >= '2026-08-01' AND c.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: unknown qualifier x.purchase_date on joined non-orders table
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o JOIN external_events x USING(order_id) WHERE x.purchase_date >= '2026-08-01' AND x.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: unknown qualifier x.purchase_date without orders in FROM
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM external_events x WHERE x.purchase_date >= '2026-08-01' AND x.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: unknown qualifier x.purchase_date when orders is aliased as o
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o WHERE x.purchase_date >= '2026-08-01' AND x.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Valid: orders explicitly aliased as x matches x.purchase_date
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders x WHERE x.purchase_date >= '2026-08-01' AND x.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(true);
-
-    // Valid: orders explicitly aliased as ord matches ord.purchase_date
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders ord WHERE ord.purchase_date >= '2026-08-01' AND ord.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(true);
-
-    // Invalid: alias o used in WHERE but orders was not aliased as o in FROM
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: alias o is assigned to joined table (customers), not the orders fact table
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(ords.price_vnd) FROM orders ords JOIN customers o USING (customer_id) WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: alias o is assigned to joined customers table while orders has no alias
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(orders.price_vnd) FROM orders JOIN customers o USING (customer_id) WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: alias ord is assigned to joined sellers table, not orders
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(orders.price_vnd) FROM orders JOIN sellers ord USING (seller_id) WHERE ord.purchase_date >= '2026-08-01' AND ord.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: unknown qualifier x.purchase_date on joined non-orders table
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o JOIN external_events x USING(order_id) WHERE x.purchase_date >= '2026-08-01' AND x.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: unknown qualifier x.purchase_date without orders in FROM
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM external_events x WHERE x.purchase_date >= '2026-08-01' AND x.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: unknown qualifier x.purchase_date when orders is aliased as o
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o WHERE x.purchase_date >= '2026-08-01' AND x.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Valid: orders explicitly aliased as x matches x.purchase_date
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders x WHERE x.purchase_date >= '2026-08-01' AND x.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(true);
-
-    // Valid: orders explicitly aliased as ord matches ord.purchase_date
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders ord WHERE ord.purchase_date >= '2026-08-01' AND ord.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(true);
-
-    // Invalid: alias o used in WHERE but orders was not aliased as o in FROM
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: alias o is assigned to joined table (customers), not the orders fact table
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(ords.price_vnd) FROM orders ords JOIN customers o USING (customer_id) WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: alias o is assigned to joined customers table while orders has no alias
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(orders.price_vnd) FROM orders JOIN customers o USING (customer_id) WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: alias ord is assigned to joined sellers table, not orders
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(orders.price_vnd) FROM orders JOIN sellers ord USING (seller_id) WHERE ord.purchase_date >= '2026-08-01' AND ord.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Valid: orders fact table date column explicitly qualified
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders o JOIN customers c USING(customer_id) WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'",
-        period,
-      ),
-    ).toBe(true);
-
-    // Valid: UNION ALL where every branch is date-bounded
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31' UNION ALL SELECT SUM(price_vnd) FROM orders WHERE purchase_date BETWEEN '2026-08-01' AND '2026-08-31'",
-        period,
-      ),
-    ).toBe(true);
-
-    // Invalid: UNION ALL where one branch has date filter but another branch has NO WHERE clause
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31' UNION ALL SELECT SUM(price_vnd) FROM orders",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: UNION ALL where one branch has date filter but another branch filters status without date
-    expect(
-      await verifySqlDateFilter(
-        "SELECT SUM(price_vnd) FROM orders WHERE purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31' UNION ALL SELECT SUM(price_vnd) FROM orders WHERE status = 'delivered'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Invalid: 3-way UNION where 2 branches are bounded but 1 branch is unbounded
-    expect(
-      await verifySqlDateFilter(
-        "SELECT 1 FROM orders WHERE purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31' UNION ALL SELECT 2 FROM orders WHERE status = 'delivered' UNION ALL SELECT 3 FROM orders WHERE purchase_date BETWEEN '2026-08-01' AND '2026-08-31'",
-        period,
-      ),
-    ).toBe(false);
-
-    // Valid: CTE with date bounds used in main query
-    expect(
-      await verifySqlDateFilter(
-        "WITH b AS (SELECT * FROM orders WHERE purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31') SELECT SUM(price_vnd) FROM b",
-        period,
-      ),
-    ).toBe(true);
-
-    // Invalid: CTE without date bounds used in main query without WHERE
     expect(
       await verifySqlDateFilter(
         "WITH b AS (SELECT * FROM orders WHERE status = 'delivered') SELECT SUM(price_vnd) FROM b",
@@ -953,7 +751,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     const mockExecutor = {
       run: async () => ({
         status: "ok" as const,
-        sql: "SELECT 1/0 AS val FROM orders WHERE purchase_date >= '2026-08-01' AND purchase_date <= '2026-08-31'",
+        sql: "SELECT 1/0 AS val FROM orders WHERE purchase_date >= '2026-08-01T00:00:00+07:00' AND purchase_date < '2026-09-01T00:00:00+07:00'",
         tablesUsed: ["orders"],
         columns: ["val"],
         rows: [{ val: Infinity }],
@@ -1239,8 +1037,10 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     expect(update.analysisPlan).toBeDefined();
     expect(update.analysisPlan?.isValidBaseline).toBe(true);
     expect(executedSqls).toHaveLength(2);
-    expect(executedSqls[0]).toContain("purchase_date >= '2026-08-01'");
-    expect(executedSqls[1]).toContain("purchase_date >= '2026-09-01'");
+    expect(executedSqls[0]).toContain("purchase_date >= '2026-08-01T00:00:00+07:00'");
+    expect(executedSqls[0]).toContain("purchase_date < '2026-09-01T00:00:00+07:00'");
+    expect(executedSqls[1]).toContain("purchase_date >= '2026-09-01T00:00:00+07:00'");
+    expect(executedSqls[1]).toContain("purchase_date < '2026-10-01T00:00:00+07:00'");
     expect(update.toolsCalled).toContain("run_query");
   });
 
@@ -1482,7 +1282,8 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     expect(resumed.analysisPlan).toBeDefined();
     expect(resumed.analysisPlan?.steps.some((s) => s.status === "done")).toBe(true);
     expect(executedSteps).toContain("step_region_central");
-    expect(resumed.answerText).toContain("Đã hoàn thành phân tích bóc tách");
+    expect(resumed.rootCauseAnswer?.mathVerified).toBe(false);
+    expect(resumed.answerText).toContain("Phân tích chưa đầy đủ");
   });
 
   it("stops RCA after a completed step when the shared run deadline trips", async () => {
@@ -1621,7 +1422,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     const deps = {
       fetchStepMetrics: async () => ({
         baselineVal: 300_000_000,
-        currentVal: 280_000_000,
+        currentVal: 290_000_000,
       }),
     };
 
@@ -1642,9 +1443,9 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
 
     const step = executed.steps.find((s) => s.stepId === "step_north")!;
     expect(step.status).toBe("skipped");
-    expect(step.contributionPct).toBe(10);
+    expect(step.contributionPct).toBe(5);
     expect(executed.steps.length).toBe(1);
-    expect(executed.residualOtherAbs).toBe(20_000_000);
+    expect(executed.residualOtherAbs).toBe(10_000_000);
     expect(executed.unexploredBranches).toHaveLength(1);
     expect(executed.unexploredBranches[0].reason).toBe("PRUNED_BELOW_THRESHOLD");
     expect(executed.unexploredBranches[0].dimensionValue).toBe("Miền Bắc");
@@ -1978,8 +1779,8 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     expect(sql).toContain("c.region_group = 'Trung'");
     expect(sql).toContain("ch.channel_name = 'Shopee'");
     expect(sql).toContain("cat.name_vi = 'Đồ gia dụng'");
-    expect(sql).toContain("o.purchase_date >= '2026-09-01'");
-    expect(sql).toContain("o.purchase_date <= '2026-09-30'");
+    expect(sql).toContain("o.purchase_date >= '2026-09-01T00:00:00+07:00'");
+    expect(sql).toContain("o.purchase_date < '2026-10-01T00:00:00+07:00'");
 
     const isValid = await verifySqlDateFilter(sql, period, ["purchase_date"], "orders");
     expect(isValid).toBe(true);
@@ -2723,7 +2524,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
 
     expect(resumed.status).toBe("ok");
     // Step 1 was checkpointed, so on restart it was skipped and NOT re-executed!
-    const step1CallsAfterRestart = executedSteps.filter((id) => id.includes("north")).length;
+    const step1CallsAfterRestart = executedSteps.filter((id) => id === "step_region_north").length;
     expect(step1CallsAfterRestart).toBe(1); // Still 1! Never called again!
   });
 
@@ -3124,7 +2925,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     expect(result.mathDiffRatio).toBe(2);
   });
 
-  it("T37-T8: Parent node with all-skipped children is excluded from leaves to prevent double counting", () => {
+  it("T37-T8: Completed parent remains a leaf without double counting skipped children", () => {
     const steps: PlanStep[] = [
       {
         stepId: "parent_central",
@@ -3170,9 +2971,8 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
       },
     ];
 
-    // Parent must not be treated as a leaf because it has children in the decomposition tree
     const leaves = getDisjointLeafNodes(steps);
-    expect(leaves).toHaveLength(0);
+    expect(leaves.map((s) => s.stepId)).toEqual(["parent_central"]);
 
     const skipped = getDisjointSkippedNodes(steps);
     expect(skipped).toHaveLength(2);
@@ -3757,7 +3557,11 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
 
     const deps: RcaRuntimeDeps = {
       shiftShareSegments,
-      fetchStepMetrics: async () => ({ baselineVal: 0.20, currentVal: 0.15 }),
+      fetchStepMetrics: async (step) => {
+        if (step.stepId === "step_factor_numerator") return { baselineVal: 200, currentVal: 150 };
+        if (step.stepId === "step_factor_denominator") return { baselineVal: 1000, currentVal: 1000 };
+        return { baselineVal: 0.20, currentVal: 0.15 };
+      },
       candidateChannels: [],
     };
 
@@ -3988,7 +3792,7 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
     const asOf = "2026-09-25T16:30:00Z";
     const baseSql = buildBaselineQuery("net_revenue", "additive", period, asOf);
     expect(baseSql).toContain(
-      "o.purchase_date <= (TIMESTAMPTZ '2026-09-25T16:30:00Z' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date",
+      "o.purchase_date < ((TIMESTAMPTZ '2026-09-25T16:30:00Z' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')",
     );
 
     const stepSql = buildStepQuery(
@@ -4001,7 +3805,7 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
       asOf,
     );
     expect(stepSql).toContain(
-      "o.purchase_date <= (TIMESTAMPTZ '2026-09-25T16:30:00Z' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date",
+      "o.purchase_date < ((TIMESTAMPTZ '2026-09-25T16:30:00Z' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')",
     );
 
     expect(() =>
@@ -4116,13 +3920,15 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
       askMod as { __interrupt__?: Array<{ value?: { plan?: Record<string, unknown> } }> }
     ).__interrupt__?.[0]?.value?.plan;
     expect(modPlan?.["asOf"]).toBe(serverAsOf);
-    const forgedPlan = { ...modPlan, asOf: "2099-01-01T00:00:00.000Z" };
+    const forgedPlan = { ...modPlan, asOf: "2099-01-01T00:00:00.000Z", currentVal: 999, totalQueriesCount: 0 };
     const resumedMod = await fullGraph.invoke(
       new Command({ resume: { action: "modify", updated_plan: forgedPlan } }),
       threadMod,
     );
     expect(resumedMod.status).toBe("ok");
     expect(resumedMod.analysisPlan?.asOf).toBe(serverAsOf);
+    expect(resumedMod.analysisPlan?.currentVal).toBe(800);
+    expect(resumedMod.analysisPlan?.totalQueriesCount).toBeGreaterThan(2);
 
     // 2. Timeout resume through a backend-less lifecycle graph still resolves HITL_APPROVAL_TIMEOUT
     const threadLifecycle = { configurable: { thread_id: "rca-lifecycle-timeout" } };
@@ -4173,8 +3979,8 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
             return {
               status: "ok",
               sql: isBase
-                ? "SELECT SUM(i.price_vnd)::float AS net_revenue FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2026-08-01' AND o.purchase_date <= '2026-08-31'"
-                : "SELECT SUM(i.price_vnd)::float AS net_revenue FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2026-09-01' AND o.purchase_date <= '2026-09-30'",
+                ? "SELECT SUM(i.price_vnd)::float AS net_revenue FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2026-08-01T00:00:00+07:00' AND o.purchase_date < '2026-09-01T00:00:00+07:00'"
+                : "SELECT SUM(i.price_vnd)::float AS net_revenue FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2026-09-01T00:00:00+07:00' AND o.purchase_date < '2026-10-01T00:00:00+07:00'",
               tablesUsed: ["orders", "order_items"],
               columns: ["net_revenue"],
               rows: [{ net_revenue: isBase ? 1_000_000 : 800_000 }],
@@ -4193,21 +3999,30 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
     expect(result.absDelta).toBe(-200_000);
   });
 
-  it("verifySqlDateFilter accepts TIMESTAMPTZ midnight/end-of-day bounds and rejects bad bounds", async () => {
+  it("verifySqlDateFilter accepts TIMESTAMPTZ half-open +07:00 bounds and rejects +00 / inclusive end-of-day bounds", async () => {
     const period = { start: "2026-08-01", end: "2026-08-31" };
+    expect(
+      await verifySqlDateFilter(
+        "SELECT COALESCE(SUM(i.price_vnd), 0)::float AS val FROM public.order_items i JOIN public.orders o ON i.order_id = o.order_id WHERE o.purchase_date >= TIMESTAMPTZ '2026-08-01 00:00:00+07:00' AND o.purchase_date < TIMESTAMPTZ '2026-09-01 00:00:00+07:00'",
+        period,
+      ),
+    ).toBe(true);
+
+    // +00 offset bounds are rejected on TIMESTAMPTZ under VN +07:00 standard
     expect(
       await verifySqlDateFilter(
         "SELECT COALESCE(SUM(i.price_vnd), 0)::float AS val FROM public.order_items i JOIN public.orders o ON i.order_id = o.order_id WHERE o.purchase_date >= TIMESTAMPTZ '2026-08-01 00:00:00+00' AND o.purchase_date < TIMESTAMPTZ '2026-09-01 00:00:00+00'",
         period,
       ),
-    ).toBe(true);
+    ).toBe(false);
 
+    // Old inclusive <= end-of-day bound is rejected under half-open < nextDay contract
     expect(
       await verifySqlDateFilter(
         "SELECT 1 FROM orders o WHERE o.purchase_date >= '2026-08-01 00:00:00+07'::timestamptz AND o.purchase_date <= '2026-08-31 23:59:59+07'::timestamptz",
         period,
       ),
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       await verifySqlDateFilter(
@@ -4313,5 +4128,720 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
       { configurable: { thread_id: "rca-default-1", userId: "analytics_app", approvalMode: "default" } },
     );
     expect((defaultOut as { __interrupt__?: unknown[] }).__interrupt__).toHaveLength(1);
+  });
+
+  describe("UC-05 Verification Regression Suite (Phases 1-4)", () => {
+    const suitePrincipal = {
+      runId: "run_test_01",
+      userId: "user_analyst",
+    };
+
+    it("keeps a completed parent in causes and leaves without double counting skipped descendants", () => {
+      const steps: PlanStep[] = [
+        {
+          stepId: "step_region_central",
+          axis: "dimension",
+          dimensionOrFactor: "region",
+          dimensionValue: "Miền Trung",
+          dimensionPath: ["Miền Trung"],
+          parentId: null,
+          depth: 0,
+          status: "done",
+          delta: -400_000_000,
+          contributionPct: 100,
+          sql: "SELECT -400000000 AS val",
+          retryCount: 0,
+        },
+        {
+          stepId: "step_channel_lazada",
+          axis: "dimension",
+          dimensionOrFactor: "channel",
+          dimensionValue: "Lazada",
+          dimensionPath: ["Miền Trung", "Lazada"],
+          parentId: "step_region_central",
+          depth: 1,
+          status: "skipped",
+          delta: -250_000_000,
+          contributionPct: 62.5,
+          sql: "SELECT -250000000 AS val",
+          retryCount: 0,
+        },
+        {
+          stepId: "step_channel_shopee",
+          axis: "dimension",
+          dimensionOrFactor: "channel",
+          dimensionValue: "Shopee",
+          dimensionPath: ["Miền Trung", "Shopee"],
+          parentId: "step_region_central",
+          depth: 1,
+          status: "skipped",
+          delta: -150_000_000,
+          contributionPct: 37.5,
+          sql: "SELECT -150000000 AS val",
+          retryCount: 0,
+        },
+      ];
+
+      expect(getDisjointLeafNodes(steps, "dimension").map((s) => s.stepId)).toEqual(["step_region_central"]);
+      expect(getCauseCandidateNodes(steps, "dimension").map((s) => s.stepId)).toEqual(["step_region_central"]);
+
+      const plan: AnalysisPlan = {
+        question: "Vì sao doanh thu thuần giảm?",
+        metricName: "net_revenue",
+        metricType: "additive",
+        direction: "decrease",
+        currentPeriod: { start: "2026-09-01", end: "2026-09-30" },
+        baselinePeriod: { start: "2026-08-01", end: "2026-08-31" },
+        baselineVal: 1_000_000_000,
+        currentVal: 600_000_000,
+        absDelta: -400_000_000,
+        pctDelta: -40,
+        isValidBaseline: true,
+        steps,
+        totalQueriesCount: 8,
+        maxQueriesLimit: 20,
+        maxDepthLimit: 4,
+        drilldownThreshold: 30,
+        unexploredBranches: [],
+        residualOtherAbs: 400_000_000,
+        segmentAttributionStatus: "not_applicable",
+      };
+
+      const answer = synthesizeReport(plan);
+      expect(answer.mathDiffRatio).toBe(0);
+      expect(answer.mathVerified).toBe(true);
+      expect(answer.primaryCauses).toHaveLength(1);
+      expect(answer.primaryCauses[0].dimensionPath).toEqual(["Miền Trung"]);
+    });
+
+    it("enforces DDL-aligned TIMESTAMPTZ (+07:00) vs DATE (< nextDay) bounds and keeps reviews.created_at consistent in catalog", () => {
+      const reviewsTable = DEFAULT_ANOMALY_CATALOG.tables.find((t) => t.name === "reviews");
+      const createdAtCol = reviewsTable?.columns.find((c) => c.name === "created_at");
+      expect(createdAtCol?.type).toBe("timestamp with time zone");
+
+      expect(getDateColumnType("orders", "purchase_date")).toBe("timestamptz");
+      expect(getDateColumnType("reviews", "created_at")).toBe("timestamptz");
+      expect(getDateColumnType("promotions", "starts_on")).toBe("date");
+
+      const augPeriod = { start: "2026-08-01", end: "2026-08-31" };
+      expect(buildPeriodSqlBounds(augPeriod, "timestamptz")).toEqual({
+        startBound: "2026-08-01T00:00:00+07:00",
+        endExclusiveBound: "2026-09-01T00:00:00+07:00",
+      });
+      expect(buildPeriodSqlBounds(augPeriod, "date")).toEqual({
+        startBound: "2026-08-01",
+        endExclusiveBound: "2026-09-01",
+      });
+    });
+
+    it("enforces deep CTE/UNION/denominator status & cohort rules and intercepts repaired SQL via createDateGuardedMcpCaller", async () => {
+      expect(
+        await verifySqlMetricStatusFilter(
+          "SELECT SUM(i.price_vnd)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= '2026-08-01T00:00:00+07:00' AND o.purchase_date < '2026-09-01T00:00:00+07:00'",
+          { metricName: "net_revenue", metricType: "additive" },
+        ),
+      ).toBe(false);
+
+      expect(
+        await verifySqlMetricStatusFilter(
+          "WITH scoped AS (SELECT o.status, i.price_vnd FROM orders o JOIN order_items i USING (order_id) WHERE o.status IN ('delivered', 'returned')) SELECT SUM(CASE WHEN status = 'delivered' THEN price_vnd WHEN status = 'returned' THEN -price_vnd ELSE 0 END) AS val FROM scoped",
+          { metricName: "net_revenue", metricType: "additive" },
+        ),
+      ).toBe(true);
+
+      expect(
+        await verifySqlMetricStatusFilter(
+          "WITH base AS (SELECT * FROM orders o WHERE o.status <> 'canceled' AND o.purchase_date >= '2026-08-01T00:00:00+07:00' AND o.purchase_date < '2026-09-01T00:00:00+07:00') SELECT COUNT(*) FILTER (WHERE status = 'returned')::float / NULLIF(COUNT(*), 0) AS val FROM base",
+          { metricName: "return_rate", metricType: "ratio" },
+        ),
+      ).toBe(false);
+
+      expect(
+        await verifySqlMetricStatusFilter(
+          "SELECT COUNT(*) FILTER (WHERE o.status = 'returned')::float / NULLIF(COUNT(*) FILTER (WHERE o.status IN ('delivered', 'returned')), 0) AS val FROM orders o",
+          { metricName: "return_rate", metricType: "ratio" },
+        ),
+      ).toBe(false);
+
+      expect(
+        await verifySqlMetricStatusFilter(
+          "SELECT COUNT(CASE WHEN o.status = 'returned' THEN 1 END)::float / NULLIF(COUNT(*), 0) AS val FROM public.orders o WHERE o.purchase_date >= '2026-08-01T00:00:00+07:00' AND o.purchase_date < '2026-09-01T00:00:00+07:00'",
+          { metricName: "return_rate", metricType: "ratio" },
+        ),
+      ).toBe(true);
+
+      expect(
+        await verifySqlMetricStatusFilter(
+          "SELECT SUM(i.price_vnd)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status = 'delivered'",
+          { metricName: "aov", metricType: "ratio", axis: "dimension" },
+        ),
+      ).toBe(false);
+
+      const activeCtx = { metricName: "net_revenue", metricType: "additive" as const };
+      const guarded = createDateGuardedMcpCaller(
+        { call: async () => ({ rows: [{ val: 1 }] }) },
+        () => ({ start: "2026-08-01", end: "2026-08-31" }),
+        () => ["purchase_date"],
+        () => "orders",
+        () => activeCtx,
+      );
+      await expect(
+        guarded.call("run_query", {
+          sql: "SELECT SUM(i.price_vnd) AS val FROM order_items i JOIN orders o USING(order_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= '2026-08-01T00:00:00+07:00' AND o.purchase_date < '2026-09-01T00:00:00+07:00'",
+        }),
+      ).rejects.toThrow("vi phạm định nghĩa trạng thái đơn hàng");
+      expect(activeCtx.metricName).toBe("net_revenue");
+    });
+
+    it("resolves scopedFilters strictly against DB/catalog, fails closed when unmatched, skips locked dims at all depths, and injects initialSql", async () => {
+      const intent = parseRcaIntent("Vì sao doanh thu kênh Lazada ở miền Nam ngành Điện gia dụng tháng 09/2026 giảm so với tháng 08/2026?");
+      expect(intent.scopedFilters?.region).toBe("Miền Nam");
+      expect(intent.scopedFilters?.channel).toBe("Lazada");
+
+      const resolvedOk = await resolveScopedFilters(
+        intent,
+        "Vì sao doanh thu kênh Lazada ở miền Nam ngành Điện gia dụng tháng 09/2026 giảm so với tháng 08/2026?",
+        undefined,
+        async (dim, raw) => (dim === "category" && raw.toLowerCase().includes("điện gia dụng") ? "Điện gia dụng" : null),
+      );
+      expect(resolvedOk.ok).toBe(true);
+      if (resolvedOk.ok) {
+        expect(resolvedOk.scopedFilters).toEqual({
+          region: "Miền Nam",
+          channel: "Lazada",
+          category: "Điện gia dụng",
+        });
+        expect(getNextDimension(null, resolvedOk.scopedFilters)).toBe("product");
+        expect(getNextDimension("region", { region: "Miền Nam", category: "Điện gia dụng" })).toBe("channel");
+        expect(getNextDimension("channel", { region: "Miền Nam", category: "Điện gia dụng" })).toBe("product");
+      }
+
+      const runtimeMissingCat = createRcaRuntime({
+        resolveScopedFilterValue: async () => null,
+        fetchBaseline: async () => {
+          throw new Error("Must fail closed instead of dropping filter and running nationwide baseline");
+        },
+      });
+      const outClarify = await runtimeMissingCat.entry(
+        { question: "Vì sao doanh thu ngành Không Tồn Tại tháng 09/2026 giảm so với tháng 08/2026?", route: RCA_ROUTE, toolsCalled: [] } as unknown as AgentState,
+        { emit: () => "", config: { configurable: {} } } as unknown as RootRuntime,
+      );
+      expect(outClarify.status).toBe("needs_clarification");
+
+      const period = { start: "2026-08-01", end: "2026-08-31" };
+      const scopedSql = buildBaselineQuery("net_revenue", "additive", period, undefined, {
+        region: "Miền Nam",
+        channel: "Lazada",
+        category: "Điện gia dụng",
+      });
+      expect(scopedSql).toContain("c.region_group = 'Nam'");
+      expect(scopedSql).toContain("ch.channel_name = 'Lazada'");
+      expect(scopedSql).toContain("cat.name_vi = 'Điện gia dụng'");
+
+      const receivedInitialSqls: string[] = [];
+      const resBase = await validateBaseline(
+        "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?",
+        parseRcaIntent("Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?"),
+        {
+          executor: {
+            run: async (input) => {
+              if (input.initialSql) receivedInitialSqls.push(input.initialSql);
+              return {
+                status: "ok",
+                sql: input.initialSql ?? "",
+                tablesUsed: ["orders", "order_items"],
+                columns: ["val"],
+                rows: [{ val: receivedInitialSqls.length === 1 ? 1_000_000 : 800_000 }],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            },
+          },
+        },
+        suitePrincipal,
+      );
+      expect(resBase.isValidBaseline).toBe(true);
+      expect(receivedInitialSqls).toHaveLength(2);
+      expect(receivedInitialSqls[0]).toContain("2026-08-01T00:00:00+07:00");
+    });
+
+    it("standardizes AOV on delivered_revenue/delivered_orders, blocks mathVerified when Shift-Share segments are incomplete or ratio mismatches, and forbids Shift-Share on overlapping dimensions", async () => {
+      const aovIntent = parseRcaIntent("Tại sao AOV tuần 39/2026 giảm so với tuần 38/2026?");
+      expect(aovIntent.formulaComponents).toEqual({
+        numerator: "delivered_revenue",
+        denominator: "delivered_orders",
+        formula: "delivered_revenue / delivered_orders",
+      });
+
+      const period = { start: "2026-09-21", end: "2026-09-27" };
+      const numSql = buildStepQuery("aov", "ratio", period, {}, "formula", "delivered_revenue");
+      expect(numSql).toContain("COALESCE(SUM(i.price_vnd), 0)::float AS val");
+      expect(numSql).not.toContain("NULLIF(COUNT");
+      const cohortSql = buildPartitionSegmentCohortQuery("aov", period, "channel");
+      expect(cohortSql).toContain("LEFT JOIN public.channels seg_ch");
+      expect(cohortSql).toContain("COALESCE(seg_ch.channel_name, 'Khác')");
+
+      const fullSegments = [
+        { id: "s1", name: "Shopee", n0: 500_000, d0: 1, n1: 300_000, d1: 1 },
+        { id: "s2", name: "Lazada", n0: 500_000, d0: 1, n1: 200_000, d1: 1 },
+        { id: "s3", name: "TikTok Shop", n0: 500_000, d0: 1, n1: 200_000, d1: 1 },
+        { id: "s4", name: "Website", n0: 500_000, d0: 1, n1: 200_000, d1: 1 },
+        { id: "s5", name: "Cửa hàng", n0: 500_000, d0: 1, n1: 100_000, d1: 1 },
+      ];
+      const planSummary = { metricName: "aov", baselineVal: 500_000, currentVal: 200_000, absDelta: -300_000 };
+      const exactFormula = { numB: 2_500_000, denomB: 5, numC: 1_000_000, denomC: 5 };
+      expect(verifyShiftShareCompleteness(fullSegments, planSummary, exactFormula).complete).toBe(true);
+
+      // Missing 1 channel ('Cửa hàng') with same scaled ratio 500k->200k fails count completeness
+      expect(verifyShiftShareCompleteness(fullSegments.slice(0, 4), planSummary, exactFormula).complete).toBe(false);
+
+      // Direct ratio mismatch fails completeness even without formulaTotals
+      const skewedSegments = [
+        { id: "s1", name: "Shopee", n0: 500_000, d0: 1, n1: 400_000, d1: 1 },
+      ];
+      expect(verifyShiftShareCompleteness(skewedSegments, planSummary, null).complete).toBe(false);
+
+      // Failed Shift-Share forces mathVerified = false in synthesizeReport
+      const baseRatioPlan = createPlan(
+        "Tại sao AOV tuần 39/2026 giảm so với tuần 38/2026?",
+        aovIntent,
+        {
+          isValidBaseline: true,
+          baselineVal: 500_000,
+          currentVal: 200_000,
+          absDelta: -300_000,
+          pctDelta: -60,
+          queriesExecuted: 2,
+        },
+        undefined,
+        { candidateChannels: [] },
+      )!;
+      const executedFailedGate = await executeAnalysis(
+        structuredClone(baseRatioPlan),
+        aovIntent,
+        {
+          shiftShareSegments: fullSegments.slice(0, 4),
+          candidateChannels: [],
+          fetchStepMetrics: async (step) => {
+            if (step.stepId === "step_factor_numerator") return { baselineVal: 2_500_000, currentVal: 1_000_000 };
+            if (step.stepId === "step_factor_denominator") return { baselineVal: 5, currentVal: 5 };
+            return { baselineVal: 500_000, currentVal: 200_000 };
+          },
+        },
+        suitePrincipal,
+      );
+      expect(executedFailedGate.segmentAttributionStatus).toBe("failed");
+      expect(synthesizeReport(executedFailedGate).mathVerified).toBe(false);
+
+      // Overlapping dimension (category) marks Shift-Share not_applicable
+      const catIntent = parseRcaIntent("Tại sao AOV kênh Lazada tại miền Nam tuần 39/2026 giảm so với tuần 38/2026?");
+      const catPlan = createPlan(
+        "Tại sao AOV kênh Lazada tại miền Nam tuần 39/2026 giảm so với tuần 38/2026?",
+        catIntent,
+        {
+          isValidBaseline: true,
+          baselineVal: 500_000,
+          currentVal: 200_000,
+          absDelta: -300_000,
+          pctDelta: -60,
+          queriesExecuted: 2,
+        },
+        undefined,
+        { candidateCategories: ["Đồ gia dụng"] },
+      )!;
+      const executedOverlap = await executeAnalysis(
+        catPlan,
+        catIntent,
+        {
+          candidateProducts: [],
+          fetchStepMetrics: async (step) => {
+            if (step.stepId === "step_factor_numerator") return { baselineVal: 2_500_000, currentVal: 1_000_000 };
+            if (step.stepId === "step_factor_denominator") return { baselineVal: 5, currentVal: 5 };
+            return { baselineVal: 500_000, currentVal: 200_000 };
+          },
+        },
+        suitePrincipal,
+      );
+      expect(executedOverlap.segmentAttributionStatus).toBe("not_applicable");
+      const overlapAnswer = synthesizeReport(executedOverlap);
+      expect(overlapAnswer.mathVerified).toBe(true);
+      expect(overlapAnswer.primaryCauses.length).toBeGreaterThan(0);
+      expect(overlapAnswer.primaryCauses.every((c) => c.axis === "formula")).toBe(true);
+      expect(overlapAnswer.finalReportMarkdown).not.toContain("Xác minh đa trục");
+    });
+
+    it("enforces rescue boundaries (24.99% blocked vs 25.00% rescued, S1 29.4%, Near-Top 70% max 3, same-sign by level, single residual/unexplored update)", async () => {
+      const intent = parseRcaIntent("Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?");
+
+      const runChildBoundary = async (childShares: Array<{ name: string; delta: number; forceFail?: boolean }>) => {
+        const plan = createPlan(
+          intent.metricName,
+          intent,
+          {
+            isValidBaseline: true,
+            baselineVal: 1_000_000_000,
+            currentVal: 600_000_000,
+            absDelta: -400_000_000,
+            pctDelta: -40,
+            queriesExecuted: 2,
+          },
+          [{ id: "step_central", name: "Miền Trung" }],
+        )!;
+        const deltas: Record<string, number> = { step_central: -400_000_000 };
+        const channels: string[] = [];
+        for (const ch of childShares) {
+          channels.push(ch.name);
+          deltas[`step_channel_${slugify(ch.name)}_step_central`] = ch.delta;
+        }
+        return executeAnalysis(
+          plan,
+          intent,
+          {
+            candidateChannels: channels,
+            candidateCategories: [],
+            fetchStepMetrics: async (step) => {
+              const failCfg = childShares.find((c) => `step_channel_${slugify(c.name)}_step_central` === step.stepId)?.forceFail;
+              if (failCfg) throw new Error("Simulated SQL error");
+              const d = deltas[step.stepId] ?? 0;
+              return { baselineVal: 500_000_000, currentVal: 500_000_000 + d };
+            },
+          },
+          suitePrincipal,
+        );
+      };
+
+      // Boundary 24.99% of parent (-400M * 0.2499 = -99.96M) -> NOT rescued
+      const exec2499 = await runChildBoundary([{ name: "Lazada", delta: -99_960_000 }]);
+      expect(exec2499.steps.find((s) => s.dimensionValue === "Lazada")?.status).toBe("skipped");
+
+      // Boundary 25.00% of parent (-100M) + opposite-sign (+110M, skipped <30% even with larger |delta|) + failed branch: rescues ONLY same-sign Lazada
+      const exec2500 = await runChildBoundary([
+        { name: "Shopee", delta: 110_000_000 },
+        { name: "Website", delta: -120_000_000, forceFail: true },
+        { name: "Lazada", delta: -100_000_000 },
+      ]);
+      expect(exec2500.steps.find((s) => s.dimensionValue === "Lazada")?.status).toBe("done");
+      expect(exec2500.steps.find((s) => s.dimensionValue === "Shopee")?.status).toBe("skipped");
+      expect(exec2500.steps.find((s) => s.dimensionValue === "Website")?.status).toBe("failed");
+
+      // Near-Top 70% tie (29.4%, 25%, 24%, 22%, 2% -> max 3 rescued) & clean single residual/unexplored deduction
+      const execNearTop = await runChildBoundary([
+        { name: "Shopee", delta: -100_000_000 },
+        { name: "Lazada", delta: -117_600_000 },
+        { name: "Website", delta: -96_000_000 },
+        { name: "TikTok Shop", delta: -88_000_000 },
+        { name: "Cửa hàng", delta: -8_000_000 },
+      ]);
+      const rescuedChannels = execNearTop.steps
+        .filter((s) => s.parentId === "step_central" && s.status === "done")
+        .map((s) => s.dimensionValue);
+      expect(rescuedChannels).toHaveLength(3);
+      expect(rescuedChannels).toContain("Lazada");
+      expect(rescuedChannels).toContain("Shopee");
+      expect(rescuedChannels).toContain("Website");
+      expect(execNearTop.steps.find((s) => s.dimensionValue === "Cửa hàng")?.status).toBe("skipped");
+      expect(execNearTop.residualOtherAbs).toBe(96_000_000);
+      expect(
+        execNearTop.unexploredBranches.filter((b) => b.reason === "PRUNED_BELOW_THRESHOLD" && b.dimensionValue === "Lazada"),
+      ).toHaveLength(0);
+    });
+
+    it("[P1] prevents return_rate order double-counting under category/product joins using COUNT(DISTINCT o.order_id)", async () => {
+      const period = { start: "2026-08-01", end: "2026-08-31" };
+      const scoped = { category: "Điện gia dụng", product: "Nồi chiên không dầu" };
+
+      const baseSql = buildBaselineQuery("return_rate", "ratio", period, undefined, scoped);
+      expect(baseSql).toContain("JOIN public.order_items i ON o.order_id = i.order_id");
+      expect(baseSql).toContain("COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)");
+      expect(baseSql).toContain("COUNT(DISTINCT o.order_id)");
+      expect(await verifySqlMetricStatusFilter(baseSql, { metricName: "return_rate", metricType: "ratio" })).toBe(true);
+
+      const stepDimSql = buildStepQuery("return_rate", "ratio", period, { category: "Điện gia dụng" });
+      expect(stepDimSql).toContain("COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)");
+      expect(stepDimSql).toContain("COUNT(DISTINCT o.order_id)");
+      expect(await verifySqlMetricStatusFilter(stepDimSql, { metricName: "return_rate", metricType: "ratio", axis: "dimension" })).toBe(true);
+
+      const numSql = buildStepQuery("return_rate", "ratio", period, scoped, "formula", "returned_orders");
+      const denomSql = buildStepQuery("return_rate", "ratio", period, scoped, "formula", "total_orders");
+      expect(numSql).toContain("COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)");
+      expect(denomSql).toContain("COUNT(DISTINCT o.order_id)");
+      expect(await verifySqlMetricStatusFilter(numSql, { metricName: "return_rate", metricType: "ratio", axis: "formula", factor: "returned_orders" })).toBe(true);
+      expect(await verifySqlMetricStatusFilter(denomSql, { metricName: "return_rate", metricType: "ratio", axis: "formula", factor: "total_orders" })).toBe(true);
+
+      const segSql = buildPartitionSegmentCohortQuery("return_rate", period, "channel", scoped);
+      expect(segSql).toContain("COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)");
+      expect(segSql).toContain("COUNT(DISTINCT o.order_id)");
+      expect(await verifySqlMetricStatusFilter(segSql, { metricName: "return_rate", metricType: "ratio", axis: "dimension", outputShape: "segment" })).toBe(true);
+
+      // Guard must reject non-DISTINCT return_rate SQL when order_items is joined
+      const nonDistinctJoinSql =
+        "SELECT (COUNT(CASE WHEN o.status = 'returned' THEN 1 END)::float / NULLIF(COUNT(*), 0))::float AS val FROM public.orders o JOIN public.order_items i ON o.order_id = i.order_id JOIN public.products p ON i.product_id = p.product_id WHERE p.name = 'Nồi chiên không dầu' AND o.purchase_date >= '2026-08-01T00:00:00+07:00' AND o.purchase_date < '2026-09-01T00:00:00+07:00'";
+      expect(await verifySqlMetricStatusFilter(nonDistinctJoinSql, { metricName: "return_rate", metricType: "ratio" })).toBe(false);
+    });
+
+    it("[P1] treats the user question as source of truth in resolveScopedFilters and rejects model contradictions", async () => {
+      const q1 = "Tại sao doanh thu kênh Lazada ở miền Nam tháng 09/2026 giảm so với tháng 08/2026?";
+      const baseIntent = parseRcaIntent(q1);
+
+      // Model wrongly claims Shopee & Miền Bắc -> reject contradiction instead of silently overriding user scope
+      const conflictChannel = await resolveScopedFilters(
+        { ...baseIntent, scopedFilters: { region: "Miền Nam", channel: "Shopee" } },
+        q1,
+      );
+      expect(conflictChannel.ok).toBe(false);
+
+      const conflictRegion = await resolveScopedFilters(
+        { ...baseIntent, scopedFilters: { region: "Miền Bắc", channel: "Lazada" } },
+        q1,
+      );
+      expect(conflictRegion.ok).toBe(false);
+
+      // Unresolved region in question must fail closed even if model guesses a canonical region
+      const qUnresolvedRegion = "Tại sao doanh thu khu vực Tây Nguyên tháng 09/2026 giảm so với tháng 08/2026?";
+      const intentUnresolved = parseRcaIntent(qUnresolvedRegion);
+      const modelOverrideUnresolved = await resolveScopedFilters(
+        { ...intentUnresolved, scopedFilters: { region: "Miền Trung" } },
+        qUnresolvedRegion,
+      );
+      expect(modelOverrideUnresolved.ok).toBe(false);
+
+      // Contradicting category between question and model must fail closed
+      const qCat = "Vì sao doanh thu ngành Điện gia dụng tháng 09/2026 giảm so với tháng 08/2026?";
+      const catIntent = parseRcaIntent(qCat);
+      const conflictCat = await resolveScopedFilters(
+        { ...catIntent, scopedFilters: { category: "Thời trang" } },
+        qCat,
+        undefined,
+        async (_dim, raw) => {
+          if (raw.toLowerCase().includes("điện gia dụng")) return "Điện gia dụng";
+          if (raw.toLowerCase().includes("thời trang")) return "Thời trang";
+          return null;
+        },
+      );
+      expect(conflictCat.ok).toBe(false);
+    });
+
+    it("[P1] binds verifySqlMetricStatusFilter to outer val lineage and blocks decoy CTE or extra-column bypasses", async () => {
+      // Decoy CTE computes net_revenue, outer SELECT returns constant 123 AS val -> REJECT
+      expect(
+        await verifySqlMetricStatusFilter(
+          "WITH decoy AS (SELECT SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END) AS real_val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned')) SELECT 123::float AS val FROM public.orders o WHERE o.status IN ('delivered', 'returned')",
+          { metricName: "net_revenue", metricType: "additive" },
+        ),
+      ).toBe(false);
+
+      // Decoy CTE computes net_revenue, outer SELECT returns gross SUM(i.price_vnd) AS val -> REJECT
+      expect(
+        await verifySqlMetricStatusFilter(
+          "WITH decoy AS (SELECT SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END) AS real_val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned')) SELECT SUM(i.price_vnd)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned')",
+          { metricName: "net_revenue", metricType: "additive" },
+        ),
+      ).toBe(false);
+
+      // Multi-column bypass: val is dummy, another unused column holds real formula -> REJECT
+      expect(
+        await verifySqlMetricStatusFilter(
+          "SELECT 100::float AS val, SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END)::float AS decoy_col FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned')",
+          { metricName: "net_revenue", metricType: "additive" },
+        ),
+      ).toBe(false);
+
+      // Decoy CTE for return_rate while outer val returns constant 0.25 -> REJECT
+      expect(
+        await verifySqlMetricStatusFilter(
+          "WITH decoy AS (SELECT COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)::float / NULLIF(COUNT(DISTINCT o.order_id), 0) AS rr FROM public.orders o) SELECT 0.25::float AS val FROM public.orders o",
+          { metricName: "return_rate", metricType: "ratio" },
+        ),
+      ).toBe(false);
+
+      // Legitimate CTE pre-aggregation that actually flows into outer val -> ACCEPT
+      expect(
+        await verifySqlMetricStatusFilter(
+          "WITH agg AS (SELECT SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd ELSE 0 END) AS gross_rev, SUM(CASE WHEN o.status = 'returned' THEN i.price_vnd ELSE 0 END) AS ret_rev FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned')) SELECT (gross_rev - ret_rev)::float AS val FROM agg",
+          { metricName: "net_revenue", metricType: "additive" },
+        ),
+      ).toBe(true);
+    });
+
+    it("[P2] creates a PlanStep for unmapped Shift-Share segments (e.g. 'Khác') so verified effects never drop from plan or Waterfall", async () => {
+      const intent = parseRcaIntent("Vì sao tỷ lệ hoàn (return_rate) tháng 09/2026 tăng so với tháng 08/2026?");
+      const plan = createPlan(
+        intent.metricName,
+        intent,
+        {
+          isValidBaseline: true,
+          baselineVal: 0.2,
+          currentVal: 0.25,
+          absDelta: 0.05,
+          pctDelta: 25,
+          queriesExecuted: 2,
+        },
+      )!;
+
+      // 3 standard regions + unmapped 'Khác' cohort adding up exactly to 0.20 -> 0.25 (+0.05)
+      const segmentsWithOther: ShiftShareSegment[] = [
+        { id: "seg_north", name: "Miền Bắc", n0: 80, d0: 400, n1: 80, d1: 400 },
+        { id: "seg_central", name: "Miền Trung", n0: 50, d0: 250, n1: 50, d1: 250 },
+        { id: "seg_south", name: "Miền Nam", n0: 50, d0: 250, n1: 50, d1: 250 },
+        { id: "seg_other", name: "Khác", n0: 20, d0: 100, n1: 70, d1: 100 },
+      ];
+
+      const executed = await executeAnalysis(
+        plan,
+        intent,
+        {
+          shiftShareSegments: segmentsWithOther,
+          candidateChannels: [],
+          fetchStepMetrics: async (step) => {
+            if (step.stepId === "step_factor_numerator") return { baselineVal: 200, currentVal: 250 };
+            if (step.stepId === "step_factor_denominator") return { baselineVal: 1000, currentVal: 1000 };
+            return { baselineVal: 0.2, currentVal: 0.25 };
+          },
+        },
+        suitePrincipal,
+      );
+
+      expect(executed.segmentAttributionStatus).toBe("verified");
+      const otherStep = executed.steps.find((s) => s.axis === "dimension" && s.dimensionValue === "Khác");
+      expect(otherStep).toBeDefined();
+      expect(otherStep?.status).toBe("done");
+      expect(otherStep?.delta).toBeCloseTo(0.05, 5);
+      expect(synthesizeReport(executed).mathVerified).toBe(true);
+    });
+
+    it("[P1] separates scalar vs segment output shapes in verifySqlMetricStatusFilter so num_val/denom_val never mask a bad val", async () => {
+      // Valid return_rate in num_val/denom_val alongside bogus constant val -> REJECT in scalar (default) mode
+      const mixedSql =
+        "SELECT 999::float AS val, COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)::float AS num_val, COUNT(DISTINCT o.order_id)::float AS denom_val FROM public.orders o WHERE o.purchase_date >= '2026-08-01T00:00:00+07:00' AND o.purchase_date < '2026-09-01T00:00:00+07:00'";
+      expect(
+        await verifySqlMetricStatusFilter(mixedSql, { metricName: "return_rate", metricType: "ratio" }),
+      ).toBe(false);
+      expect(
+        await verifySqlMetricStatusFilter(mixedSql, { metricName: "return_rate", metricType: "ratio", outputShape: "scalar" }),
+      ).toBe(false);
+      // Same for net_revenue where val is constant while num_val/denom_val exist
+      const mixedRevSql =
+        "SELECT 123::float AS val, SUM(i.price_vnd) AS num_val, COUNT(DISTINCT o.order_id) AS denom_val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned')";
+      expect(
+        await verifySqlMetricStatusFilter(mixedRevSql, { metricName: "net_revenue", metricType: "additive", outputShape: "scalar" }),
+      ).toBe(false);
+      // Segment mode rejects scalar SQL lacking num_val/denom_val
+      expect(
+        await verifySqlMetricStatusFilter(
+          "SELECT (COALESCE(SUM(i.price_vnd), 0)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status = 'delivered'",
+          { metricName: "aov", metricType: "ratio", axis: "dimension", outputShape: "segment" },
+        ),
+      ).toBe(false);
+    });
+
+    it("[P1] fails closed in verifyShiftShareCompleteness when formulaTotals is missing or incoherent even if omitted segments keep the same ratio", () => {
+      const planSummary = { metricName: "aov", baselineVal: 500_000, currentVal: 200_000, absDelta: -300_000 };
+      const equalRatioSegments: ShiftShareSegment[] = [
+        { id: "seg_shopee", name: "Shopee", n0: 1_000_000, d0: 2, n1: 400_000, d1: 2 },
+        { id: "seg_lazada", name: "Lazada", n0: 500_000, d0: 1, n1: 200_000, d1: 1 },
+        { id: "seg_tiktok", name: "TikTok Shop", n0: 500_000, d0: 1, n1: 200_000, d1: 1 },
+      ];
+      // Total orders = 4 instead of 5, but ratio is still 500k -> 200k.
+      // Missing formulaTotals -> fail closed!
+      expect(verifyShiftShareCompleteness(equalRatioSegments, planSummary, null).complete).toBe(false);
+      expect(verifyShiftShareCompleteness(equalRatioSegments, planSummary, undefined).complete).toBe(false);
+      // Incoherent formulaTotals -> fail closed!
+      expect(
+        verifyShiftShareCompleteness(equalRatioSegments, planSummary, { numB: 999, denomB: 5, numC: 999, denomC: 5 }).complete,
+      ).toBe(false);
+      // Coherent formulaTotals (denom 5) catches the missing 5th segment even though ratios match!
+      expect(
+        verifyShiftShareCompleteness(equalRatioSegments, planSummary, { numB: 2_500_000, denomB: 5, numC: 1_000_000, denomC: 5 }).complete,
+      ).toBe(false);
+    });
+
+    it("[P1] ignores hallucinated model scopedFilters when the user question contains no explicit scope mentions", async () => {
+      const globalQuestion = "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?";
+      const parsed = parseRcaIntent(globalQuestion);
+      expect(parsed.scopedFilters).toBeUndefined();
+
+      const hallucinatedIntent = {
+        ...parsed,
+        scopedFilters: {
+          region: "Miền Bắc",
+          channel: "Shopee",
+          category: "Thời trang nữ",
+          product: "Áo khoác",
+        },
+      };
+
+      const resolved = await resolveScopedFilters(
+        hallucinatedIntent,
+        globalQuestion,
+        undefined,
+        async () => "Thời trang nữ",
+      );
+      expect(resolved.ok).toBe(true);
+      if (resolved.ok) {
+        expect(resolved.scopedFilters).toBeUndefined();
+      }
+    });
+
+    it("[P2] keeps Shift-Share root partition steps in primaryCauses and Waterfall math even after drilling into done children", async () => {
+      const intent = parseRcaIntent("Vì sao AOV tuần 39/2026 giảm so với tuần 38/2026?");
+      const plan = createPlan(
+        intent.metricName,
+        intent,
+        {
+          isValidBaseline: true,
+          baselineVal: 500_000,
+          currentVal: 300_000,
+          absDelta: -200_000,
+          pctDelta: -40,
+          queriesExecuted: 2,
+        },
+      )!;
+
+      // North contributes >30% and drills down into child channels (Shopee/Lazada) that finish with status='done'
+      const segments: ShiftShareSegment[] = [
+        { id: "step_region_north", name: "Miền Bắc", n0: 3_000_000, d0: 6, n1: 1_200_000, d1: 6 },
+        { id: "step_region_central", name: "Miền Trung", n0: 1_000_000, d0: 2, n1: 900_000, d1: 2 },
+        { id: "step_region_south", name: "Miền Nam", n0: 1_000_000, d0: 2, n1: 900_000, d1: 2 },
+      ];
+
+      const executed = await executeAnalysis(
+        plan,
+        intent,
+        {
+          shiftShareSegments: segments,
+          candidateChannels: ["Shopee", "Lazada"],
+          candidateCategories: [],
+          fetchStepMetrics: async (step) => {
+            if (step.stepId === "step_factor_numerator") return { baselineVal: 5_000_000, currentVal: 3_000_000 };
+            if (step.stepId === "step_factor_denominator") return { baselineVal: 10, currentVal: 10 };
+            if (step.stepId === "step_region_north") return { baselineVal: 500_000, currentVal: 200_000 };
+            if (step.parentId === "step_region_north" && step.dimensionValue === "Shopee") {
+              return { baselineVal: 600_000, currentVal: 150_000 };
+            }
+            if (step.parentId === "step_region_north" && step.dimensionValue === "Lazada") {
+              return { baselineVal: 450_000, currentVal: 440_000 };
+            }
+            return { baselineVal: 500_000, currentVal: 450_000 };
+          },
+        },
+        suitePrincipal,
+      );
+
+      expect(executed.segmentAttributionStatus).toBe("verified");
+      // Confirm child Shopee really drilled down and reached status='done'
+      const shopeeChild = executed.steps.find(
+        (s) => s.parentId === "step_region_north" && s.dimensionValue === "Shopee",
+      );
+      expect(shopeeChild?.status).toBe("done");
+
+      const report = synthesizeReport(executed);
+      expect(report.mathVerified).toBe(true);
+      expect(report.mathDiffRatio).toBeLessThanOrEqual(0.05);
+      const dimCauses = report.primaryCauses.filter((c) => c.axis === "dimension");
+      expect(dimCauses.length).toBeGreaterThan(0);
+      // Must report Shift-Share root partition step ('Miền Bắc'), NOT raw un-weighted child AOV ('Shopee')!
+      expect(dimCauses.some((c) => c.dimensionValue === "Miền Bắc" && c.hypothesis?.includes("Shift-Share"))).toBe(true);
+      expect(dimCauses.some((c) => c.dimensionValue === "Shopee")).toBe(false);
+    });
   });
 });

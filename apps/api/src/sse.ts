@@ -16,6 +16,8 @@ import {
   type SseAnswerDeltaData,
   type SseEventName,
   type SseThoughtSummaryData,
+  type AnalysisPlan,
+  type RootCauseAnswer,
 } from "@shared/contracts";
 import { SSE_ALLOWLIST } from "./constants.js";
 
@@ -137,7 +139,14 @@ export function completedPayload(input: {
   resultPreview?: Record<string, unknown>[];
   resultTruncated?: boolean;
   previewWithheld?: boolean;
+  rootCauseAnswer?: RootCauseAnswer;
+  analysisPlan?: AnalysisPlan;
 }): Record<string, unknown> {
+  const safeArtifact = (artifact: RootCauseAnswer | AnalysisPlan | undefined): boolean => {
+    if (!artifact) return false;
+    const encoded = JSON.stringify(artifact);
+    return Buffer.byteLength(encoded, "utf8") <= 90_000 && !containsWirePii(encoded);
+  };
   const payload = {
     status: input.status,
     answerText: input.answerText,
@@ -148,6 +157,8 @@ export function completedPayload(input: {
     ...(input.resultPreview ? { resultPreview: [...input.resultPreview] } : {}),
     ...(input.resultTruncated !== undefined ? { resultTruncated: input.resultTruncated } : {}),
     ...(input.previewWithheld ? { previewWithheld: true } : {}),
+    ...(safeArtifact(input.rootCauseAnswer) ? { rootCauseAnswer: input.rootCauseAnswer } : {}),
+    ...(safeArtifact(input.analysisPlan) ? { analysisPlan: input.analysisPlan } : {}),
   };
   if (containsWirePii(JSON.stringify(payload))) {
     throw new Error("completed answer withheld: possible PII in answer text");

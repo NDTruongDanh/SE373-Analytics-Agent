@@ -3,9 +3,13 @@ import {
   FormulaComponentsSchema,
   MetricTypeSchema,
   PlanStepSchema,
+  RCA_DIMENSIONS,
   RootCauseAnswerSchema,
+  ScopedFiltersSchema,
   TimePeriodSchema,
   dbToolError,
+  rcaFormulaFactors,
+  readRcaRelativeChange,
   type AnalysisPlan,
   type DbToolError,
   type FormulaComponents,
@@ -14,9 +18,11 @@ import {
   type PlanStepAxis,
   type RootCauseAnswer,
   type RootCauseItem,
+  type ScopedFilters,
   type TimePeriod,
 } from "@shared/contracts";
 import * as z from "zod";
+import { addDaysToDate, bangkokDayBounds } from "../alerts/query.js";
 import type {
   AgentState,
   AgentUpdate,
@@ -90,6 +96,7 @@ export const RcaIntentSchema = z.object({
   currentPeriod: TimePeriodSchema,
   baselinePeriod: TimePeriodSchema,
   formulaComponents: FormulaComponentsSchema.optional(),
+  scopedFilters: ScopedFiltersSchema.optional(),
   candidateTables: z.array(z.string()).default([...DEFAULT_RCA_CANDIDATE_TABLES]),
 });
 
@@ -134,6 +141,7 @@ export const DEFAULT_CANDIDATE_CHANNELS = [
   "TikTok Shop",
   "Website",
   "Lazada",
+  "Cửa hàng",
 ];
 
 export const DEFAULT_CANDIDATE_CATEGORIES = [
@@ -143,10 +151,47 @@ export const DEFAULT_CANDIDATE_CATEGORIES = [
   "Điện thoại & Phụ kiện",
 ];
 
-export const DEFAULT_CANDIDATE_PRODUCTS = [
-  "Chảo chống dính Sunhouse",
-  "Nồi chiên không dầu Philips",
-];
+const MAX_REPORTED_PRODUCTS = 20;
+const RCA_INTENT_TIME_LIMIT_MS = 15_000;
+
+function productDiscoveryStep(parent?: PlanStep): PlanStep {
+  return {
+    stepId: parent ? `step_discover_products_${parent.stepId}` : "step_discover_products",
+    axis: "dimension",
+    dimensionOrFactor: "product",
+    dimensionValue: null,
+    dimensionPath: parent?.dimensionPath ?? [],
+    parentId: parent?.stepId ?? null,
+    depth: parent ? parent.depth + 1 : 0,
+    status: "todo",
+    delta: 0,
+    contributionPct: 0,
+    sql: null,
+    retryCount: 0,
+    hypothesis: "Xác định sản phẩm có biến động lớn nhất từ dữ liệu của hai kỳ trong phạm vi đã chọn.",
+  };
+}
+
+function resetStepMeasurement(step: PlanStep, status: "todo" | "skipped"): PlanStep {
+  return {
+    ...step,
+    status,
+    delta: 0,
+    contributionPct: 0,
+    sql: null,
+    periodValues: undefined,
+    errorMessage: undefined,
+    retryCount: 0,
+  };
+}
+
+export interface RcaMetricGuardContext {
+  metricName: string;
+  metricType: MetricType;
+  axis?: PlanStepAxis;
+  factor?: string;
+  outputShape?: "scalar" | "segment";
+}
 
 export interface RcaRuntimeDeps {
   budget?: BudgetState;
@@ -160,12 +205,24 @@ export interface RcaRuntimeDeps {
   setActivePeriod?: (period: TimePeriod | null) => void;
   setAllowedDateColumns?: (cols: string[] | null) => void;
   setTargetTable?: (targetTable: string | null) => void;
+  setMetricContext?: (ctx: RcaMetricGuardContext | null) => void;
   fetchBaseline?: (
     metricName: string,
     metricType: MetricType,
     period: TimePeriod,
     principal: ExecutorPrincipal,
   ) => Promise<number>;
+  resolveScopedFilterValue?: (
+    dimension: "category" | "product",
+    rawValue: string,
+  ) => Promise<string | null>;
+  fetchPartitionSegments?: (
+    dimension: "region" | "channel",
+    metricName: string,
+    baselinePeriod: TimePeriod,
+    currentPeriod: TimePeriod,
+    scopedFilters?: ScopedFilters,
+  ) => Promise<ShiftShareSegment[]>;
   skipHitlReview?: boolean;
   executeSteps?: boolean;
   maxQueriesLimit?: number;
@@ -230,6 +287,7 @@ export function createDateGuardedMcpCaller(
   getActivePeriod: () => TimePeriod | null,
   getAllowedDateColumns?: () => string[] | null,
   getTargetTable?: () => string | null,
+  getMetricContext?: () => RcaMetricGuardContext | null,
 ): McpToolCaller {
   return {
     async call(tool: string, args: Record<string, unknown>): Promise<unknown> {
@@ -238,10 +296,20 @@ export function createDateGuardedMcpCaller(
         if (expectedPeriod) {
           const allowedCols = getAllowedDateColumns?.() ?? DEFAULT_ALLOWED_DATE_COLS;
           const targetTable = getTargetTable?.() ?? "orders";
-          if (!(await verifySqlDateFilter(args["sql"], expectedPeriod, allowedCols, targetTable))) {
+          const colType = getDateColumnType(targetTable, allowedCols[0] ?? "purchase_date");
+          if (!(await verifySqlDateFilter(args["sql"], expectedPeriod, allowedCols, targetTable, { columnType: colType }))) {
             throw dbToolError(
               "INVALID_SQL",
-              `Truy vấn SQL thiếu bộ lọc ngày bắt buộc cho kỳ (${expectedPeriod.start} đến ${expectedPeriod.end}) trên cột ngày phù hợp (${allowedCols.join(", ")}) của bảng ${targetTable}: ${args["sql"]}`,
+              `Truy vấn SQL thiếu bộ lọc ngày nửa mở (< nextDay) bắt buộc cho kỳ (${expectedPeriod.start} đến ${expectedPeriod.end}) trên cột ${allowedCols.join(", ")} (${colType}) của bảng ${targetTable}: ${args["sql"]}`,
+            );
+          }
+        }
+        const metricCtx = getMetricContext?.();
+        if (metricCtx) {
+          if (!(await verifySqlMetricStatusFilter(args["sql"], metricCtx))) {
+            throw dbToolError(
+              "INVALID_SQL",
+              `Truy vấn SQL vi phạm định nghĩa trạng thái đơn hàng hoặc công thức của chỉ số ${metricCtx.metricName}${metricCtx.factor ? ` (${metricCtx.factor})` : ""}: ${args["sql"]}`,
             );
           }
         }
@@ -261,11 +329,56 @@ function escapeRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function dateLiteralPattern(dateStr: string, allowEndOfDay: boolean = false): string {
-  const timeChoices = allowEndOfDay ? "00:00:00|23:59:59" : "00:00:00";
-  const prefix = String.raw`(?:(?:date|timestamptz|timestamp(?:\s+(?:with|without)\s+time\s+zone)?)\s+)?`;
-  const timeSuffix = String.raw`(?:[ T](?:${timeChoices})(?:\.\d+)?(?:\s*(?:Z|[+-]\d{2}(?::?\d{2})?))?)?`;
-  const castSuffix = String.raw`(?:::(?:date|timestamptz|timestamp(?:\s+(?:with|without)\s+time\s+zone)?))?`;
+const DDL_DATE_COLUMN_TYPES: Record<string, "timestamptz" | "date"> = {
+  "orders.purchase_date": "timestamptz",
+  "reviews.created_at": "timestamptz",
+  "reviews.review_creation_date": "timestamptz",
+  "promotions.starts_on": "date",
+  "promotions.ends_on": "date",
+};
+
+export function getDateColumnType(
+  targetTable: string = "orders",
+  dateColumn: string = "purchase_date",
+): "timestamptz" | "date" {
+  const key = `${targetTable.replace(/^public\./i, "").toLowerCase()}.${dateColumn.toLowerCase()}`;
+  if (DDL_DATE_COLUMN_TYPES[key]) {
+    return DDL_DATE_COLUMN_TYPES[key];
+  }
+  return dateColumn.toLowerCase().endsWith("_on") ? "date" : "timestamptz";
+}
+
+export function buildPeriodSqlBounds(
+  period: TimePeriod,
+  columnType: "timestamptz" | "date" = "timestamptz",
+): { startBound: string; endExclusiveBound: string } {
+  const startDate = period.start.slice(0, 10);
+  const endDate = period.end.slice(0, 10);
+  if (columnType === "timestamptz") {
+    const { startIso, endExclusiveIso } = bangkokDayBounds(startDate, endDate);
+    return {
+      startBound: /^\d{4}-\d{2}-\d{2}$/.test(period.start) ? startIso : period.start,
+      endExclusiveBound: endExclusiveIso,
+    };
+  }
+  return {
+    startBound: startDate,
+    endExclusiveBound: addDaysToDate(endDate, 1),
+  };
+}
+
+function dateLiteralPattern(
+  dateStr: string,
+  columnType: "timestamptz" | "date" = "timestamptz",
+): string {
+  if (columnType === "date") {
+    const prefix = String.raw`(?:date\s+)?`;
+    const castSuffix = String.raw`(?:::date)?`;
+    return String.raw`${prefix}['"]${escapeRegex(dateStr)}['"]${castSuffix}`;
+  }
+  const prefix = String.raw`(?:(?:timestamptz|timestamp\s+with\s+time\s+zone)\s+)?`;
+  const timeSuffix = String.raw`[ T]00:00:00(?:\.0+)?\s*\+07(?::?00)?`;
+  const castSuffix = String.raw`(?:::(?:timestamptz|timestamp\s+with\s+time\s+zone))?`;
   return String.raw`${prefix}['"]${escapeRegex(dateStr)}${timeSuffix}['"]${castSuffix}`;
 }
 
@@ -427,61 +540,19 @@ function verifyBranchDateFilter(
   allowedCols: string[] = DEFAULT_ALLOWED_DATE_COLS,
   allowedQualifiers?: Set<string>,
   allowUnqualified: boolean = true,
+  columnType: "timestamptz" | "date" = "timestamptz",
 ): boolean {
   const dateColPattern = buildDateColPattern(allowedCols);
   const effectiveQualifiers = allowedQualifiers ?? getDefaultAllowedQualifiers();
+  const startDate = period.start.slice(0, 10);
+  const endDate = period.end.slice(0, 10);
 
-  const isQualifierValid = (qualifier?: string): boolean => {
-    if (qualifier) {
-      return effectiveQualifiers.has(qualifier.toLowerCase());
-    }
-    return allowUnqualified;
-  };
-
-  const betweenPattern = new RegExp(
-    String.raw`${dateColPattern}\s+between\s+${dateLiteralPattern(period.start)}\s+and\s+${dateLiteralPattern(period.end, true)}`,
-    "gi",
-  );
-  let m: RegExpExecArray | null;
-  while ((m = betweenPattern.exec(branch)) !== null) {
-    const qualifier = m.groups?.["qualifier"]?.toLowerCase();
-    if (isQualifierValid(qualifier)) {
-      return true;
-    }
-  }
-
-  const monthStart = period.start.slice(0, 7);
-  const monthEnd = period.end.slice(0, 7);
-  if (monthStart === monthEnd) {
-    const toCharPattern = new RegExp(
-      String.raw`to_char\s*\(\s*${dateColPattern}\s*,\s*['"](?:yyyy-mm|yyyy_mm)['"]\s*\)\s*=\s*['"]${escapeRegex(monthStart)}['"]`,
-      "gi",
-    );
-    const dateTruncPattern = new RegExp(
-      String.raw`date_trunc\s*\(\s*['"]month['"]\s*,\s*${dateColPattern}\s*\)\s*=\s*${dateLiteralPattern(period.start)}`,
-      "gi",
-    );
-    const strftimePattern = new RegExp(
-      String.raw`strftime\s*\(\s*['"]%Y-%m['"]\s*,\s*${dateColPattern}\s*\)\s*=\s*${dateLiteralPattern(monthStart)}`,
-      "gi",
-    );
-    for (const p of [toCharPattern, dateTruncPattern, strftimePattern]) {
-      while ((m = p.exec(branch)) !== null) {
-        const qualifier = m.groups?.["qualifier"]?.toLowerCase();
-        if (isQualifierValid(qualifier)) {
-          return true;
-        }
-      }
-    }
-  }
-
-  // Both bounds must bind the same date column.
   const startLhsPattern = new RegExp(
-    String.raw`${dateColPattern}\s*(?:>=|>)\s*${dateLiteralPattern(period.start)}`,
+    String.raw`${dateColPattern}\s*>=\s*${dateLiteralPattern(startDate, columnType)}`,
     "gi",
   );
   const startRhsPattern = new RegExp(
-    String.raw`${dateLiteralPattern(period.start)}\s*(?:<=|<)\s*${dateColPattern}`,
+    String.raw`${dateLiteralPattern(startDate, columnType)}\s*<=\s*${dateColPattern}`,
     "gi",
   );
   const startBounds = [
@@ -489,47 +560,30 @@ function verifyBranchDateFilter(
     ...findMatches(startRhsPattern, branch, effectiveQualifiers, allowUnqualified),
   ];
 
-  const endLhsPattern = new RegExp(
-    String.raw`${dateColPattern}\s*(?:<=)\s*${dateLiteralPattern(period.end, true)}`,
-    "gi",
-  );
-  const endRhsPattern = new RegExp(
-    String.raw`${dateLiteralPattern(period.end, true)}\s*(?:>=)\s*${dateColPattern}`,
-    "gi",
-  );
-  const endBounds = [
-    ...findMatches(endLhsPattern, branch, effectiveQualifiers, allowUnqualified),
-    ...findMatches(endRhsPattern, branch, effectiveQualifiers, allowUnqualified),
-  ];
-
+  const endBounds: DateBoundMatch[] = [];
   try {
-    const d = new Date(period.end);
-    if (!isNaN(d.getTime())) {
-      d.setUTCDate(d.getUTCDate() + 1);
-      const nextDay = d.toISOString().slice(0, 10);
-      const nextDayLhs = new RegExp(
-        String.raw`${dateColPattern}\s*<\s*${dateLiteralPattern(nextDay)}`,
-        "gi",
-      );
-      const nextDayRhs = new RegExp(
-        String.raw`${dateLiteralPattern(nextDay)}\s*>\s*${dateColPattern}`,
-        "gi",
-      );
-      endBounds.push(
-        ...findMatches(nextDayLhs, branch, effectiveQualifiers, allowUnqualified),
-        ...findMatches(nextDayRhs, branch, effectiveQualifiers, allowUnqualified),
-      );
-    }
+    const nextDay = addDaysToDate(endDate, 1);
+    const nextDayLhs = new RegExp(
+      String.raw`${dateColPattern}\s*<\s*${dateLiteralPattern(nextDay, columnType)}`,
+      "gi",
+    );
+    const nextDayRhs = new RegExp(
+      String.raw`${dateLiteralPattern(nextDay, columnType)}\s*>\s*${dateColPattern}`,
+      "gi",
+    );
+    endBounds.push(
+      ...findMatches(nextDayLhs, branch, effectiveQualifiers, allowUnqualified),
+      ...findMatches(nextDayRhs, branch, effectiveQualifiers, allowUnqualified),
+    );
   } catch {
-    /* ignore invalid date */
+    return false;
   }
 
   for (const startBound of startBounds) {
     for (const endBound of endBounds) {
-      if (!columnsMatch(startBound, endBound)) {
-        continue;
+      if (columnsMatch(startBound, endBound)) {
+        return true;
       }
-      return true;
     }
   }
 
@@ -542,13 +596,14 @@ export function verifyWhereClauseText(
   allowedCols: string[] = DEFAULT_ALLOWED_DATE_COLS,
   allowedQualifiers?: Set<string>,
   allowUnqualified: boolean = true,
+  columnType: "timestamptz" | "date" = "timestamptz",
 ): boolean {
   const s = stripSqlComments(whereText);
   const branches = splitByTopLevelOr(s);
   return (
     branches.length > 0 &&
     branches.every((b) =>
-      verifyBranchDateFilter(b, period, allowedCols, allowedQualifiers, allowUnqualified),
+      verifyBranchDateFilter(b, period, allowedCols, allowedQualifiers, allowUnqualified, columnType),
     )
   );
 }
@@ -685,6 +740,7 @@ async function isSelectStmtBounded(
   resolvedCtesQueryingTarget: Set<string>,
   allowedCols: string[] = DEFAULT_ALLOWED_DATE_COLS,
   targetTable: string = "orders",
+  columnType: "timestamptz" | "date" = "timestamptz",
 ): Promise<boolean> {
   const fromClause = Array.isArray(stmt["fromClause"]) ? stmt["fromClause"] : [];
   const fromBindings = fromClause.flatMap((item) =>
@@ -709,7 +765,7 @@ async function isSelectStmtBounded(
 
   if (stmt["whereClause"]) {
     const whereSql = await deparse(stmt["whereClause"]);
-    if (verifyWhereClauseText(whereSql, period, allowedCols, allowedQualifiers, hasTargetTable)) {
+    if (verifyWhereClauseText(whereSql, period, allowedCols, allowedQualifiers, hasTargetTable, columnType)) {
       return true;
     }
   }
@@ -731,7 +787,7 @@ async function isSelectStmtBounded(
             const cteBounded = (
               await Promise.all(
                 cteBranches.map((b) =>
-                  isSelectStmtBounded(b, period, cteMap, resolvedCtesQueryingTarget, allowedCols, targetTable),
+                  isSelectStmtBounded(b, period, cteMap, resolvedCtesQueryingTarget, allowedCols, targetTable, columnType),
                 ),
               )
             ).every(Boolean);
@@ -753,7 +809,7 @@ async function isSelectStmtBounded(
           const subBounded = (
             await Promise.all(
               subBranches.map((b) =>
-                isSelectStmtBounded(b, period, cteMap, resolvedCtesQueryingTarget, allowedCols, targetTable),
+                isSelectStmtBounded(b, period, cteMap, resolvedCtesQueryingTarget, allowedCols, targetTable, columnType),
               ),
             )
           ).every(Boolean);
@@ -781,16 +837,17 @@ export async function verifySqlDateFilter(
   period: TimePeriod,
   allowedCols: string[] = DEFAULT_ALLOWED_DATE_COLS,
   targetTable: string = "orders",
+  options?: { columnType?: "timestamptz" | "date" },
 ): Promise<boolean> {
   if (!sql || !sql.trim() || !period || !period.start || !period.end) return false;
+  const columnType = options?.columnType ?? getDateColumnType(targetTable, allowedCols[0] ?? "purchase_date");
 
   let ast: unknown;
   try {
     ast = await parse(sql);
   } catch {
-    // Fall back to bare WHERE-clause checks when given a fragment rather than a full SQL statement.
     const defaultQualifiers = getDefaultAllowedQualifiers(targetTable);
-    return verifyWhereClauseText(sql, period, allowedCols, defaultQualifiers, true);
+    return verifyWhereClauseText(sql, period, allowedCols, defaultQualifiers, true, columnType);
   }
 
   const rootRecord = ast as Record<string, unknown>;
@@ -825,13 +882,381 @@ export async function verifySqlDateFilter(
   const branches = collectUnionBranches(rootSelect);
   if (branches.length === 0) return false;
 
-  // Every branch in a set operation must carry a valid date bound.
   const results = await Promise.all(
     branches.map((branch) =>
-      isSelectStmtBounded(branch, period, cteMap, resolvedCtesQueryingTarget, allowedCols, targetTable),
+      isSelectStmtBounded(branch, period, cteMap, resolvedCtesQueryingTarget, allowedCols, targetTable, columnType),
     ),
   );
   return results.every(Boolean);
+}
+
+interface BranchMetricLineage {
+  whereSqls: string[];
+  referencedTables: string[];
+  checkedExpr: string;
+  numExpr?: string;
+  denomExpr?: string;
+}
+
+const SUM_PAREN_RE = String.raw`sum\s*\((?:\((?:\([^()]*\)|[^()])*\)|[^()])+\)`;
+const SUB_DEDUCTION_RE = new RegExp(
+  `${SUM_PAREN_RE}[^-]*-\\s*(?:\\(\\s*)*(?:coalesce\\s*\\(\\s*)?(?:\\(\\s*)*${SUM_PAREN_RE}`,
+  "i",
+);
+
+async function collectNestedSubqueryWheres(node: unknown, out: string[], visited: Set<unknown>): Promise<void> {
+  if (!node || typeof node !== "object" || visited.has(node)) return;
+  visited.add(node);
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      await collectNestedSubqueryWheres(item, out, visited);
+    }
+    return;
+  }
+  const rec = node as Record<string, unknown>;
+  const subSelect = asSelectStmt(rec["SelectStmt"] ? rec : rec["subselect"]);
+  if (subSelect) {
+    for (const b of collectUnionBranches(subSelect)) {
+      if (b["whereClause"]) {
+        const dep = await deparse(b["whereClause"]);
+        out.push(dep.replace(/\s+/g, " ").toLowerCase());
+      }
+      await collectNestedSubqueryWheres(b["targetList"], out, visited);
+      await collectNestedSubqueryWheres(b["whereClause"], out, visited);
+    }
+    return;
+  }
+  for (const val of Object.values(rec)) {
+    if (val && typeof val === "object") {
+      await collectNestedSubqueryWheres(val, out, visited);
+    }
+  }
+}
+
+function getTargetColumnAlias(rt: Record<string, unknown>, deparsedVal: string): string | null {
+  if (typeof rt["name"] === "string" && rt["name"].trim()) {
+    return rt["name"].trim().toLowerCase();
+  }
+  const colMatch = /(?:[a-z0-9_]+\.)?([a-z0-9_]+)$/i.exec(deparsedVal.trim());
+  return colMatch?.[1]?.toLowerCase() ?? null;
+}
+
+function expandSourceColumnRefs(
+  exprSql: string,
+  sourceOutputs: ReadonlyArray<{ aliases: string[]; cols: Map<string, string> }>,
+): string {
+  let current = exprSql;
+  for (let pass = 0; pass < 4; pass++) {
+    let next = current;
+    for (const src of sourceOutputs) {
+      for (const [col, colExpr] of src.cols.entries()) {
+        if (!col || !colExpr) continue;
+        const safeCol = escapeRegex(col);
+        for (const alias of src.aliases) {
+          if (!alias) continue;
+          const qualRe = new RegExp(`(?<!\\.)\\b${escapeRegex(alias)}\\.${safeCol}\\b`, "gi");
+          next = next.replace(qualRe, `(${colExpr})`);
+        }
+        if (colExpr !== col) {
+          const unqualRe = new RegExp(`(?<!\\.)\\b${safeCol}\\b`, "gi");
+          next = next.replace(unqualRe, `(${colExpr})`);
+        }
+      }
+    }
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+async function resolveSelectBranchLineages(
+  stmt: Record<string, unknown>,
+  inheritedCtes: Map<string, Record<string, unknown>>,
+  outputShape: "scalar" | "segment" = "scalar",
+): Promise<BranchMetricLineage[] | null> {
+  const localCtes = new Map(inheritedCtes);
+  const withClause = stmt["withClause"] as Record<string, unknown> | undefined;
+  if (withClause && Array.isArray(withClause["ctes"])) {
+    for (const entry of withClause["ctes"]) {
+      const cte = (entry as Record<string, unknown>)?.["CommonTableExpr"] as Record<string, unknown> | undefined;
+      const ctename = typeof cte?.["ctename"] === "string" ? cte["ctename"].toLowerCase() : undefined;
+      const ctequery = asSelectStmt(cte?.["ctequery"]);
+      if (ctename && ctequery) {
+        localCtes.set(ctename, ctequery);
+      }
+    }
+  }
+
+  const analyzeSingleBranch = async (
+    branch: Record<string, unknown>,
+    collectOutputTargets: boolean,
+  ): Promise<{
+    whereSqls: string[];
+    referencedTables: string[];
+    cols: Map<string, string>;
+    lineages: BranchMetricLineage[];
+  } | null> => {
+    const whereSqls: string[] = [];
+    const referencedTables: string[] = [];
+    const sourceOutputs: Array<{ aliases: string[]; cols: Map<string, string> }> = [];
+    const visitedSubq = new Set<unknown>();
+
+    if (branch["whereClause"]) {
+      const dep = await deparse(branch["whereClause"]);
+      whereSqls.push(dep.replace(/\s+/g, " ").toLowerCase());
+      await collectNestedSubqueryWheres(branch["whereClause"], whereSqls, visitedSubq);
+    }
+
+    const fromClause = Array.isArray(branch["fromClause"]) ? branch["fromClause"] : [];
+    for (const item of fromClause) {
+      for (const src of extractDataSources(item)) {
+        if (src.rangeVar) {
+          const relname = typeof src.rangeVar["relname"] === "string" ? src.rangeVar["relname"].toLowerCase() : "";
+          const aliasRec = src.rangeVar["alias"] as Record<string, unknown> | undefined;
+          const alias = typeof aliasRec?.["aliasname"] === "string" ? aliasRec["aliasname"].toLowerCase() : relname;
+          const cteQuery = localCtes.get(relname);
+          if (cteQuery) {
+            const cteCols = new Map<string, string>();
+            for (const cteBranch of collectUnionBranches(cteQuery)) {
+              const cteRes = await analyzeSingleBranch(cteBranch, false);
+              if (cteRes) {
+                whereSqls.push(...cteRes.whereSqls);
+                referencedTables.push(...cteRes.referencedTables);
+                for (const [k, v] of cteRes.cols.entries()) {
+                  if (!cteCols.has(k)) cteCols.set(k, v);
+                }
+              }
+            }
+            sourceOutputs.push({ aliases: [relname, alias], cols: cteCols });
+          } else if (relname) {
+            referencedTables.push(relname);
+          }
+        } else if (src.subselect) {
+          const sub = asSelectStmt(src.subselect["subquery"]);
+          const aliasRec = src.subselect["alias"] as Record<string, unknown> | undefined;
+          const alias = typeof aliasRec?.["aliasname"] === "string" ? aliasRec["aliasname"].toLowerCase() : "";
+          if (sub) {
+            const subCols = new Map<string, string>();
+            for (const subBranch of collectUnionBranches(sub)) {
+              const subRes = await analyzeSingleBranch(subBranch, false);
+              if (subRes) {
+                whereSqls.push(...subRes.whereSqls);
+                referencedTables.push(...subRes.referencedTables);
+                for (const [k, v] of subRes.cols.entries()) {
+                  if (!subCols.has(k)) subCols.set(k, v);
+                }
+              }
+            }
+            sourceOutputs.push({ aliases: alias ? [alias] : [], cols: subCols });
+          }
+        }
+      }
+    }
+
+    const rawTargets = Array.isArray(branch["targetList"]) ? branch["targetList"] : [];
+    const parsedTargets: Array<{ alias: string | null; valNode: unknown; expandedExpr: string }> = [];
+    const branchCols = new Map<string, string>();
+
+    for (const item of rawTargets) {
+      const rt = (item as Record<string, unknown>)?.["ResTarget"] as Record<string, unknown> | undefined;
+      const valNode = rt?.["val"] ?? item;
+      const depVal = (await deparse(valNode)).replace(/\s+/g, " ").toLowerCase();
+      const expanded = expandSourceColumnRefs(depVal, sourceOutputs);
+      const alias = rt ? getTargetColumnAlias(rt, depVal) : null;
+      parsedTargets.push({ alias, valNode, expandedExpr: expanded });
+      if (alias && !branchCols.has(alias)) {
+        branchCols.set(alias, expanded);
+      }
+    }
+
+    if (!collectOutputTargets) {
+      return { whereSqls, referencedTables, cols: branchCols, lineages: [] };
+    }
+
+    if (outputShape === "segment") {
+      const numTarget = parsedTargets.find((t) => t.alias === "num_val");
+      const denomTarget = parsedTargets.find((t) => t.alias === "denom_val");
+      if (!numTarget || !denomTarget) {
+        return null;
+      }
+      await collectNestedSubqueryWheres(numTarget.valNode, whereSqls, visitedSubq);
+      await collectNestedSubqueryWheres(denomTarget.valNode, whereSqls, visitedSubq);
+      return {
+        whereSqls,
+        referencedTables,
+        cols: branchCols,
+        lineages: [{
+          whereSqls,
+          referencedTables,
+          checkedExpr: `${numTarget.expandedExpr} / ${denomTarget.expandedExpr}`,
+          numExpr: numTarget.expandedExpr,
+          denomExpr: denomTarget.expandedExpr,
+        }],
+      };
+    }
+
+    const valTarget =
+      parsedTargets.find((t) => t.alias === "val") ??
+      (parsedTargets.length === 1 ? parsedTargets[0] : undefined);
+    if (!valTarget) {
+      return null;
+    }
+    await collectNestedSubqueryWheres(valTarget.valNode, whereSqls, visitedSubq);
+    return {
+      whereSqls,
+      referencedTables,
+      cols: branchCols,
+      lineages: [{
+        whereSqls,
+        referencedTables,
+        checkedExpr: valTarget.expandedExpr,
+      }],
+    };
+  };
+
+  const out: BranchMetricLineage[] = [];
+  for (const branch of collectUnionBranches(stmt)) {
+    const res = await analyzeSingleBranch(branch, true);
+    if (!res || res.lineages.length === 0) return null;
+    out.push(...res.lineages);
+  }
+  return out.length > 0 ? out : null;
+}
+
+const WHERE_STATUS_PREDICATE_RE = /\b(?:[a-z0-9_]+\.)?status\b\s*(?:=|!=|<>|\bin\b|\bnot\s+in\b|\bis\b|\blike\b|\bilike\b)|\bnot\s*\([^)]*\b(?:[a-z0-9_]+\.)?status\b/i;
+
+export async function verifySqlMetricStatusFilter(
+  sql: string,
+  ctx: RcaMetricGuardContext,
+): Promise<boolean> {
+  if (!sql || !sql.trim()) return false;
+  let ast: unknown;
+  try {
+    ast = await parse(sql);
+  } catch {
+    return false;
+  }
+
+  const rootRecord = ast as Record<string, unknown>;
+  const stmts = rootRecord?.["stmts"];
+  if (!Array.isArray(stmts) || stmts.length !== 1) return false;
+  const rootSelect = asSelectStmt((stmts[0] as Record<string, unknown>)?.["stmt"]);
+  if (!rootSelect) return false;
+
+  const lineages = await resolveSelectBranchLineages(rootSelect, new Map(), ctx.outputShape ?? "scalar");
+  if (!lineages || lineages.length === 0) return false;
+
+  const isFormula = ctx.axis === "formula";
+  const factor = ctx.factor?.toLowerCase();
+
+  for (const lineage of lineages) {
+    const allWhere = lineage.whereSqls.join(" ");
+    const expr = lineage.checkedExpr;
+    const combined = `${allWhere} ${expr}`;
+    const joinsOrderItems = lineage.referencedTables.includes("order_items");
+
+    if (ctx.metricName === "return_rate") {
+      if (isFormula && (factor === "numerator" || factor === "returned_orders")) {
+        if (!/'returned'/.test(combined) || /'delivered'|'shipped'|'canceled'/.test(allWhere)) {
+          return false;
+        }
+        if (!/\bcount\s*\(/.test(expr)) return false;
+        if (joinsOrderItems && !/\bcount\s*\(\s*distinct\b/i.test(expr)) return false;
+        continue;
+      }
+      if (lineage.whereSqls.some((w) => WHERE_STATUS_PREDICATE_RE.test(w))) {
+        return false;
+      }
+      const denomWithStatusFilterRe = /count\s*\([^)]*\)\s*filter\s*\([^)]*\bstatus\b/i;
+      if (isFormula && (factor === "denominator" || factor === "total_orders")) {
+        if (!/\bcount\s*\(/.test(expr) || denomWithStatusFilterRe.test(expr) || /\bstatus\b/i.test(expr)) {
+          return false;
+        }
+        if (joinsOrderItems && !/\bcount\s*\(\s*distinct\b/i.test(expr)) return false;
+        continue;
+      }
+      if (lineage.numExpr !== undefined && lineage.denomExpr !== undefined) {
+        const hasReturnedNum =
+          /filter\s*\([^)]*'returned'/i.test(lineage.numExpr) ||
+          /case\s+when[^]*?'returned'/i.test(lineage.numExpr);
+        const validDenom =
+          /\bcount\s*\(\s*(?:\*|distinct\s+[^)]+)\s*\)/i.test(lineage.denomExpr) &&
+          !/\bstatus\b/i.test(lineage.denomExpr);
+        if (!hasReturnedNum || !validDenom) return false;
+        if (
+          joinsOrderItems &&
+          (!/\bcount\s*\(\s*distinct\b/i.test(lineage.numExpr) || !/\bcount\s*\(\s*distinct\b/i.test(lineage.denomExpr))
+        ) {
+          return false;
+        }
+        continue;
+      }
+      const slashIdx = expr.indexOf("/");
+      if (slashIdx === -1) return false;
+      const numPart = expr.slice(0, slashIdx);
+      const denomPart = expr.slice(slashIdx + 1);
+      const hasReturnedNumerator =
+        /filter\s*\([^)]*'returned'/i.test(numPart) ||
+        /case\s+when[^]*?'returned'/i.test(numPart);
+      const hasDenominator = /\bcount\s*\(\s*(?:\*|distinct\s+[^)]+)\s*\)/i.test(denomPart);
+      const hasStatusInDenom = /\bstatus\b/i.test(denomPart);
+      if (!hasReturnedNumerator || !hasDenominator || hasStatusInDenom) {
+        return false;
+      }
+      if (
+        joinsOrderItems &&
+        (!/\bcount\s*\(\s*distinct\b/i.test(numPart) || !/\bcount\s*\(\s*distinct\b/i.test(denomPart))
+      ) {
+        return false;
+      }
+      continue;
+    }
+
+    if (isFormula && (factor === "return_deductions" || factor === "returns")) {
+      if (!/'returned'/.test(allWhere) || /'delivered'|'shipped'|'canceled'/.test(combined)) {
+        return false;
+      }
+      if (!/\bsum\s*\(/.test(expr)) return false;
+      continue;
+    }
+
+    if (
+      ctx.metricName === "aov" ||
+      (isFormula && (factor === "delivered_revenue" || factor === "delivered_orders" || factor === "delivered_aov"))
+    ) {
+      if (!/'delivered'/.test(allWhere)) return false;
+      if (/'returned'|'shipped'|'canceled'/.test(combined)) return false;
+      if (/-\s*[a-z0-9_.]*price_vnd/i.test(expr)) return false;
+      if (isFormula && factor === "delivered_orders") {
+        if (!/\bcount\s*\(/.test(expr)) return false;
+      } else if (isFormula && factor === "delivered_revenue") {
+        if (!/\bsum\s*\(/.test(expr)) return false;
+      } else {
+        if (lineage.numExpr !== undefined && lineage.denomExpr !== undefined) {
+          if (!/\bsum\s*\([^)]+\)/i.test(lineage.numExpr) || !/\bcount\s*\(\s*distinct\s+[^)]+\)/i.test(lineage.denomExpr)) {
+            return false;
+          }
+        } else {
+          const hasRatioExpr = /sum\s*\([^)]+\).*?\/.*?count\s*\(/i.test(expr);
+          if (!hasRatioExpr) return false;
+        }
+      }
+      continue;
+    }
+
+    if (ctx.metricName === "net_revenue") {
+      const hasDelivered = /'delivered'/.test(combined);
+      const hasReturned = /'returned'/.test(combined);
+      if (!hasDelivered || !hasReturned) return false;
+      if (/'shipped'|'canceled'/.test(allWhere)) return false;
+      const hasCaseDeduction = /when[^]*?'returned'[^]*?then\s*-\s*(?:\(?\s*)?[a-z0-9_.]*price_vnd/i.test(expr);
+      const hasSubDeduction = SUB_DEDUCTION_RE.test(expr);
+      if (!hasCaseDeduction && !hasSubDeduction) return false;
+      continue;
+    }
+  }
+
+  return true;
 }
 
 function asMcpFailure(tool: string, text: string): DbToolError {
@@ -911,6 +1336,115 @@ function parseWeek(wStr: string, yearStr: string): { start: string; end: string 
   };
 }
 
+const REGION_CANONICAL_MAP: Record<string, "Miền Bắc" | "Miền Trung" | "Nam" extends never ? never : string> = {
+  "bắc": "Miền Bắc",
+  "bac": "Miền Bắc",
+  "miền bắc": "Miền Bắc",
+  "mien bac": "Miền Bắc",
+  "north": "Miền Bắc",
+  "trung": "Miền Trung",
+  "miền trung": "Miền Trung",
+  "mien trung": "Miền Trung",
+  "central": "Miền Trung",
+  "nam": "Miền Nam",
+  "miền nam": "Miền Nam",
+  "mien nam": "Miền Nam",
+  "south": "Miền Nam",
+};
+
+const CHANNEL_CANONICAL_MAP: Record<string, string> = {
+  "shopee": "Shopee",
+  "lazada": "Lazada",
+  "tiktok": "TikTok Shop",
+  "tiktok shop": "TikTok Shop",
+  "website": "Website",
+  "web": "Website",
+  "cửa hàng": "Cửa hàng",
+  "cua hang": "Cửa hàng",
+  "cuahang": "Cửa hàng",
+};
+
+export interface ExplicitScopeMentions {
+  canonical: ScopedFilters;
+  unresolved: Array<{ dimension: "region" | "channel" | "category" | "product"; rawValue: string }>;
+}
+
+function trimEntityClause(raw: string): string {
+  return raw
+    .split(/(?:^|\s+)(?:tháng|tuần|quý|năm|tăng|giảm|sụt|tụt|biến động|khác|so với|vs|trong|từ|đến|vào|lúc|tại|ở|kênh|miền|vùng|ngành|danh mục|sản phẩm)(?=\s|$|[,?.!])|[,?.!]/i)[0]
+    ?.trim() ?? "";
+}
+
+export function normalizeCanonicalRegion(raw: string): string | null {
+  return REGION_CANONICAL_MAP[raw.trim().toLowerCase()] ?? null;
+}
+
+export function normalizeCanonicalChannel(raw: string): string | null {
+  return CHANNEL_CANONICAL_MAP[raw.trim().toLowerCase()] ?? null;
+}
+
+export function extractExplicitScopeMentions(question: string): ExplicitScopeMentions {
+  const canonical: ScopedFilters = {};
+  const unresolved: Array<{ dimension: "region" | "channel" | "category" | "product"; rawValue: string }> = [];
+
+  const qLower = question.toLowerCase();
+  if (/(?:miền\s+bắc)/i.test(qLower)) {
+    canonical.region = "Miền Bắc";
+  } else if (/(?:miền\s+trung)/i.test(qLower)) {
+    canonical.region = "Miền Trung";
+  } else if (/(?:miền\s+nam)/i.test(qLower)) {
+    canonical.region = "Miền Nam";
+  } else {
+    const regionPhrase = /(?:khu vực|vùng)\s+([^\d,?.!]+)/i.exec(question);
+    if (regionPhrase?.[1]) {
+      const candidate = trimEntityClause(regionPhrase[1]);
+      if (candidate) {
+        const mapped = normalizeCanonicalRegion(candidate);
+        if (mapped) canonical.region = mapped;
+        else unresolved.push({ dimension: "region", rawValue: candidate });
+      }
+    }
+  }
+
+  const channelPhrase = /kênh(?:\s+bán(?:\s+hàng)?)?\s+([^\d,?.!]+)/i.exec(question);
+  if (channelPhrase?.[1]) {
+    const candidate = trimEntityClause(channelPhrase[1]);
+    if (candidate) {
+      const mapped = normalizeCanonicalChannel(candidate);
+      if (mapped) canonical.channel = mapped;
+      else unresolved.push({ dimension: "channel", rawValue: candidate });
+    }
+  } else if (/\btiktok(?:\s+shop)?\b/i.test(qLower)) {
+    canonical.channel = "TikTok Shop";
+  } else if (/\bshopee\b/i.test(qLower)) {
+    canonical.channel = "Shopee";
+  } else if (/\blazada\b/i.test(qLower)) {
+    canonical.channel = "Lazada";
+  } else if (/\bwebsite\b/i.test(qLower)) {
+    canonical.channel = "Website";
+  } else if (/\bcửa hàng\b/i.test(qLower)) {
+    canonical.channel = "Cửa hàng";
+  }
+
+  const categoryPhrase = /(?:ngành\s+hàng|ngành|danh\s+mục)\s+([^\d,?.!]+)/i.exec(question);
+  if (categoryPhrase?.[1]) {
+    const candidate = trimEntityClause(categoryPhrase[1]);
+    if (candidate) {
+      unresolved.push({ dimension: "category", rawValue: candidate });
+    }
+  }
+
+  const productPhrase = /(?:sản\s+phẩm|mặt\s+hàng)\s+([^\d,?.!]+)/i.exec(question);
+  if (productPhrase?.[1]) {
+    const candidate = trimEntityClause(productPhrase[1]);
+    if (candidate && !/^(nào|gì|cụ thể|chủ lực|chính|đó|này|nào đó)$/i.test(candidate)) {
+      unresolved.push({ dimension: "product", rawValue: candidate });
+    }
+  }
+
+  return { canonical, unresolved };
+}
+
 export function parseRcaIntent(question: string): RcaIntent {
   const q = question.toLowerCase();
 
@@ -927,9 +1461,9 @@ export function parseRcaIntent(question: string): RcaIntent {
     metricName = "aov";
     metricType = "ratio";
     formulaComponents = {
-      numerator: "net_revenue",
+      numerator: "delivered_revenue",
       denominator: "delivered_orders",
-      formula: "net_revenue / delivered_orders",
+      formula: "delivered_revenue / delivered_orders",
     };
   } else if (/(?:tỷ lệ hoàn|tỷ lệ trả hàng|return[-_ ]?rate|hoàn đơn)/i.test(q)) {
     metricName = "return_rate";
@@ -944,6 +1478,22 @@ export function parseRcaIntent(question: string): RcaIntent {
     metricType = "additive";
   }
 
+  const scopeMentions = extractExplicitScopeMentions(question);
+  const scopedFilters =
+    Object.keys(scopeMentions.canonical).length > 0 ? scopeMentions.canonical : undefined;
+
+  const buildResult = (current: TimePeriod, baseline: TimePeriod): RcaIntent => ({
+    metricName,
+    metricType,
+    direction,
+    isExplicitDirection,
+    currentPeriod: current,
+    baselinePeriod: baseline,
+    formulaComponents,
+    ...(scopedFilters ? { scopedFilters } : {}),
+    candidateTables: ["orders", "order_items", "customers", "channels", "categories", "products"],
+  });
+
   const revMonthMatch = /(?:so với|vs)\s*tháng\s*(\d{1,2})(?:\/(\d{4}))?.*?(?:thì|thấy|\,|\s)+.*?tháng\s*(\d{1,2})(?:\/(\d{4}))?/i.exec(q);
   if (revMonthMatch) {
     const mBaseline = parseInt(revMonthMatch[1], 10);
@@ -951,87 +1501,38 @@ export function parseRcaIntent(question: string): RcaIntent {
     if (mBaseline >= 1 && mBaseline <= 12 && mCurrent >= 1 && mCurrent <= 12) {
       const yBaseline = revMonthMatch[2] ?? revMonthMatch[4] ?? "2026";
       const yCurrent = revMonthMatch[4] ?? revMonthMatch[2] ?? "2026";
-      const baseline = parseMonth(revMonthMatch[1], yBaseline);
-      const current = parseMonth(revMonthMatch[3], yCurrent);
-      return {
-        metricName,
-        metricType,
-        direction,
-        isExplicitDirection,
-        currentPeriod: current,
-        baselinePeriod: baseline,
-        formulaComponents,
-        candidateTables: ["orders", "order_items", "customers", "channels", "categories", "products"],
-      };
+      return buildResult(parseMonth(revMonthMatch[3], yCurrent), parseMonth(revMonthMatch[1], yBaseline));
     }
   }
 
   const revQuarterMatch = /(?:so với|vs)\s*quý\s*(\d{1})\/(\d{4}).*?quý\s*(\d{1})\/(\d{4})/i.exec(q);
   if (revQuarterMatch) {
-    const baseline = parseQuarter(revQuarterMatch[1], revQuarterMatch[2]);
-    const current = parseQuarter(revQuarterMatch[3], revQuarterMatch[4]);
-    return {
-      metricName,
-      metricType,
-      direction,
-      isExplicitDirection,
-      currentPeriod: current,
-      baselinePeriod: baseline,
-      formulaComponents,
-      candidateTables: ["orders", "order_items", "customers", "channels", "categories", "products"],
-    };
+    return buildResult(
+      parseQuarter(revQuarterMatch[3], revQuarterMatch[4]),
+      parseQuarter(revQuarterMatch[1], revQuarterMatch[2]),
+    );
   }
 
   const revWeekMatch = /(?:so với|vs)\s*tuần\s*(\d{1,2})(?:\/(\d{4}))?.*?tuần\s*(\d{1,2})(?:\/(\d{4}))?/i.exec(q);
   if (revWeekMatch) {
     const y1 = revWeekMatch[2] ?? revWeekMatch[4] ?? "2026";
     const y2 = revWeekMatch[4] ?? revWeekMatch[2] ?? "2026";
-    const baseline = parseWeek(revWeekMatch[1], y1);
-    const current = parseWeek(revWeekMatch[3], y2);
-    return {
-      metricName,
-      metricType,
-      direction,
-      isExplicitDirection,
-      currentPeriod: current,
-      baselinePeriod: baseline,
-      formulaComponents,
-      candidateTables: ["orders", "order_items", "customers", "channels", "categories", "products"],
-    };
+    return buildResult(parseWeek(revWeekMatch[3], y2), parseWeek(revWeekMatch[1], y1));
   }
 
   const weekMatch = /tuần\s*(\d{1,2})(?:\/(\d{4}))?.*?(?:so với|vs).*?(?:tuần\s*)?(\d{1,2})(?:\/(\d{4}))?/i.exec(q);
   if (weekMatch) {
     const y1 = weekMatch[2] ?? weekMatch[4] ?? "2026";
     const y2 = weekMatch[4] ?? weekMatch[2] ?? "2026";
-    const current = parseWeek(weekMatch[1], y1);
-    const baseline = parseWeek(weekMatch[3], y2);
-    return {
-      metricName,
-      metricType,
-      direction,
-      isExplicitDirection,
-      currentPeriod: current,
-      baselinePeriod: baseline,
-      formulaComponents,
-      candidateTables: ["orders", "order_items", "customers", "channels", "categories", "products"],
-    };
+    return buildResult(parseWeek(weekMatch[1], y1), parseWeek(weekMatch[3], y2));
   }
 
   const quarterMatch = /quý\s*(\d{1})\/(\d{4}).*?(?:so với|vs).*?(?:quý\s*)?(\d{1})\/(\d{4})/i.exec(q);
   if (quarterMatch) {
-    const current = parseQuarter(quarterMatch[1], quarterMatch[2]);
-    const baseline = parseQuarter(quarterMatch[3], quarterMatch[4]);
-    return {
-      metricName,
-      metricType,
-      direction,
-      isExplicitDirection,
-      currentPeriod: current,
-      baselinePeriod: baseline,
-      formulaComponents,
-      candidateTables: ["orders", "order_items", "customers", "channels", "categories", "products"],
-    };
+    return buildResult(
+      parseQuarter(quarterMatch[1], quarterMatch[2]),
+      parseQuarter(quarterMatch[3], quarterMatch[4]),
+    );
   }
 
   const yoyMatch = /tháng\s*(\d{1,2})\/(\d{4}).*?(?:so với\s*)?(?:cùng kỳ(?:\s*năm trước|\s*năm ngoái)?|năm ngoái)/i.exec(q);
@@ -1039,18 +1540,7 @@ export function parseRcaIntent(question: string): RcaIntent {
     const m = parseInt(yoyMatch[1], 10);
     const y = parseInt(yoyMatch[2], 10);
     if (m >= 1 && m <= 12 && !isNaN(y)) {
-      const current = parseMonth(yoyMatch[1], yoyMatch[2]);
-      const baseline = parseMonth(yoyMatch[1], String(y - 1));
-      return {
-        metricName,
-        metricType,
-        direction,
-        isExplicitDirection,
-        currentPeriod: current,
-        baselinePeriod: baseline,
-        formulaComponents,
-        candidateTables: ["orders", "order_items", "customers", "channels", "categories", "products"],
-      };
+      return buildResult(parseMonth(yoyMatch[1], yoyMatch[2]), parseMonth(yoyMatch[1], String(y - 1)));
     }
   }
 
@@ -1061,18 +1551,7 @@ export function parseRcaIntent(question: string): RcaIntent {
     if (m1 >= 1 && m1 <= 12 && m2 >= 1 && m2 <= 12) {
       const y1 = monthMatch[2] ?? monthMatch[4] ?? "2026";
       const y2 = monthMatch[4] ?? monthMatch[2] ?? "2026";
-      const current = parseMonth(monthMatch[1], y1);
-      const baseline = parseMonth(monthMatch[3], y2);
-      return {
-        metricName,
-        metricType,
-        direction,
-        isExplicitDirection,
-        currentPeriod: current,
-        baselinePeriod: baseline,
-        formulaComponents,
-        candidateTables: ["orders", "order_items", "customers", "channels", "categories", "products"],
-      };
+      return buildResult(parseMonth(monthMatch[1], y1), parseMonth(monthMatch[3], y2));
     }
   }
 
@@ -1081,31 +1560,14 @@ export function parseRcaIntent(question: string): RcaIntent {
     const m1 = parseInt(rawMonthMatch[1], 10);
     const m2 = parseInt(rawMonthMatch[3], 10);
     if (m1 >= 1 && m1 <= 12 && m2 >= 1 && m2 <= 12) {
-      const current = parseMonth(rawMonthMatch[1], rawMonthMatch[2]);
-      const baseline = parseMonth(rawMonthMatch[3], rawMonthMatch[4]);
-      return {
-        metricName,
-        metricType,
-        direction,
-        isExplicitDirection,
-        currentPeriod: current,
-        baselinePeriod: baseline,
-        formulaComponents,
-        candidateTables: ["orders", "order_items", "customers", "channels", "categories", "products"],
-      };
+      return buildResult(
+        parseMonth(rawMonthMatch[1], rawMonthMatch[2]),
+        parseMonth(rawMonthMatch[3], rawMonthMatch[4]),
+      );
     }
   }
 
-  return {
-    metricName,
-    metricType,
-    direction,
-    isExplicitDirection,
-    currentPeriod: { start: "2026-09-01", end: "2026-09-30" },
-    baselinePeriod: { start: "2026-08-01", end: "2026-08-31" },
-    formulaComponents,
-    candidateTables: ["orders", "order_items", "customers", "channels", "categories", "products"],
-  };
+  return buildResult({ start: "2026-09-01", end: "2026-09-30" }, { start: "2026-08-01", end: "2026-08-31" });
 }
 
 export function sanitizeRcaCandidateTables(
@@ -1147,9 +1609,10 @@ export function rcaIntentPrompt(
 ): string {
   return [
     "Extract a structured root cause analysis diagnostic intent from the user question in Vietnamese.",
-    "Identify target metric, metric type (additive or ratio), direction (decrease or increase), and time periods (YYYY-MM-DD).",
+    "Identify target metric, metric type (additive or ratio), direction (decrease or increase), time periods (YYYY-MM-DD), and any explicit scopedFilters ({region, channel, category, product}).",
+    "For aov, formulaComponents MUST be { numerator: 'delivered_revenue', denominator: 'delivered_orders', formula: 'delivered_revenue / delivered_orders' }.",
     `Only select candidateTables from these actual database tables: ${availableTables.join(", ")}.`,
-    'Return a JSON object with keys: metricName ("net_revenue"|"aov"|"return_rate"), metricType ("additive"|"ratio"), direction ("decrease"|"increase"), isExplicitDirection (boolean), currentPeriod ({start,end}), baselinePeriod ({start,end}), candidateTables (string[]), and optional formulaComponents ({numerator,denominator,formula}).',
+    'Return a JSON object with keys: metricName ("net_revenue"|"aov"|"return_rate"), metricType ("additive"|"ratio"), direction ("decrease"|"increase"), isExplicitDirection (boolean), currentPeriod ({start,end}), baselinePeriod ({start,end}), candidateTables (string[]), optional formulaComponents ({numerator,denominator,formula}), and optional scopedFilters ({region,channel,category,product}).',
     `Skill contract:\n${skillContract}`,
     `Question: ${question}`,
   ].join("\n\n");
@@ -1175,7 +1638,68 @@ export function buildAsOfCutoffClause(
   if (!parsed.success) {
     throw new Error(`Invalid asOf ISO datetime: ${asOf}`);
   }
-  return `${tableAlias}.${dateColumn} <= (TIMESTAMPTZ '${parsed.data}' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`;
+  const businessDate = `(TIMESTAMPTZ '${parsed.data}' AT TIME ZONE 'Asia/Ho_Chi_Minh')::date`;
+  // Freeze closed business days; an implicit date-to-timestamptz cast would use the session timezone.
+  const cutoff = getDateColumnType("", dateColumn) === "date"
+    ? businessDate
+    : `(${businessDate}::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')`;
+  return `${tableAlias}.${dateColumn} < ${cutoff}`;
+}
+
+function escapeSqlLiteral(val: string): string {
+  return val.replace(/'/g, "''");
+}
+
+function buildScopedJoinAndWhere(
+  metricName: string,
+  period: TimePeriod,
+  filters: Record<string, string>,
+  baseTableIsOrdersOnly: boolean,
+  asOf?: string,
+  groupByProduct = false,
+): { joinsStr: string; whereStr: string; colType: "timestamptz" | "date" } {
+  const joins: string[] = [];
+  const whereClauses: string[] = [];
+  const needsProducts = Boolean(groupByProduct || filters["category"] || filters["product"]);
+  if (baseTableIsOrdersOnly && needsProducts) {
+    joins.push("JOIN public.order_items i ON o.order_id = i.order_id");
+  }
+  if (filters["region"]) {
+    joins.push("JOIN public.customers c ON o.customer_id = c.customer_id");
+    whereClauses.push(`c.region_group = '${escapeSqlLiteral(toRegionGroup(filters["region"]))}'`);
+  }
+  if (filters["channel"]) {
+    joins.push("JOIN public.channels ch ON o.channel_id = ch.channel_id");
+    whereClauses.push(`ch.channel_name = '${escapeSqlLiteral(filters["channel"])}'`);
+  }
+  if (needsProducts) {
+    joins.push("JOIN public.products p ON i.product_id = p.product_id");
+  }
+  if (filters["category"]) {
+    joins.push("JOIN public.categories cat ON p.category_id = cat.category_id");
+    whereClauses.push(`cat.name_vi = '${escapeSqlLiteral(filters["category"])}'`);
+  }
+  if (filters["product"]) {
+    whereClauses.push(`p.name = '${escapeSqlLiteral(filters["product"])}'`);
+  }
+
+  const targetTable = getMetricTargetTable(metricName);
+  const dateCol = getMetricDateColumn(metricName);
+  const colType = getDateColumnType(targetTable, dateCol);
+  const { startBound, endExclusiveBound } = buildPeriodSqlBounds(period, colType);
+  whereClauses.push(`o.${dateCol} >= '${startBound}'`);
+  whereClauses.push(`o.${dateCol} < '${endExclusiveBound}'`);
+
+  const asOfCutoff = buildAsOfCutoffClause(asOf, "o", dateCol);
+  if (asOfCutoff) {
+    whereClauses.push(asOfCutoff);
+  }
+
+  return {
+    joinsStr: joins.length > 0 ? " " + joins.join(" ") : "",
+    whereStr: whereClauses.join(" AND "),
+    colType,
+  };
 }
 
 export function buildBaselineQuery(
@@ -1183,17 +1707,17 @@ export function buildBaselineQuery(
   metricType: MetricType,
   period: TimePeriod,
   asOf?: string,
+  scopedFilters: Record<string, string> = {},
 ): string {
-  const cutoff = buildAsOfCutoffClause(asOf);
-  const cutoffSql = cutoff ? ` AND ${cutoff}` : "";
+  const isReturnRate = metricType === "ratio" && metricName === "return_rate";
+  const { joinsStr, whereStr } = buildScopedJoinAndWhere(metricName, period, scopedFilters, isReturnRate, asOf);
   if (metricType === "ratio" && metricName === "aov") {
-    // AOV requires status = 'delivered' for both numerator and denominator.
-    return `SELECT (COALESCE(SUM(i.price_vnd), 0)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status = 'delivered' AND o.purchase_date >= '${period.start}' AND o.purchase_date <= '${period.end}'${cutoffSql}`;
+    return `SELECT (COALESCE(SUM(i.price_vnd), 0)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status = 'delivered' AND ${whereStr}`;
   }
-  if (metricType === "ratio" && metricName === "return_rate") {
-    return `SELECT (COUNT(CASE WHEN o.status = 'returned' THEN 1 END)::float / NULLIF(COUNT(*), 0))::float AS val FROM public.orders o WHERE o.purchase_date >= '${period.start}' AND o.purchase_date <= '${period.end}'${cutoffSql}`;
+  if (isReturnRate) {
+    return `SELECT (COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.orders o${joinsStr} WHERE ${whereStr}`;
   }
-  return `SELECT COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= '${period.start}' AND o.purchase_date <= '${period.end}'${cutoffSql}`;
+  return `SELECT COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status IN ('delivered', 'returned') AND ${whereStr}`;
 }
 
 function extractBaselineScalar(
@@ -1201,14 +1725,12 @@ function extractBaselineScalar(
   periodLabel: string,
 ): number {
   const row = rows?.[0];
-  if (!row) {
+  if (!row || rows.length !== 1) {
     throw new Error(`Dữ liệu ${periodLabel} không chứa giá trị số hợp lệ ('val')`);
   }
-  const raw =
-    row["val"] !== undefined && row["val"] !== null
-      ? row["val"]
-      : Object.values(row).find((v) => v !== undefined && v !== null);
-  if (raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "")) {
+  const values = Object.values(row);
+  const raw = Object.hasOwn(row, "val") ? row["val"] : values.length === 1 ? values[0] : undefined;
+  if (typeof raw !== "number" && (typeof raw !== "string" || raw.trim() === "")) {
     throw new Error(`Dữ liệu ${periodLabel} không chứa giá trị số hợp lệ ('val')`);
   }
   const num = Number(raw);
@@ -1245,15 +1767,26 @@ export async function validateBaseline(
     queriesExecuted = 2;
   } else if (deps.executor) {
     const effectiveAsOf = asOf ?? deps.asOf;
-    const baseSql = buildBaselineQuery(intent.metricName, intent.metricType, intent.baselinePeriod, effectiveAsOf);
-    const currSql = buildBaselineQuery(intent.metricName, intent.metricType, intent.currentPeriod, effectiveAsOf);
+    const scopedFilters = (intent.scopedFilters ?? {}) as Record<string, string>;
+    const hasScope = Object.keys(scopedFilters).length > 0;
+    const candidateTables = hasScope
+      ? [...new Set([...DEFAULT_RCA_CANDIDATE_TABLES, ...intent.candidateTables])]
+      : intent.candidateTables;
+    const baseSql = buildBaselineQuery(intent.metricName, intent.metricType, intent.baselinePeriod, effectiveAsOf, scopedFilters);
+    const currSql = buildBaselineQuery(intent.metricName, intent.metricType, intent.currentPeriod, effectiveAsOf, scopedFilters);
 
     const targetFactTable = getMetricTargetTable(intent.metricName);
     const expectedDateCol = getMetricDateColumn(intent.metricName);
+    const colType = getDateColumnType(targetFactTable, expectedDateCol);
+    const baselineCtx: RcaMetricGuardContext = {
+      metricName: intent.metricName,
+      metricType: intent.metricType,
+    };
     const contractSnippet = deps.skillContract ? `\n\nSkill contract:\n${deps.skillContract}` : "";
     deps.setTargetTable?.(targetFactTable);
     deps.setAllowedDateColumns?.([expectedDateCol]);
     deps.setActivePeriod?.(intent.baselinePeriod);
+    deps.setMetricContext?.(baselineCtx);
     throwIfRcaBudgetExceeded(deps.budget, {
       remaining: ["Execute and validate the baseline-period query"],
     });
@@ -1261,7 +1794,9 @@ export async function validateBaseline(
     try {
       baseRes = await deps.executor.run({
         question: `Compute baseline for ${intent.metricName} strictly filtering by ${expectedDateCol} from ${intent.baselinePeriod.start} to ${intent.baselinePeriod.end}. Return a single scalar column aliased as val.${contractSnippet}\n\nReference SQL: ${baseSql}`,
-        candidateTables: intent.candidateTables,
+        initialSql: baseSql,
+        candidateTables,
+        ...(hasScope ? { maxAttempts: 1 } : {}),
         principal,
         ...(deps.budget ? { budget: deps.budget } : {}),
       });
@@ -1269,6 +1804,7 @@ export async function validateBaseline(
       deps.setActivePeriod?.(null);
       deps.setAllowedDateColumns?.(null);
       deps.setTargetTable?.(null);
+      deps.setMetricContext?.(null);
     }
     const baseAttempts = typeof baseRes.attempts === "number" ? baseRes.attempts : 1;
     queriesExecuted += baseAttempts;
@@ -1303,7 +1839,7 @@ export async function validateBaseline(
       throw new Error(`Lỗi tính toán baseline: ${errMsg}`);
     }
 
-    if (!baseRes.sql || !(await verifySqlDateFilter(baseRes.sql, intent.baselinePeriod, [expectedDateCol], targetFactTable))) {
+    if (!baseRes.sql || !(await verifySqlDateFilter(baseRes.sql, intent.baselinePeriod, [expectedDateCol], targetFactTable, { columnType: colType }))) {
       throw new Error(
         `SQL được sinh cho kỳ cơ sở thiếu bộ lọc ngày theo kỳ yêu cầu (${intent.baselinePeriod.start} đến ${intent.baselinePeriod.end}) trên cột ${expectedDateCol} của bảng ${targetFactTable}: ${baseRes.sql ?? "(empty)"}`,
       );
@@ -1320,11 +1856,14 @@ export async function validateBaseline(
     deps.setTargetTable?.(targetFactTable);
     deps.setAllowedDateColumns?.([expectedDateCol]);
     deps.setActivePeriod?.(intent.currentPeriod);
+    deps.setMetricContext?.(baselineCtx);
     let currRes: ExecutorResult;
     try {
       currRes = await deps.executor.run({
         question: `Compute current value for ${intent.metricName} strictly filtering by ${expectedDateCol} from ${intent.currentPeriod.start} to ${intent.currentPeriod.end}. Return a single scalar column aliased as val.${contractSnippet}\n\nReference SQL: ${currSql}`,
-        candidateTables: intent.candidateTables,
+        initialSql: currSql,
+        candidateTables,
+        ...(hasScope ? { maxAttempts: 1 } : {}),
         principal,
         ...(deps.budget ? { budget: deps.budget } : {}),
       });
@@ -1332,6 +1871,7 @@ export async function validateBaseline(
       deps.setActivePeriod?.(null);
       deps.setAllowedDateColumns?.(null);
       deps.setTargetTable?.(null);
+      deps.setMetricContext?.(null);
     }
     const currAttempts = typeof currRes.attempts === "number" ? currRes.attempts : 1;
     queriesExecuted += currAttempts;
@@ -1367,7 +1907,7 @@ export async function validateBaseline(
       throw new Error(`Lỗi tính toán current value: ${errMsg}`);
     }
 
-    if (!currRes.sql || !(await verifySqlDateFilter(currRes.sql, intent.currentPeriod, [expectedDateCol], targetFactTable))) {
+    if (!currRes.sql || !(await verifySqlDateFilter(currRes.sql, intent.currentPeriod, [expectedDateCol], targetFactTable, { columnType: colType }))) {
       throw new Error(
         `SQL được sinh cho kỳ phân tích thiếu bộ lọc ngày theo kỳ yêu cầu (${intent.currentPeriod.start} đến ${intent.currentPeriod.end}) trên cột ${expectedDateCol} của bảng ${targetFactTable}: ${currRes.sql ?? "(empty)"}`,
       );
@@ -1400,7 +1940,7 @@ export async function validateBaseline(
   const absDelta = currentVal - baselineVal;
   const pctDelta = baselineVal !== 0 ? (absDelta / Math.abs(baselineVal)) * 100 : 0;
 
-  if (Math.abs(pctDelta) < MIN_SIGNIFICANT_DELTA_PCT) {
+  if (absDelta === 0 || (baselineVal !== 0 && Math.abs(pctDelta) < MIN_SIGNIFICANT_DELTA_PCT)) {
     const pctStr = Math.abs(pctDelta).toFixed(2);
     return {
       baselineVal,
@@ -1428,7 +1968,7 @@ export async function validateBaseline(
         pctDelta,
         isValidBaseline: false,
         isSignificant: true,
-        message: `Tiền đề không chính xác: ${intent.metricName} thực tế TĂNG ${pctStr}% trong kỳ phân tích (từ ${formatVnd(baselineVal)} lên ${formatVnd(currentVal)}).`,
+        message: `Tiền đề không chính xác: ${intent.metricName} thực tế TĂNG ${baselineVal === 0 ? "từ kỳ mốc bằng 0" : `${pctStr}%`} trong kỳ phân tích (từ ${formatMetricValue(intent.metricName, baselineVal)} lên ${formatMetricValue(intent.metricName, currentVal)}).`,
         queriesExecuted,
         lastSql,
         tablesUsed,
@@ -1446,7 +1986,7 @@ export async function validateBaseline(
         pctDelta,
         isValidBaseline: false,
         isSignificant: true,
-        message: `Tiền đề không chính xác: ${intent.metricName} thực tế GIẢM ${pctStr}% trong kỳ phân tích (từ ${formatVnd(baselineVal)} xuống ${formatVnd(currentVal)}).`,
+        message: `Tiền đề không chính xác: ${intent.metricName} thực tế GIẢM ${baselineVal === 0 ? "từ kỳ mốc bằng 0" : `${pctStr}%`} trong kỳ phân tích (từ ${formatMetricValue(intent.metricName, baselineVal)} xuống ${formatMetricValue(intent.metricName, currentVal)}).`,
         queriesExecuted,
         lastSql,
         tablesUsed,
@@ -1471,7 +2011,7 @@ export async function validateBaseline(
     pctDelta,
     isValidBaseline: true,
     isSignificant: true,
-    message: `Tiền đề hợp lệ: ${intent.metricName} thực tế ${changeVerb} ${pctStr}% (từ ${formatVnd(baselineVal)} thành ${formatVnd(currentVal)}).`,
+    message: `Tiền đề hợp lệ: ${intent.metricName} thực tế ${changeVerb} ${baselineVal === 0 ? "từ kỳ mốc bằng 0; không xác định phần trăm thay đổi tương đối" : `${pctStr}%`} (từ ${formatMetricValue(intent.metricName, baselineVal)} thành ${formatMetricValue(intent.metricName, currentVal)}).`,
     queriesExecuted,
     lastSql,
     tablesUsed,
@@ -1493,6 +2033,9 @@ export function createPlan(
     deliveredOrdersBaseline?: number;
     deliveredOrdersCurrent?: number;
     asOf?: string;
+    candidateChannels?: string[];
+    candidateCategories?: string[];
+    candidateProducts?: string[];
   },
 ): AnalysisPlan | null {
   if (!baseline.isValidBaseline) {
@@ -1510,8 +2053,6 @@ export function createPlan(
     options?.deliveredOrdersCurrent === 0;
 
   if (intent.metricType === "additive") {
-    // Additive Formula Axis decomposition: Delivered Revenue = Delivered Orders * Delivered AOV - Return Deductions
-    // Zero Orders Guard: Omit formula axis if Delivered Orders = 0 in either period
     if (options?.includeFormulaAxisForAdditive && !isZeroOrders) {
       steps.push({
         stepId: "step_factor_delivered_orders",
@@ -1559,35 +2100,27 @@ export function createPlan(
         hypothesis: "Biến động khấu trừ từ hàng hoàn (Return Deductions)",
       });
     }
-
-    // Horizontal business dimension decomposition: region -> channel -> category -> product
-    for (const r of regions) {
-      steps.push({
-        stepId: r.id,
-        axis: "dimension",
-        dimensionOrFactor: "region",
-        dimensionValue: r.name,
-        dimensionPath: [r.name],
-        parentId: null,
-        depth: 0,
-        status: "todo",
-        delta: 0,
-        contributionPct: 0,
-        sql: null,
-        retryCount: 0,
-        hypothesis: `Phân rã biến động doanh thu tại khu vực ${r.name}`,
-      });
-    }
   } else {
-    // Ratio Metric: Two-Axis MECE (Formula factors + Business Dimensions)
-    // Zero Orders Guard: If delivered orders = 0, formula factors cannot be evaluated safely
     if (!isZeroOrders) {
+      const normalizedFormula: FormulaComponents =
+        intent.metricName === "aov"
+          ? {
+              numerator: "delivered_revenue",
+              denominator: "delivered_orders",
+              formula: "delivered_revenue / delivered_orders",
+            }
+          : intent.metricName === "return_rate"
+            ? { numerator: "returned_orders", denominator: "total_orders", formula: "returned_orders / total_orders" }
+            : (intent.formulaComponents ?? {
+              numerator: "numerator",
+              denominator: "denominator",
+            });
       steps.push({
         stepId: "step_factor_numerator",
         axis: "formula",
-        dimensionOrFactor: intent.formulaComponents?.numerator ?? "numerator",
+        dimensionOrFactor: normalizedFormula.numerator,
         dimensionValue: null,
-        dimensionPath: ["formula", intent.formulaComponents?.numerator ?? "numerator"],
+        dimensionPath: ["formula", normalizedFormula.numerator],
         parentId: null,
         depth: 0,
         status: "todo",
@@ -1595,14 +2128,14 @@ export function createPlan(
         contributionPct: 0,
         sql: null,
         retryCount: 0,
-        hypothesis: `Biến động của thành phần tử số (${intent.formulaComponents?.numerator ?? "tử số"})`,
+        hypothesis: `Biến động của thành phần tử số (${normalizedFormula.numerator})`,
       });
       steps.push({
         stepId: "step_factor_denominator",
         axis: "formula",
-        dimensionOrFactor: intent.formulaComponents?.denominator ?? "denominator",
+        dimensionOrFactor: normalizedFormula.denominator,
         dimensionValue: null,
-        dimensionPath: ["formula", intent.formulaComponents?.denominator ?? "denominator"],
+        dimensionPath: ["formula", normalizedFormula.denominator],
         parentId: null,
         depth: 0,
         status: "todo",
@@ -1610,9 +2143,13 @@ export function createPlan(
         contributionPct: 0,
         sql: null,
         retryCount: 0,
-        hypothesis: `Biến động của thành phần mẫu số (${intent.formulaComponents?.denominator ?? "mẫu số"})`,
+        hypothesis: `Biến động của thành phần mẫu số (${normalizedFormula.denominator})`,
       });
     }
+  }
+
+  const rootDim = getNextDimension(null, intent.scopedFilters);
+  if (rootDim === "region") {
     for (const r of regions) {
       steps.push({
         stepId: r.id,
@@ -1627,23 +2164,62 @@ export function createPlan(
         contributionPct: 0,
         sql: null,
         retryCount: 0,
-        hypothesis: `Phân rã biến động AOV theo khu vực ${r.name}`,
+        hypothesis: `Phân rã biến động ${intent.metricName} tại khu vực ${r.name}`,
+      });
+    }
+  } else if (rootDim === "product" && options?.candidateProducts === undefined) {
+    steps.push(productDiscoveryStep());
+  } else if (rootDim) {
+    const candidates =
+      rootDim === "channel"
+        ? (options?.candidateChannels ?? DEFAULT_CANDIDATE_CHANNELS)
+        : rootDim === "category"
+          ? (options?.candidateCategories ?? DEFAULT_CANDIDATE_CATEGORIES)
+          : (options?.candidateProducts ?? []);
+    for (const cand of candidates) {
+      steps.push({
+        stepId: `step_${rootDim}_${slugify(cand)}`,
+        axis: "dimension",
+        dimensionOrFactor: rootDim,
+        dimensionValue: cand,
+        dimensionPath: [cand],
+        parentId: null,
+        depth: 0,
+        status: "todo",
+        delta: 0,
+        contributionPct: 0,
+        sql: null,
+        retryCount: 0,
+        hypothesis: `Phân rã biến động ${intent.metricName} theo ${rootDim}: ${cand}`,
       });
     }
   }
+
+  const normalizedFormulaComponents =
+    intent.metricName === "aov"
+      ? {
+          numerator: "delivered_revenue",
+          denominator: "delivered_orders",
+          formula: "delivered_revenue / delivered_orders",
+        }
+      : intent.metricName === "return_rate"
+        ? { numerator: "returned_orders", denominator: "total_orders", formula: "returned_orders / total_orders" }
+        : intent.formulaComponents;
 
   const planPayload = {
     question,
     metricName: intent.metricName,
     metricType: intent.metricType,
     direction: intent.direction,
-    formulaComponents: intent.formulaComponents,
+    formulaComponents: normalizedFormulaComponents,
+    ...(intent.scopedFilters ? { scopedFilters: intent.scopedFilters } : {}),
     currentPeriod: intent.currentPeriod,
     baselinePeriod: intent.baselinePeriod,
     baselineVal: baseline.baselineVal,
     currentVal: baseline.currentVal,
     absDelta: baseline.absDelta,
     pctDelta: baseline.pctDelta,
+    relativeChangePct: readRcaRelativeChange(baseline),
     isValidBaseline: true,
     steps,
     totalQueriesCount: baseline.queriesExecuted,
@@ -1652,6 +2228,8 @@ export function createPlan(
     drilldownThreshold: 30.0,
     unexploredBranches: [],
     residualOtherAbs: 0,
+    segmentAttributionStatus:
+      intent.metricType === "additive" ? ("not_applicable" as const) : undefined,
     ...(options?.asOf ? { asOf: options.asOf } : {}),
   };
 
@@ -1678,6 +2256,7 @@ export function slugify(text: string): string {
 export function collectInheritedFilters(
   step: PlanStep,
   allSteps: PlanStep[],
+  scopedFilters?: ScopedFilters,
 ): Record<string, string> {
   const filters: Record<string, string> = {};
   const visited = new Set<string>();
@@ -1697,15 +2276,130 @@ export function collectInheritedFilters(
     curr = allSteps.find((s) => s.stepId === curr!.parentId);
   }
 
+  if (scopedFilters) {
+    for (const dim of DIMENSION_ORDER) {
+      const val = scopedFilters[dim];
+      if (val && !(dim in filters)) {
+        filters[dim] = val;
+      }
+    }
+  }
+
   return filters;
 }
 
+const DIMENSION_ORDER = RCA_DIMENSIONS;
+
+function isProductDiscoveryStep(step: PlanStep): boolean {
+  return step.axis === "dimension" && step.dimensionOrFactor === "product" && step.dimensionValue === null &&
+    step.stepId === (step.parentId ? `step_discover_products_${step.parentId}` : "step_discover_products");
+}
+
+export function validateRcaPlanEdit(
+  plan: AnalysisPlan,
+  feedback: unknown,
+): { ok: true; steps?: PlanStep[] } | { ok: false; message: string } {
+  if (!feedback || typeof feedback !== "object") return { ok: true };
+  const value = feedback as Record<string, unknown>;
+  const action = typeof value["action"] === "string" ? value["action"].trim().toLowerCase() : "";
+  if (action && action !== "modify") return { ok: true };
+  const planPayload = value["updated_plan"] ?? value["currentPlan"] ?? value["plan"];
+  const rawSteps = Object.hasOwn(value, "steps") ? value["steps"]
+    : planPayload && typeof planPayload === "object" ? (planPayload as Record<string, unknown>)["steps"]
+    : undefined;
+  if (rawSteps === undefined && !action && planPayload === undefined) return { ok: true };
+  const parsed = z.array(PlanStepSchema).safeParse(rawSteps);
+  if (!parsed.success) return { ok: false, message: "Hãy gửi danh sách bước hợp lệ khi chỉnh sửa kế hoạch UC-05." };
+
+  const steps = parsed.data;
+  const byId = new Map(steps.map((step) => [step.stepId, step]));
+  const originalSteps = new Map(plan.steps.map((step) => [step.stepId, step]));
+  const factorNames = rcaFormulaFactors(plan.metricName);
+  const activeFactors = new Set<string>();
+  const seenFactors = new Set<string>();
+  const siblings = new Map<string | null, { dimension: string; values: Set<string | null> }>();
+  if (byId.size !== steps.length) return { ok: false, message: "Mã bước trong kế hoạch phải duy nhất." };
+
+  for (const step of steps) {
+    if (step.axis === "formula") {
+      if (step.parentId !== null || step.dimensionValue !== null || !factorNames.includes(step.dimensionOrFactor)) {
+        return { ok: false, message: `Nhân tố Formula không hợp lệ cho ${plan.metricName}. Nhân tố phải ở cấp gốc và không có giá trị phân khúc.` };
+      }
+      if (seenFactors.has(step.dimensionOrFactor)) return { ok: false, message: "Nhân tố Formula bị lặp." };
+      seenFactors.add(step.dimensionOrFactor);
+      if (step.status !== "skipped") activeFactors.add(step.dimensionOrFactor);
+      step.depth = 0;
+      step.dimensionPath = ["formula", step.dimensionOrFactor];
+      continue;
+    }
+
+    const dimension = DIMENSION_ORDER.find((name) => name === step.dimensionOrFactor);
+    if (!dimension) return { ok: false, message: "UC-05 chỉ hỗ trợ các chiều region, channel, category và product." };
+    if (plan.scopedFilters?.[dimension]) {
+      return { ok: false, message: `Chiều ${dimension} đã cố định trong phạm vi phân tích.` };
+    }
+    const trustedStep = originalSteps.get(step.stepId);
+    const discovery = isProductDiscoveryStep(step) && trustedStep !== undefined &&
+      isProductDiscoveryStep(trustedStep) && trustedStep.parentId === step.parentId;
+    const segment = step.dimensionValue?.trim();
+    if (!segment && !discovery) return { ok: false, message: `Bước ${dimension} cần giá trị phân khúc.` };
+    step.dimensionValue = segment || null;
+    const parent = step.parentId === null ? undefined : byId.get(step.parentId);
+    if (step.parentId !== null &&
+      (!parent || parent.axis !== "dimension" ||
+        DIMENSION_ORDER.findIndex((name) => name === parent.dimensionOrFactor) < 0 ||
+        DIMENSION_ORDER.findIndex((name) => name === parent.dimensionOrFactor) >= DIMENSION_ORDER.indexOf(dimension) ||
+        isProductDiscoveryStep(parent) || (parent.status === "skipped" && step.status !== "skipped"))) {
+      return { ok: false, message: "Bước con cần có nhánh cha hợp lệ, theo thứ tự region → channel → category → product." };
+    }
+    if (step.status === "skipped") continue;
+    const group = siblings.get(step.parentId) ?? { dimension, values: new Set<string | null>() };
+    const key = dimension === "region" && segment ? toRegionGroup(segment) : step.dimensionValue;
+    if (group.dimension !== dimension || group.values.has(key) ||
+      (group.values.size > 0 && (discovery || group.values.has(null)))) {
+      return { ok: false, message: "Các nhánh cùng cha phải thuộc cùng một chiều và không được chồng lặp phân khúc." };
+    }
+    group.values.add(key);
+    siblings.set(step.parentId, group);
+  }
+  if (activeFactors.size > 0 && activeFactors.size < factorNames.length) {
+    return { ok: false, message: "Hãy giữ đủ nhân tố Formula của chỉ số hoặc bỏ qua toàn bộ trục Formula." };
+  }
+  if (steps.every((step) => step.status === "skipped")) {
+    return { ok: false, message: "Kế hoạch cần ít nhất một bước sẽ chạy." };
+  }
+
+  for (const step of steps.filter((item) => item.axis === "dimension")) {
+    const path: string[] = [];
+    let depth = 0;
+    for (let current: PlanStep | undefined = step; current; current = current.parentId ? byId.get(current.parentId) : undefined) {
+      if (current.dimensionValue) path.unshift(current.dimensionValue);
+      if (current.parentId) depth++;
+    }
+    if (depth > plan.maxDepthLimit) return { ok: false, message: "Kế hoạch vượt quá độ sâu đã xác nhận." };
+    step.depth = depth;
+    step.dimensionPath = path;
+  }
+  return { ok: true, steps };
+}
+
 export function getNextDimension(
-  currentDim: string,
-): "channel" | "category" | "product" | null {
-  if (currentDim === "region") return "channel";
-  if (currentDim === "channel") return "category";
-  if (currentDim === "category") return "product";
+  currentDim: string | null,
+  scopedFilters?: ScopedFilters,
+): "region" | "channel" | "category" | "product" | null {
+  const startIdx =
+    currentDim === null
+      ? 0
+      : DIMENSION_ORDER.indexOf(currentDim as (typeof DIMENSION_ORDER)[number]) + 1;
+  if (currentDim !== null && startIdx === 0) {
+    return null;
+  }
+  for (let i = startIdx; i < DIMENSION_ORDER.length; i++) {
+    const dim = DIMENSION_ORDER[i];
+    if (!scopedFilters?.[dim]) {
+      return dim;
+    }
+  }
   return null;
 }
 
@@ -1718,64 +2412,34 @@ export function buildStepQuery(
   factor?: string,
   asOf?: string,
 ): string {
-  const joins: string[] = [];
-  const whereClauses: string[] = [];
-
-  const isDenominatorOnly = axis === "formula" && (factor === "denominator" || factor === "delivered_orders");
+  const normFactor = factor?.toLowerCase();
+  const isDeliveredOrders = axis === "formula" && (normFactor === "delivered_orders" || (metricName === "aov" && normFactor === "denominator"));
+  const isTotalOrders = axis === "formula" && (normFactor === "total_orders" || (metricName === "return_rate" && normFactor === "denominator"));
+  const isReturnedOrders = axis === "formula" && (normFactor === "returned_orders" || (metricName === "return_rate" && normFactor === "numerator"));
+  const isDenominatorOnly = isDeliveredOrders || isTotalOrders;
   const isReturnRateOnly = metricType === "ratio" && metricName === "return_rate";
-  const baseTableIsOrdersOnly = isDenominatorOnly || isReturnRateOnly;
+  const baseTableIsOrdersOnly = isDenominatorOnly || isReturnedOrders || (isReturnRateOnly && axis !== "formula");
 
-  const needsProducts = Boolean(filters["category"] || filters["product"]);
-  if (baseTableIsOrdersOnly && needsProducts) {
-    joins.push("JOIN public.order_items i ON o.order_id = i.order_id");
-  }
+  const { joinsStr, whereStr } = buildScopedJoinAndWhere(metricName, period, filters, baseTableIsOrdersOnly, asOf);
 
-  if (filters["region"]) {
-    joins.push("JOIN public.customers c ON o.customer_id = c.customer_id");
-    const regGroup = toRegionGroup(filters["region"]);
-    whereClauses.push(`c.region_group = '${regGroup}'`);
-  }
-
-  if (filters["channel"]) {
-    joins.push("JOIN public.channels ch ON o.channel_id = ch.channel_id");
-    whereClauses.push(`ch.channel_name = '${filters["channel"]}'`);
-  }
-
-  if (needsProducts) {
-    joins.push("JOIN public.products p ON i.product_id = p.product_id");
-  }
-
-  if (filters["category"]) {
-    joins.push("JOIN public.categories cat ON p.category_id = cat.category_id");
-    whereClauses.push(`cat.name_vi = '${filters["category"]}'`);
-  }
-
-  if (filters["product"]) {
-    whereClauses.push(`p.name = '${filters["product"]}'`);
-  }
-
-  whereClauses.push(`o.purchase_date >= '${period.start}'`);
-  whereClauses.push(`o.purchase_date <= '${period.end}'`);
-  const asOfCutoff = buildAsOfCutoffClause(asOf);
-  if (asOfCutoff) {
-    whereClauses.push(asOfCutoff);
-  }
-
-  const joinsStr = joins.length > 0 ? " " + joins.join(" ") : "";
-  const whereStr = whereClauses.join(" AND ");
-
-  if (isDenominatorOnly) {
+  if (isDeliveredOrders) {
     return `SELECT COUNT(DISTINCT o.order_id)::float AS val FROM public.orders o${joinsStr} WHERE o.status = 'delivered' AND ${whereStr}`;
+  }
+  if (isTotalOrders) {
+    return `SELECT COUNT(DISTINCT o.order_id)::float AS val FROM public.orders o${joinsStr} WHERE ${whereStr}`;
+  }
+  if (isReturnedOrders) {
+    return `SELECT COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)::float AS val FROM public.orders o${joinsStr} WHERE ${whereStr}`;
   }
 
   if (axis === "formula") {
-    if (factor === "numerator" || factor === "delivered_revenue") {
+    if (normFactor === "delivered_revenue" || (metricName === "aov" && normFactor === "numerator")) {
       return `SELECT COALESCE(SUM(i.price_vnd), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status = 'delivered' AND ${whereStr}`;
     }
-    if (factor === "delivered_aov" || factor === "aov") {
+    if (normFactor === "delivered_aov" || normFactor === "aov") {
       return `SELECT (COALESCE(SUM(i.price_vnd), 0)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status = 'delivered' AND ${whereStr}`;
     }
-    if (factor === "return_deductions" || factor === "returns") {
+    if (normFactor === "return_deductions" || normFactor === "returns") {
       return `SELECT COALESCE(SUM(i.price_vnd), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status = 'returned' AND ${whereStr}`;
     }
   }
@@ -1785,10 +2449,162 @@ export function buildStepQuery(
   }
 
   if (isReturnRateOnly) {
-    return `SELECT (COUNT(CASE WHEN o.status = 'returned' THEN 1 END)::float / NULLIF(COUNT(*), 0))::float AS val FROM public.orders o${joinsStr} WHERE ${whereStr}`;
+    return `SELECT (COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.orders o${joinsStr} WHERE ${whereStr}`;
   }
 
   return `SELECT COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status IN ('delivered', 'returned') AND ${whereStr}`;
+}
+
+export function buildPartitionSegmentCohortQuery(
+  metricName: string,
+  period: TimePeriod,
+  dimension: "region" | "channel",
+  scopedFilters: Record<string, string> = {},
+  asOf?: string,
+): string {
+  const isReturnRate = metricName === "return_rate";
+  const filtersWithoutPartition = { ...scopedFilters };
+  delete filtersWithoutPartition[dimension];
+  const { joinsStr, whereStr } = buildScopedJoinAndWhere(metricName, period, filtersWithoutPartition, isReturnRate, asOf);
+  const groupJoin =
+    dimension === "region"
+      ? " LEFT JOIN public.customers seg_c ON o.customer_id = seg_c.customer_id"
+      : " LEFT JOIN public.channels seg_ch ON o.channel_id = seg_ch.channel_id";
+  const groupExpr =
+    dimension === "region"
+      ? "COALESCE(seg_c.region_group, 'Khác')"
+      : "COALESCE(seg_ch.channel_name, 'Khác')";
+
+  if (isReturnRate) {
+    return `SELECT ${groupExpr} AS segment_name, COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)::float AS num_val, COUNT(DISTINCT o.order_id)::float AS denom_val FROM public.orders o${groupJoin}${joinsStr} WHERE ${whereStr} GROUP BY 1`;
+  }
+  return `SELECT ${groupExpr} AS segment_name, COALESCE(SUM(i.price_vnd), 0)::float AS num_val, COUNT(DISTINCT o.order_id)::float AS denom_val FROM public.order_items i JOIN public.orders o USING (order_id)${groupJoin}${joinsStr} WHERE o.status = 'delivered' AND ${whereStr} GROUP BY 1`;
+}
+
+function buildProductMetricsQuery(plan: AnalysisPlan, period: TimePeriod, filters: Record<string, string>): string {
+  const ordersOnly = plan.metricName === "return_rate";
+  const { joinsStr, whereStr } = buildScopedJoinAndWhere(plan.metricName, period, filters, ordersOnly, plan.asOf, true);
+  if (ordersOnly) {
+    return `SELECT p.name AS product_name, (COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)::float / NULLIF(COUNT(DISTINCT o.order_id), 0)) AS val FROM public.orders o${joinsStr} WHERE ${whereStr} GROUP BY p.name`;
+  }
+  const aggregate = plan.metricName === "aov"
+    ? "SUM(i.price_vnd)::float / NULLIF(COUNT(DISTINCT o.order_id), 0)"
+    : "SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END)::float";
+  const status = plan.metricName === "aov" ? "= 'delivered'" : "IN ('delivered', 'returned')";
+  return `SELECT p.name AS product_name, ${aggregate} AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status ${status} AND ${whereStr} GROUP BY p.name`;
+}
+
+function pairedSqlEvidence(baselineSql: string, currentSql: string, method: string): string {
+  return `-- Kỳ mốc — ${method}\n${baselineSql.replace(/;\s*$/, "")};\n\n-- Kỳ phân tích\n${currentSql.replace(/;\s*$/, "")};`;
+}
+
+function currentEvidenceStatement(sql: string | null | undefined): string | undefined {
+  if (!sql) return undefined;
+  if (!sql.startsWith("-- Kỳ mốc — ")) return sql;
+  return sql.split("\n\n-- Kỳ phân tích\n")[1];
+}
+
+function finiteCohortValue(value: unknown): number {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) {
+    throw new Error("Cohort Shift-Share thiếu giá trị tử số hoặc mẫu số.");
+  }
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) throw new Error("Cohort Shift-Share có giá trị không hợp lệ.");
+  return numeric;
+}
+
+const PARTITION_DIMENSIONS = new Set(["region", "channel"]);
+
+export interface ShiftShareCompletenessCheck {
+  complete: boolean;
+  reason?: string;
+}
+
+export function verifyShiftShareCompleteness(
+  segments: readonly ShiftShareSegment[],
+  plan: Pick<AnalysisPlan, "metricName" | "baselineVal" | "currentVal" | "absDelta">,
+  formulaTotals?: { numB: number; numC: number; denomB: number; denomC: number } | null,
+): ShiftShareCompletenessCheck {
+  if (!segments || segments.length === 0) {
+    return { complete: false, reason: "Không có phân khúc nào để kiểm chứng Shift-Share." };
+  }
+  let sumN0 = 0;
+  let sumD0 = 0;
+  let sumN1 = 0;
+  let sumD1 = 0;
+  for (const s of segments) {
+    if (!Number.isFinite(s.n0) || !Number.isFinite(s.d0) || !Number.isFinite(s.n1) || !Number.isFinite(s.d1)) {
+      return { complete: false, reason: `Phân khúc '${s.name}' chứa giá trị không hợp lệ.` };
+    }
+    if (s.d0 < 0 || s.d1 < 0 || (s.d0 === 0 && s.n0 !== 0) || (s.d1 === 0 && s.n1 !== 0)) {
+      return { complete: false, reason: `Phân khúc '${s.name}' có tử số và mẫu số không nhất quán.` };
+    }
+    sumN0 += s.n0;
+    sumD0 += s.d0;
+    sumN1 += s.n1;
+    sumD1 += s.d1;
+  }
+  if (sumD0 <= 0 || sumD1 <= 0) {
+    return { complete: false, reason: "Tổng mẫu số của các phân khúc bằng 0 trong ít nhất một kỳ." };
+  }
+
+  const countTol = 1e-6;
+  const numTolFor = (target: number) =>
+    plan.metricName === "return_rate" ? 1e-6 : Math.max(1, Math.abs(target) * 1e-4);
+
+  const tol0 = Math.max(1e-6, Math.abs(plan.baselineVal) * 1e-4);
+  const tol1 = Math.max(1e-6, Math.abs(plan.currentVal) * 1e-4);
+  const tolDelta = Math.max(1e-6, Math.abs(plan.absDelta) * 1e-4);
+
+  if (!formulaTotals || formulaTotals.denomB <= 0 || formulaTotals.denomC <= 0) {
+    return {
+      complete: false,
+      reason: "Thiếu tổng numerator/denominator toàn cục hợp lệ để kiểm chứng độ phủ phân khúc Shift-Share.",
+    };
+  }
+
+  if (
+    Math.abs(formulaTotals.numB / formulaTotals.denomB - plan.baselineVal) > tol0 ||
+    Math.abs(formulaTotals.numC / formulaTotals.denomC - plan.currentVal) > tol1
+  ) {
+    return {
+      complete: false,
+      reason: "Tổng numerator/denominator toàn cục không khớp với giá trị baseline/current.",
+    };
+  }
+
+  if (Math.abs(sumD0 - formulaTotals.denomB) > countTol || Math.abs(sumD1 - formulaTotals.denomC) > countTol) {
+    return {
+      complete: false,
+      reason: `Tổng count mẫu số phân khúc (${sumD0}/${sumD1}) lệch với baseline/current (${formulaTotals.denomB}/${formulaTotals.denomC}).`,
+    };
+  }
+  if (
+    Math.abs(sumN0 - formulaTotals.numB) > numTolFor(formulaTotals.numB) ||
+    Math.abs(sumN1 - formulaTotals.numC) > numTolFor(formulaTotals.numC)
+  ) {
+    return {
+      complete: false,
+      reason: `Tổng tử số phân khúc (${sumN0}/${sumN1}) lệch với baseline/current (${formulaTotals.numB}/${formulaTotals.numC}).`,
+    };
+  }
+
+  const r0 = sumN0 / sumD0;
+  const r1 = sumN1 / sumD1;
+  const deltaR = r1 - r0;
+
+  if (
+    Math.abs(r0 - plan.baselineVal) > tol0 ||
+    Math.abs(r1 - plan.currentVal) > tol1 ||
+    Math.abs(deltaR - plan.absDelta) > tolDelta
+  ) {
+    return {
+      complete: false,
+      reason: `Tỷ số từ tổng phân khúc (${r0.toFixed(4)} -> ${r1.toFixed(4)}, Δ=${deltaR.toFixed(4)}) không khớp baseline/current (${plan.baselineVal.toFixed(4)} -> ${plan.currentVal.toFixed(4)}, Δ=${plan.absDelta.toFixed(4)}).`,
+    };
+  }
+
+  return { complete: true };
 }
 
 export async function executeAnalysis(
@@ -1806,7 +2622,16 @@ export async function executeAnalysis(
   plan.maxDepthLimit = maxDepth;
   plan.drilldownThreshold = threshold;
 
-  const stepValues = new Map<string, { bVal: number; cVal: number }>();
+  const rootDimension = plan.steps.find((s) => s.axis === "dimension" && s.parentId === null &&
+    (s.status !== "skipped" || s.sql !== null))?.dimensionOrFactor;
+  const verificationReserve = plan.metricType === "ratio" && rootDimension &&
+    PARTITION_DIMENSIONS.has(rootDimension) && deps.executor &&
+    !deps.fetchPartitionSegments && !deps.shiftShareSegments?.length ? 2 : 0;
+  const drillQueryLimit = Math.max(0, maxQueries - verificationReserve);
+  const hasScope = Object.keys(plan.scopedFilters ?? {}).length > 0;
+  const candidateTables = [...new Set([...DEFAULT_RCA_CANDIDATE_TABLES, ...intent.candidateTables])];
+
+  const rescuedParentGroups = new Set<string>();
 
   const markAllRemainingSkipped = (reason: "MAX_QUERIES_REACHED" | "MAX_DEPTH_REACHED") => {
     for (const s of plan.steps) {
@@ -1823,6 +2648,212 @@ export async function executeAnalysis(
     }
   };
 
+  const discoverProducts = async (step: PlanStep, filters: Record<string, string>): Promise<PlanStep[]> => {
+    const executor = deps.executor;
+    if (!executor) throw new Error("Không có kết nối truy vấn để xác định sản phẩm.");
+    const productValues = new Map<string, { baseline?: number; current?: number }>();
+    const sqls: string[] = [];
+    deps.setTargetTable?.(targetTable);
+    deps.setAllowedDateColumns?.([getMetricDateColumn(plan.metricName)]);
+    deps.setMetricContext?.({ metricName: plan.metricName, metricType: plan.metricType, axis: "dimension" });
+    for (const [key, period] of [["baseline", plan.baselinePeriod], ["current", plan.currentPeriod]] as const) {
+      deps.setActivePeriod?.(period);
+      const sql = buildProductMetricsQuery(plan, period, filters);
+      const result = await executor.run({
+        question: "Measure the metric for each product in the selected scope and period.",
+        initialSql: sql,
+        candidateTables,
+        principal,
+        ...(deps.budget ? { budget: deps.budget } : {}),
+        maxAttempts: 1,
+      });
+      plan.totalQueriesCount += result.attempts ?? 1;
+      if (result.status === "error" && result.budgetExceeded) {
+        throw new RcaBudgetExceededError(result.tripReason, result.partials);
+      }
+      if (result.status !== "ok" && result.status !== "no_data") {
+        throw new Error(`Truy vấn sản phẩm thất bại: ${"error" in result ? result.error.message : result.status}`);
+      }
+      if (result.status === "ok" && result.truncated) {
+        throw new Error("Kết quả theo sản phẩm bị cắt bớt. Thu hẹp phạm vi để đối soát đầy đủ.");
+      }
+      sqls.push(result.sql);
+      for (const row of result.rows) {
+        const name = row["product_name"];
+        const value = Number(row["val"]);
+        if (typeof name !== "string" || !name.trim() || !Number.isFinite(value) || row["val"] == null) {
+          throw new Error("Kết quả theo sản phẩm thiếu tên hoặc giá trị chỉ số hợp lệ.");
+        }
+        const values = productValues.get(name) ?? {};
+        values[key] = value;
+        productValues.set(name, values);
+      }
+    }
+    const comparable = [...productValues].flatMap(([name, { baseline, current }]) =>
+      baseline === undefined || current === undefined ? [] : [{ name, delta: current - baseline }],
+    );
+    const ranked = comparable.filter(({ delta }) => delta !== 0)
+      .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta) || a.name.localeCompare(b.name, "vi"));
+    if (comparable.length === 0) {
+      throw new Error("Không có nhóm sản phẩm hiển thị ở cả hai kỳ. Chính sách dữ liệu có thể ẩn các nhóm dưới ngưỡng tối thiểu.");
+    }
+    if (ranked.length === 0) throw new Error("Các nhóm sản phẩm so sánh được không có biến động.");
+
+    const evidence = pairedSqlEvidence(sqls[0]!, sqls[1]!, "Chỉ số từng sản phẩm; lấy kỳ phân tích trừ kỳ mốc");
+    const children: PlanStep[] = ranked.slice(0, MAX_REPORTED_PRODUCTS).map(({ name, delta }, index) => ({
+      ...step,
+      stepId: `${step.stepId}_${index + 1}`,
+      dimensionValue: name,
+      dimensionPath: [...step.dimensionPath, name],
+      status: "done",
+      delta,
+      contributionPct: plan.absDelta === 0 ? 0 : Number(((delta / plan.absDelta) * 100).toFixed(2)),
+      sql: evidence,
+      hypothesis: "Chênh lệch được tính từ nhóm sản phẩm tương ứng trong hai truy vấn.",
+    }));
+    const omitted = ranked.slice(MAX_REPORTED_PRODUCTS);
+    if (plan.metricType === "additive" && omitted.length > 0) {
+      const delta = omitted.reduce((sum, product) => sum + product.delta, 0);
+      children.push({
+        ...step,
+        stepId: `${step.stepId}_other`,
+        dimensionValue: "Sản phẩm còn lại",
+        status: "skipped",
+        delta,
+        hypothesis: `Tổng biến động của ${omitted.length} sản phẩm ngoài nhóm hiển thị.`,
+      });
+      plan.residualOtherAbs += Math.abs(delta);
+    }
+    if (comparable.length < productValues.size) {
+      children.push({
+        ...step,
+        stepId: `${step.stepId}_incomplete`,
+        dimensionValue: "Sản phẩm thiếu một kỳ",
+        status: "failed",
+        errorMessage: `${productValues.size - comparable.length} nhóm chỉ hiển thị ở một kỳ, chưa đủ dữ liệu để tính chênh lệch.`,
+      });
+    }
+    return children;
+  };
+
+  const expandChildSteps = (parentStep: PlanStep) => {
+    if (parentStep.depth >= maxDepth) {
+      plan.unexploredBranches.push({
+        axis: parentStep.axis,
+        dimensionOrFactor: parentStep.dimensionOrFactor,
+        dimensionValue: parentStep.dimensionValue,
+        parentId: parentStep.stepId,
+        reason: "MAX_DEPTH_REACHED",
+      });
+      return;
+    }
+    if (plan.steps.some((step) => step.parentId === parentStep.stepId)) return;
+    const nextDim = getNextDimension(parentStep.dimensionOrFactor, plan.scopedFilters);
+    if (!nextDim) return;
+
+    let candidates: string[] = [];
+    if (nextDim === "channel") {
+      candidates = deps.candidateChannels ?? DEFAULT_CANDIDATE_CHANNELS;
+    } else if (nextDim === "category") {
+      candidates = deps.candidateCategories ?? DEFAULT_CANDIDATE_CATEGORIES;
+    } else if (nextDim === "product") {
+      if (deps.candidateProducts === undefined && deps.executor && !deps.fetchStepMetrics) {
+        plan.steps.push(productDiscoveryStep(parentStep));
+        return;
+      }
+      candidates = deps.candidateProducts ?? [];
+    }
+
+    for (const cand of candidates) {
+      const childId = `step_${nextDim}_${slugify(cand)}_${parentStep.stepId}`;
+      const childStep: PlanStep = {
+        stepId: childId,
+        axis: "dimension",
+        dimensionOrFactor: nextDim,
+        dimensionValue: cand,
+        dimensionPath: [...parentStep.dimensionPath, cand],
+        parentId: parentStep.stepId,
+        depth: parentStep.depth + 1,
+        status: "todo",
+        delta: 0,
+        contributionPct: 0,
+        sql: null,
+        retryCount: 0,
+        hypothesis: `Phân rã tiếp theo chiều ${nextDim}: ${cand} (từ ${parentStep.dimensionValue ?? parentStep.dimensionOrFactor})`,
+      };
+      plan.steps.push(childStep);
+    }
+  };
+
+  const tryRescueSiblingGroup = (parentId: string | null) => {
+    const groupKey = parentId ?? "__root__";
+    if (rescuedParentGroups.has(groupKey)) return;
+
+    const siblings = plan.steps.filter((s) => s.axis === "dimension" && s.parentId === parentId);
+    if (siblings.length === 0 || siblings.some((s) => s.status === "todo" || s.status === "doing")) {
+      return;
+    }
+
+    rescuedParentGroups.add(groupKey);
+    if (siblings.some((s) => s.status === "done")) {
+      return;
+    }
+
+    const parentStep = parentId ? plan.steps.find((s) => s.stepId === parentId) : undefined;
+    if (parentId !== null && (!parentStep || parentStep.status !== "done")) {
+      return;
+    }
+
+    const targetDelta = parentId !== null ? (parentStep?.delta ?? 0) : plan.absDelta;
+    if (targetDelta === 0) return;
+
+    const isPrunedForThreshold = (s: PlanStep) =>
+      s.status === "skipped" &&
+      plan.unexploredBranches.some(
+        (b) =>
+          b.axis === "dimension" &&
+          b.parentId === s.parentId &&
+          b.dimensionOrFactor === s.dimensionOrFactor &&
+          b.dimensionValue === s.dimensionValue &&
+          b.reason === "PRUNED_BELOW_THRESHOLD",
+      );
+
+    const eligible = siblings
+      .filter((s) => isPrunedForThreshold(s) && s.delta * targetDelta > 0)
+      .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+
+    if (eligible.length === 0) return;
+
+    const top1 = eligible[0];
+    if (parentId === null) {
+      const globalSharePct = plan.absDelta !== 0 ? (Math.abs(top1.delta) / Math.abs(plan.absDelta)) * 100 : 0;
+      if (globalSharePct < 10.0) return;
+    } else {
+      const parentSharePct = (Math.abs(top1.delta) / Math.abs(targetDelta)) * 100;
+      if (parentSharePct < 25.0) return;
+    }
+
+    const nearTopCutoff = 0.7 * Math.abs(top1.delta);
+    const rescued = eligible.filter((s) => Math.abs(s.delta) >= nearTopCutoff).slice(0, 3);
+
+    for (const r of rescued) {
+      r.status = "done";
+      plan.residualOtherAbs = Math.max(0, plan.residualOtherAbs - Math.abs(r.delta));
+      const idx = plan.unexploredBranches.findIndex(
+        (b) =>
+          b.axis === "dimension" &&
+          b.parentId === r.parentId &&
+          b.dimensionOrFactor === r.dimensionOrFactor &&
+          b.dimensionValue === r.dimensionValue &&
+          b.reason === "PRUNED_BELOW_THRESHOLD",
+      );
+      if (idx !== -1) {
+        plan.unexploredBranches.splice(idx, 1);
+      }
+      expandChildSteps(r);
+    }
+  };
+
   while (plan.steps.some((s) => s.status === "todo")) {
     throwIfRcaBudgetExceeded(deps.budget, {
       completed: plan.steps
@@ -1836,7 +2867,7 @@ export async function executeAnalysis(
         currentVal: plan.currentVal,
       },
     });
-    if (plan.totalQueriesCount >= maxQueries) {
+    if (plan.totalQueriesCount >= drillQueryLimit) {
       markAllRemainingSkipped("MAX_QUERIES_REACHED");
       break;
     }
@@ -1857,11 +2888,48 @@ export async function executeAnalysis(
         parentId: step.parentId,
         reason: "MAX_DEPTH_REACHED",
       });
+      if (step.axis === "dimension") {
+        tryRescueSiblingGroup(step.parentId);
+      }
       continue;
     }
 
+    const validDimension = DIMENSION_ORDER.find((dimension) => dimension === step.dimensionOrFactor);
+    if (step.axis === "dimension" && (!validDimension || plan.scopedFilters?.[validDimension] ||
+      (!step.dimensionValue?.trim() && !isProductDiscoveryStep(step)))) {
+      step.status = "failed";
+      step.errorMessage = "Bước dimension không có bộ lọc phân khúc hợp lệ.";
+      await deps.onStepExecuted?.(step, plan);
+      continue;
+    }
     step.status = "doing";
-    const combinedFilters = collectInheritedFilters(step, plan.steps);
+    const combinedFilters = collectInheritedFilters(step, plan.steps, plan.scopedFilters);
+
+    if (isProductDiscoveryStep(step)) {
+      try {
+        if (plan.totalQueriesCount + 2 > drillQueryLimit) {
+          step.status = "todo";
+          markAllRemainingSkipped("MAX_QUERIES_REACHED");
+        } else {
+          const products = await discoverProducts(step, combinedFilters);
+          plan.steps.splice(plan.steps.indexOf(step), 1, ...products);
+        }
+      } catch (error) {
+        if (error instanceof RcaBudgetExceededError) {
+          step.status = "todo";
+          throw error;
+        }
+        step.status = "failed";
+        step.errorMessage = error instanceof Error ? error.message : String(error);
+      } finally {
+        deps.setActivePeriod?.(null);
+        deps.setAllowedDateColumns?.(null);
+        deps.setTargetTable?.(null);
+        deps.setMetricContext?.(null);
+      }
+      await deps.onStepExecuted?.(step, plan);
+      continue;
+    }
 
     let baselineVal: number | null = null;
     let currentVal: number | null = null;
@@ -1870,8 +2938,7 @@ export async function executeAnalysis(
     let lastError: Error | null = null;
 
     while (attempt <= 2) {
-      // Each step requires two queries (baseline and current), so stop before exceeding quota.
-      if (plan.totalQueriesCount + 2 > maxQueries) {
+      if (plan.totalQueriesCount + 2 > drillQueryLimit) {
         step.status = "skipped";
         plan.unexploredBranches.push({
           axis: step.axis,
@@ -1928,18 +2995,27 @@ export async function executeAnalysis(
             plan.asOf,
           );
 
+          const stepGuardCtx: RcaMetricGuardContext = {
+            metricName: plan.metricName,
+            metricType: plan.metricType,
+            axis: step.axis,
+            factor: step.axis === "formula" ? step.dimensionOrFactor : undefined,
+          };
+
           deps.setTargetTable?.(targetTable);
           deps.setAllowedDateColumns?.([expectedDateCol]);
+          deps.setMetricContext?.(stepGuardCtx);
 
           const contractSnippet = deps.skillContract ? `\n\nSkill contract:\n${deps.skillContract}` : "";
-          const remainingForBaseline = Math.max(1, maxQueries - plan.totalQueriesCount - 1);
+          const remainingForBaseline = Math.max(1, drillQueryLimit - plan.totalQueriesCount - 1);
           deps.setActivePeriod?.(plan.baselinePeriod);
           const baseRes = await deps.executor.run({
             question: `Calculate baseline for step ${step.stepId} from ${plan.baselinePeriod.start} to ${plan.baselinePeriod.end}.${contractSnippet}\n\nReference SQL: ${baseSql}`,
-            candidateTables: intent.candidateTables,
+            initialSql: baseSql,
+            candidateTables,
             principal,
             ...(deps.budget ? { budget: deps.budget } : {}),
-            maxAttempts: remainingForBaseline,
+            maxAttempts: hasScope || step.axis === "dimension" ? 1 : remainingForBaseline,
           });
 
           const baseAttempts = typeof baseRes.attempts === "number" ? baseRes.attempts : 1;
@@ -1971,7 +3047,7 @@ export async function executeAnalysis(
             throw new Error(`Baseline query failed: ${err}`);
           }
 
-          if (plan.totalQueriesCount >= maxQueries) {
+          if (plan.totalQueriesCount >= drillQueryLimit) {
             step.status = "skipped";
             plan.unexploredBranches.push({
               axis: step.axis,
@@ -1984,14 +3060,15 @@ export async function executeAnalysis(
             break;
           }
 
-          const remainingForCurrent = Math.max(1, maxQueries - plan.totalQueriesCount);
+          const remainingForCurrent = Math.max(1, drillQueryLimit - plan.totalQueriesCount);
           deps.setActivePeriod?.(plan.currentPeriod);
           const currRes = await deps.executor.run({
             question: `Calculate current for step ${step.stepId} from ${plan.currentPeriod.start} to ${plan.currentPeriod.end}.${contractSnippet}\n\nReference SQL: ${currSql}`,
-            candidateTables: intent.candidateTables,
+            initialSql: currSql,
+            candidateTables,
             principal,
             ...(deps.budget ? { budget: deps.budget } : {}),
-            maxAttempts: remainingForCurrent,
+            maxAttempts: hasScope || step.axis === "dimension" ? 1 : remainingForCurrent,
           });
 
           const currAttempts = typeof currRes.attempts === "number" ? currRes.attempts : 1;
@@ -2016,6 +3093,7 @@ export async function executeAnalysis(
           deps.setActivePeriod?.(null);
           deps.setAllowedDateColumns?.(null);
           deps.setTargetTable?.(null);
+          deps.setMetricContext?.(null);
 
           if (currRes.status !== "ok") {
             const err =
@@ -2027,17 +3105,12 @@ export async function executeAnalysis(
             throw new Error(`Current query failed: ${err}`);
           }
 
-          const extractVal = (res: Extract<ExecutorResult, { status: "ok" }>): number => {
-            const row = res.rows?.[0] as Record<string, unknown> | undefined;
-            if (!row) return 0;
-            const raw = row["val"] ?? Object.values(row)[0];
-            const num = Number(raw);
-            return Number.isFinite(num) ? num : 0;
-          };
-
-          baselineVal = extractVal(baseRes);
-          currentVal = extractVal(currRes);
-          sqlExecuted = currRes.sql ?? currSql;
+          if (baseRes.truncated || currRes.truncated || baseRes.rows.length !== 1 || currRes.rows.length !== 1) {
+            throw new Error("Truy vấn bước phân tích phải trả đúng một dòng chỉ số.");
+          }
+          baselineVal = extractBaselineScalar(baseRes.rows, "kỳ mốc");
+          currentVal = extractBaselineScalar(currRes.rows, "kỳ phân tích");
+          sqlExecuted = pairedSqlEvidence(baseRes.sql, currRes.sql, step.axis === "formula" ? "Đầu vào Formula" : "Chỉ số phân khúc");
           break;
         } else {
           throw new Error("No executor or fetchStepMetrics configured for executeAnalysis");
@@ -2059,17 +3132,20 @@ export async function executeAnalysis(
         deps.setActivePeriod?.(null);
         deps.setAllowedDateColumns?.(null);
         deps.setTargetTable?.(null);
+        deps.setMetricContext?.(null);
       }
     }
 
     if (step.status === "failed" || step.status === "skipped") {
+      if (step.axis === "dimension") {
+        tryRescueSiblingGroup(step.parentId);
+      }
       await deps.onStepExecuted?.(step, plan);
       continue;
     }
 
     const bVal = baselineVal ?? 0;
     const cVal = currentVal ?? 0;
-    stepValues.set(step.stepId, { bVal, cVal });
     const delta = cVal - bVal;
     step.delta = delta;
     step.sql = sqlExecuted;
@@ -2077,8 +3153,8 @@ export async function executeAnalysis(
     const contributionPct = plan.absDelta !== 0 ? (delta / plan.absDelta) * 100 : 0;
     step.contributionPct = Number(contributionPct.toFixed(2));
 
-    // Formula steps do not drill down into sub-dimensions; their exact attribution is resolved after execution
     if (step.axis === "formula") {
+      step.periodValues = { baseline: bVal, current: cVal };
       step.status = "done";
       await deps.onStepExecuted?.(step, plan);
       continue;
@@ -2088,47 +3164,7 @@ export async function executeAnalysis(
 
     if (isSignificant) {
       step.status = "done";
-      if (step.depth >= maxDepth) {
-        plan.unexploredBranches.push({
-          axis: step.axis,
-          dimensionOrFactor: step.dimensionOrFactor,
-          dimensionValue: step.dimensionValue,
-          parentId: step.stepId,
-          reason: "MAX_DEPTH_REACHED",
-        });
-      } else {
-        const nextDim = getNextDimension(step.dimensionOrFactor);
-        if (nextDim) {
-          let candidates: string[] = [];
-          if (nextDim === "channel") {
-            candidates = deps.candidateChannels ?? DEFAULT_CANDIDATE_CHANNELS;
-          } else if (nextDim === "category") {
-            candidates = deps.candidateCategories ?? DEFAULT_CANDIDATE_CATEGORIES;
-          } else if (nextDim === "product") {
-            candidates = deps.candidateProducts ?? DEFAULT_CANDIDATE_PRODUCTS;
-          }
-
-          for (const cand of candidates) {
-            const childId = `step_${nextDim}_${slugify(cand)}_${step.stepId}`;
-            const childStep: PlanStep = {
-              stepId: childId,
-              axis: "dimension",
-              dimensionOrFactor: nextDim,
-              dimensionValue: cand,
-              dimensionPath: [...step.dimensionPath, cand],
-              parentId: step.stepId,
-              depth: step.depth + 1,
-              status: "todo",
-              delta: 0,
-              contributionPct: 0,
-              sql: null,
-              retryCount: 0,
-              hypothesis: `Phân rã tiếp theo chiều ${nextDim}: ${cand} (từ ${step.dimensionValue ?? step.dimensionOrFactor})`,
-            };
-            plan.steps.push(childStep);
-          }
-        }
-      }
+      expandChildSteps(step);
     } else {
       step.status = "skipped";
       plan.residualOtherAbs += Math.abs(delta);
@@ -2141,12 +3177,21 @@ export async function executeAnalysis(
       });
     }
 
+    tryRescueSiblingGroup(step.parentId);
     await deps.onStepExecuted?.(step, plan);
   }
 
-  // Post-Execution Mathematical Synthesis:
-  // 1. Formula Axis Decomposition
   const formulaSteps = plan.steps.filter((s) => s.axis === "formula");
+  const failIncompleteFormula = () => {
+    for (const step of formulaSteps.filter((item) => item.status === "done")) {
+      step.status = "failed";
+      step.errorMessage = "Thiếu đầu vào đo được của trục Formula để đối soát đóng góp.";
+      step.delta = 0;
+      step.contributionPct = 0;
+    }
+  };
+  let ratioFormulaTotals: { numB: number; numC: number; denomB: number; denomC: number } | null = null;
+
   if (formulaSteps.length > 0) {
     if (plan.metricType === "additive") {
       const ordersStep = plan.steps.find((s) => s.axis === "formula" && s.dimensionOrFactor === "delivered_orders");
@@ -2154,60 +3199,83 @@ export async function executeAnalysis(
       const returnsStep = plan.steps.find((s) => s.axis === "formula" && s.dimensionOrFactor === "return_deductions");
 
       if (ordersStep && aovStep) {
-        const oVal = stepValues.get(ordersStep.stepId) ?? { bVal: 0, cVal: 0 };
-        const aVal = stepValues.get(aovStep.stepId) ?? { bVal: 0, cVal: 0 };
-        const rVal = returnsStep ? (stepValues.get(returnsStep.stepId) ?? { bVal: 0, cVal: 0 }) : { bVal: 0, cVal: 0 };
+        const oVal = ordersStep.status === "done" ? ordersStep.periodValues : undefined;
+        const aVal = aovStep.status === "done" ? aovStep.periodValues : undefined;
+        const rVal = returnsStep
+          ? (returnsStep.status === "done" ? returnsStep.periodValues : undefined)
+          : { baseline: 0, current: 0 };
 
-        const factorDecomp = decomposeRevenueFactors({
-          orders0: oVal.bVal,
-          orders1: oVal.cVal,
-          aov0: aVal.bVal,
-          aov1: aVal.cVal,
-          returns0: rVal.bVal,
-          returns1: rVal.cVal,
-        });
-
-        if (factorDecomp.methodUsed === "zero_orders_omitted") {
-          // Zero Orders or Invalid AOV Guard: Omit entire formula axis so 100% of delta is attributed via dimensions
-          ordersStep.status = "skipped";
-          aovStep.status = "skipped";
-          if (returnsStep) {
-            returnsStep.status = "skipped";
-          }
-          plan.unexploredBranches.push({
-            axis: "formula",
-            dimensionOrFactor: "formula_axis",
-            dimensionValue: null,
-            parentId: null,
-            reason: "PRUNED_BELOW_THRESHOLD",
-          });
+        if (!oVal || !aVal || !rVal) {
+          failIncompleteFormula();
         } else {
-          ordersStep.delta = factorDecomp.effectOrders;
-          ordersStep.contributionPct = plan.absDelta !== 0 ? Number(((factorDecomp.effectOrders / plan.absDelta) * 100).toFixed(2)) : 0;
-          ordersStep.status = "done";
+          const factorDecomp = decomposeRevenueFactors({
+            orders0: oVal.baseline,
+            orders1: oVal.current,
+            aov0: aVal.baseline,
+            aov1: aVal.current,
+            returns0: rVal.baseline,
+            returns1: rVal.current,
+          });
 
-          aovStep.delta = factorDecomp.effectAov;
-          aovStep.contributionPct = plan.absDelta !== 0 ? Number(((factorDecomp.effectAov / plan.absDelta) * 100).toFixed(2)) : 0;
-          aovStep.status = "done";
+          if (factorDecomp.methodUsed === "zero_orders_omitted") {
+            ordersStep.status = "skipped";
+            aovStep.status = "skipped";
+            if (returnsStep) {
+              returnsStep.status = "skipped";
+            }
+            plan.unexploredBranches.push({
+              axis: "formula",
+              dimensionOrFactor: "formula_axis",
+              dimensionValue: null,
+              parentId: null,
+              reason: "PRUNED_BELOW_THRESHOLD",
+            });
+          } else {
+            ordersStep.delta = factorDecomp.effectOrders;
+            ordersStep.contributionPct = plan.absDelta !== 0 ? Number(((factorDecomp.effectOrders / plan.absDelta) * 100).toFixed(2)) : 0;
+            ordersStep.status = "done";
 
-          if (returnsStep) {
-            returnsStep.delta = factorDecomp.effectReturns;
-            returnsStep.contributionPct = plan.absDelta !== 0 ? Number(((factorDecomp.effectReturns / plan.absDelta) * 100).toFixed(2)) : 0;
-            returnsStep.status = "done";
+            aovStep.delta = factorDecomp.effectAov;
+            aovStep.contributionPct = plan.absDelta !== 0 ? Number(((factorDecomp.effectAov / plan.absDelta) * 100).toFixed(2)) : 0;
+            aovStep.status = "done";
+
+            if (returnsStep) {
+              returnsStep.delta = factorDecomp.effectReturns;
+              returnsStep.contributionPct = plan.absDelta !== 0 ? Number(((factorDecomp.effectReturns / plan.absDelta) * 100).toFixed(2)) : 0;
+              returnsStep.status = "done";
+            }
           }
         }
+      } else {
+        failIncompleteFormula();
       }
     } else {
-      // Ratio Metric Formula Decomposition
-      const numStep = plan.steps.find((s) => s.axis === "formula" && (s.dimensionOrFactor === "numerator" || s.dimensionOrFactor === intent.formulaComponents?.numerator));
-      const denomStep = plan.steps.find((s) => s.axis === "formula" && (s.dimensionOrFactor === "denominator" || s.dimensionOrFactor === intent.formulaComponents?.denominator));
+      const effectiveFormula =
+        plan.metricName === "aov"
+          ? { numerator: "delivered_revenue", denominator: "delivered_orders" }
+          : plan.metricName === "return_rate"
+            ? { numerator: "returned_orders", denominator: "total_orders" }
+            : (plan.formulaComponents ?? intent.formulaComponents);
 
-      if (numStep && denomStep) {
-        const numVal = stepValues.get(numStep.stepId) ?? { bVal: 0, cVal: 0 };
-        const denomVal = stepValues.get(denomStep.stepId) ?? { bVal: 0, cVal: 0 };
+      const numStep = plan.steps.find(
+        (s) =>
+          s.axis === "formula" &&
+          (s.dimensionOrFactor === "numerator" ||
+            s.dimensionOrFactor === effectiveFormula?.numerator),
+      );
+      const denomStep = plan.steps.find(
+        (s) =>
+          s.axis === "formula" &&
+          (s.dimensionOrFactor === "denominator" ||
+            s.dimensionOrFactor === effectiveFormula?.denominator),
+      );
 
-        if (denomVal.bVal <= 0 || denomVal.cVal <= 0) {
-          // Zero denominator in either period: omit ratio formula axis
+      const numVal = numStep?.status === "done" ? numStep.periodValues : undefined;
+      const denomVal = denomStep?.status === "done" ? denomStep.periodValues : undefined;
+      if (!numStep || !denomStep || !numVal || !denomVal) {
+        failIncompleteFormula();
+      } else {
+        if (denomVal.baseline <= 0 || denomVal.current <= 0) {
           numStep.status = "skipped";
           denomStep.status = "skipped";
           plan.unexploredBranches.push({
@@ -2218,7 +3286,13 @@ export async function executeAnalysis(
             reason: "PRUNED_BELOW_THRESHOLD",
           });
         } else {
-          const ratioDecomp = decomposeRatioFormula(numVal.bVal, numVal.cVal, denomVal.bVal, denomVal.cVal);
+          ratioFormulaTotals = {
+            numB: numVal.baseline,
+            numC: numVal.current,
+            denomB: denomVal.baseline,
+            denomC: denomVal.current,
+          };
+          const ratioDecomp = decomposeRatioFormula(numVal.baseline, numVal.current, denomVal.baseline, denomVal.current);
           numStep.delta = ratioDecomp.effectNumerator;
           numStep.contributionPct = plan.absDelta !== 0 ? Number(((ratioDecomp.effectNumerator / plan.absDelta) * 100).toFixed(2)) : 0;
           numStep.status = "done";
@@ -2231,34 +3305,224 @@ export async function executeAnalysis(
     }
   }
 
-  // 2. Ratio Metric Shift-Share Decomposition (Rate / Mix Attribution across segments)
-  if (plan.metricType === "ratio" && deps.shiftShareSegments && deps.shiftShareSegments.length > 0) {
-    const shiftShareRes = shiftShareDecompose(deps.shiftShareSegments);
-    for (const seg of shiftShareRes.segments) {
-      const matchStep = plan.steps.find(
-        (s) => s.axis === "dimension" && (s.stepId.includes(seg.id) || s.dimensionValue === seg.name),
-      );
-      if (matchStep) {
-        matchStep.delta = seg.totalEffect;
-        matchStep.contributionPct = plan.absDelta !== 0 ? Number(((seg.totalEffect / plan.absDelta) * 100).toFixed(2)) : 0;
-        matchStep.hypothesis = `Shift-Share (${seg.type}): RateEffect=${seg.rateEffect.toFixed(4)}, MixEffect=${seg.mixEffect.toFixed(4)}`;
+  if (plan.metricType === "additive") {
+    plan.segmentAttributionStatus = "not_applicable";
+  } else {
+    const rootDim = rootDimension;
+
+    const applyVerifiedShiftShareSegments = (
+      segments: readonly ShiftShareSegment[],
+      partDim: string | undefined,
+      evidenceSql: string | null = null,
+    ): void => {
+      if (!partDim || !PARTITION_DIMENSIONS.has(partDim)) {
+        plan.segmentAttributionStatus = "not_applicable";
+        plan.segmentCompletenessNote = partDim
+          ? `Chiều phân rã chồng lấn (${partDim}) không áp dụng Shift-Share theo đơn hàng.`
+          : undefined;
+        return;
       }
+      const check = verifyShiftShareCompleteness(segments, plan, ratioFormulaTotals);
+      if (!check.complete) {
+        plan.segmentAttributionStatus = "failed";
+        plan.segmentCompletenessNote = check.reason;
+        return;
+      }
+      const shiftShareRes = shiftShareDecompose([...segments]);
+      const existingIds = new Set(plan.steps.map((s) => s.stepId));
+      for (const seg of shiftShareRes.segments) {
+        const matchStep = plan.steps.find(
+            (s) =>
+              s.axis === "dimension" &&
+              s.parentId === null &&
+              s.dimensionOrFactor === partDim &&
+              (s.stepId === seg.id ||
+                s.dimensionValue === seg.name ||
+                (partDim === "region" && toRegionGroup(s.dimensionValue ?? "") === toRegionGroup(seg.name))),
+          );
+
+        const contributionPct = plan.absDelta !== 0 ? Number(((seg.totalEffect / plan.absDelta) * 100).toFixed(2)) : 0;
+        const hypothesis = `Shift-Share (${seg.type}): RateEffect=${seg.rateEffect.toFixed(4)}, MixEffect=${seg.mixEffect.toFixed(4)}`;
+
+        if (matchStep) {
+          const prevAbsDelta = Math.abs(matchStep.delta);
+          matchStep.delta = seg.totalEffect;
+          matchStep.contributionPct = contributionPct;
+          matchStep.hypothesis = hypothesis;
+          matchStep.sql = evidenceSql;
+          if (matchStep.status !== "done") {
+            const wasSkipped = matchStep.status === "skipped";
+            matchStep.status = "done";
+            delete matchStep.errorMessage;
+            if (wasSkipped) plan.residualOtherAbs = Math.max(0, plan.residualOtherAbs - prevAbsDelta);
+            const ubIdx = plan.unexploredBranches.findIndex(
+              (b) =>
+                b.axis === "dimension" &&
+                b.parentId === matchStep.parentId &&
+                b.dimensionOrFactor === matchStep.dimensionOrFactor &&
+                b.dimensionValue === matchStep.dimensionValue &&
+                b.reason === "PRUNED_BELOW_THRESHOLD",
+            );
+            if (ubIdx !== -1) {
+              plan.unexploredBranches.splice(ubIdx, 1);
+            }
+          }
+        } else {
+          const baseId = `step_${partDim}_${slugify(seg.name) || "other"}`;
+          let uniqueId = baseId;
+          let suffix = 2;
+          while (existingIds.has(uniqueId)) {
+            uniqueId = `${baseId}_${suffix++}`;
+          }
+          existingIds.add(uniqueId);
+          plan.steps.push({
+            stepId: uniqueId,
+            axis: "dimension",
+            dimensionOrFactor: partDim,
+            dimensionValue: seg.name,
+            dimensionPath: [seg.name],
+            parentId: null,
+            depth: 0,
+            status: "done",
+            delta: seg.totalEffect,
+            contributionPct,
+            sql: evidenceSql,
+            retryCount: 0,
+            hypothesis,
+          });
+        }
+      }
+      plan.segmentAttributionStatus = "verified";
+      plan.segmentCompletenessNote = undefined;
+    };
+
+    if (!rootDim || !PARTITION_DIMENSIONS.has(rootDim)) {
+      plan.segmentAttributionStatus = "not_applicable";
+      plan.segmentCompletenessNote = rootDim
+        ? `Chiều phân rã chồng lấn (${rootDim}) không áp dụng Shift-Share theo đơn hàng.`
+        : undefined;
+    } else if (deps.shiftShareSegments && deps.shiftShareSegments.length > 0) {
+      applyVerifiedShiftShareSegments(deps.shiftShareSegments, rootDim);
+    } else if (deps.fetchPartitionSegments) {
+      const fetchedSegments = await deps.fetchPartitionSegments(
+        rootDim as "region" | "channel",
+        plan.metricName,
+        plan.baselinePeriod,
+        plan.currentPeriod,
+        plan.scopedFilters,
+      );
+      applyVerifiedShiftShareSegments(fetchedSegments, rootDim);
+    } else if (deps.executor && plan.totalQueriesCount + 2 <= maxQueries) {
+      try {
+        const partDim = rootDim as "region" | "channel";
+        const scopedRec = (plan.scopedFilters ?? {}) as Record<string, string>;
+        const baseSegSql = buildPartitionSegmentCohortQuery(plan.metricName, plan.baselinePeriod, partDim, scopedRec, plan.asOf);
+        const currSegSql = buildPartitionSegmentCohortQuery(plan.metricName, plan.currentPeriod, partDim, scopedRec, plan.asOf);
+        const expectedDateCol = getMetricDateColumn(plan.metricName);
+        const segGuardCtx: RcaMetricGuardContext = {
+          metricName: plan.metricName,
+          metricType: plan.metricType,
+          axis: "dimension",
+          outputShape: "segment",
+        };
+        deps.setTargetTable?.(targetTable);
+        deps.setAllowedDateColumns?.([expectedDateCol]);
+        deps.setMetricContext?.(segGuardCtx);
+
+        deps.setActivePeriod?.(plan.baselinePeriod);
+        const baseSegRes = await deps.executor.run({
+          question: `Query baseline partition cohort (${partDim}) for ${plan.metricName}.\n\nReference SQL: ${baseSegSql}`,
+          initialSql: baseSegSql,
+          candidateTables,
+          principal,
+          ...(deps.budget ? { budget: deps.budget } : {}),
+          maxAttempts: 1,
+        });
+        plan.totalQueriesCount += typeof baseSegRes.attempts === "number" ? baseSegRes.attempts : 1;
+
+        deps.setActivePeriod?.(plan.currentPeriod);
+        const currSegRes = await deps.executor.run({
+          question: `Query current partition cohort (${partDim}) for ${plan.metricName}.\n\nReference SQL: ${currSegSql}`,
+          initialSql: currSegSql,
+          candidateTables,
+          principal,
+          ...(deps.budget ? { budget: deps.budget } : {}),
+          maxAttempts: 1,
+        });
+        plan.totalQueriesCount += typeof currSegRes.attempts === "number" ? currSegRes.attempts : 1;
+
+        if (baseSegRes.status === "ok" && currSegRes.status === "ok" &&
+          !baseSegRes.truncated && !currSegRes.truncated) {
+          const segMap = new Map<string, ShiftShareSegment>();
+          const readSegmentName = (row: Record<string, unknown>): string => {
+            const name = row["segment_name"];
+            if (typeof name !== "string" || !name.trim()) throw new Error("Cohort Shift-Share thiếu tên phân khúc.");
+            return name;
+          };
+          for (const row of baseSegRes.rows as Array<Record<string, unknown>>) {
+            const name = readSegmentName(row);
+            if (segMap.has(name)) throw new Error("Cohort kỳ mốc chứa phân khúc trùng lặp.");
+            segMap.set(name, {
+              id: `seg_${slugify(name) || "other"}`,
+              name,
+              n0: finiteCohortValue(row["num_val"]),
+              d0: finiteCohortValue(row["denom_val"]),
+              n1: 0,
+              d1: 0,
+            });
+          }
+          const currentNames = new Set<string>();
+          for (const row of currSegRes.rows as Array<Record<string, unknown>>) {
+            const name = readSegmentName(row);
+            if (currentNames.has(name)) throw new Error("Cohort kỳ phân tích chứa phân khúc trùng lặp.");
+            currentNames.add(name);
+            const existing = segMap.get(name);
+            if (existing) {
+              existing.n1 = finiteCohortValue(row["num_val"]);
+              existing.d1 = finiteCohortValue(row["denom_val"]);
+            } else {
+              segMap.set(name, {
+                id: `seg_${slugify(name) || "other"}`,
+                name,
+                n0: 0,
+                d0: 0,
+                n1: finiteCohortValue(row["num_val"]),
+                d1: finiteCohortValue(row["denom_val"]),
+              });
+            }
+          }
+          const evidence = pairedSqlEvidence(baseSegRes.sql, currSegRes.sql,
+            "Shift-Share, lấy num_val và denom_val của toàn bộ phân khúc");
+          applyVerifiedShiftShareSegments(Array.from(segMap.values()), partDim, evidence);
+        } else {
+          plan.segmentAttributionStatus = "failed";
+          plan.segmentCompletenessNote = "Truy vấn phân khúc Shift-Share không thành công.";
+        }
+      } catch (err) {
+        if (err instanceof RcaBudgetExceededError) throw err;
+        plan.segmentAttributionStatus = "failed";
+        plan.segmentCompletenessNote = err instanceof Error ? err.message : String(err);
+      } finally {
+        deps.setActivePeriod?.(null);
+        deps.setAllowedDateColumns?.(null);
+        deps.setTargetTable?.(null);
+        deps.setMetricContext?.(null);
+      }
+    } else {
+      plan.segmentAttributionStatus = "failed";
+      plan.segmentCompletenessNote = "Chưa thu thập đủ cohort phân khúc để chứng minh Shift-Share cho chỉ số tỷ lệ.";
     }
   }
 
   return AnalysisPlanSchema.parse(plan);
 }
 
-/**
- * Returns disjoint leaf steps from the hierarchical plan:
- * steps that are marked "done" and have no child steps in the tree.
- * When axisFilter is provided, filters strictly for leaves belonging to that axis.
- */
 export function getDisjointLeafNodes(steps: PlanStep[], axisFilter?: PlanStepAxis): PlanStep[] {
   const candidates = axisFilter ? steps.filter((s) => s.axis === axisFilter) : steps;
 
   const parentIdsWithChildren = new Set(
     candidates
+      .filter((s) => s.status === "done")
       .map((s) => s.parentId)
       .filter((id): id is string => Boolean(id)),
   );
@@ -2266,6 +3530,10 @@ export function getDisjointLeafNodes(steps: PlanStep[], axisFilter?: PlanStepAxi
   return candidates.filter(
     (s) => s.status === "done" && !parentIdsWithChildren.has(s.stepId),
   );
+}
+
+export function getCauseCandidateNodes(steps: PlanStep[], axisFilter?: PlanStepAxis): PlanStep[] {
+  return getDisjointLeafNodes(steps, axisFilter);
 }
 
 /**
@@ -2857,28 +4125,32 @@ export function verifyWaterfallAttribution(
   let hasSignedResidualData = false;
 
   if (targetSteps && targetSteps.length > 0) {
+    const byId = new Map(targetSteps.map((s) => [s.stepId, s]));
+    const hasDoneAncestor = (step: PlanStep): boolean => {
+      let parentId = step.parentId;
+      const visited = new Set<string>();
+      while (parentId && !visited.has(parentId)) {
+        visited.add(parentId);
+        const parent = byId.get(parentId);
+        if (parent?.status === "done") return true;
+        parentId = parent?.parentId ?? null;
+      }
+      return false;
+    };
     const disjointSkipped = getDisjointSkippedNodes(targetSteps, axisFilter);
-    const skippedSum = disjointSkipped.reduce((sum, s) => sum + s.delta, 0);
-
-    const candidates = targetSteps;
-    const parentIds = new Set(
-      candidates
-        .map((s) => s.parentId)
-        .filter((id): id is string => Boolean(id)),
-    );
-
-    let unanalyzedParentResidual = 0;
-    for (const parentId of parentIds) {
-      const parent = candidates.find((s) => s.stepId === parentId);
-      if (parent && parent.status === "done") {
-        const children = candidates.filter((s) => s.parentId === parentId);
-        const childrenDelta = children.reduce((acc, c) => acc + c.delta, 0);
-        unanalyzedParentResidual += (parent.delta - childrenDelta);
+    signedResidual = disjointSkipped
+      .filter((s) => !hasDoneAncestor(s))
+      .reduce((sum, s) => sum + s.delta, 0);
+    for (const parent of targetSteps.filter((s) => s.status === "done")) {
+      const doneChildren = targetSteps.filter((s) => s.parentId === parent.stepId && s.status === "done");
+      if (doneChildren.length > 0) {
+        signedResidual += parent.delta - doneChildren.reduce((sum, s) => sum + s.delta, 0);
       }
     }
-
-    signedResidual = skippedSum + unanalyzedParentResidual;
-    hasSignedResidualData = disjointSkipped.length > 0 || unanalyzedParentResidual !== 0;
+    // Completed parents already cover skipped/failed descendants, including a zero signed residual.
+    hasSignedResidualData = disjointSkipped.length > 0 || targetSteps.some(
+      (s) => s.parentId && byId.get(s.parentId)?.status === "done",
+    );
   }
 
   // Only fall back to inferring sign from absDeltaTotal * residualOtherAbs when no signed residual data was provided
@@ -2908,7 +4180,13 @@ export function verifyWaterfallAttribution(
   };
 }
 
-export function identifyPrimaryRootCauses(leafNodes: PlanStep[]): RootCauseItem[] {
+function formatMetricValue(metricName: string, value: number, delta = false): string {
+  return metricName === "return_rate"
+    ? `${(value * 100).toFixed(4)}${delta ? " điểm phần trăm" : "%"}`
+    : formatVnd(value);
+}
+
+export function identifyPrimaryRootCauses(leafNodes: PlanStep[], metricName = "net_revenue"): RootCauseItem[] {
   const sorted = [...leafNodes].sort((a, b) => Math.abs(b.contributionPct) - Math.abs(a.contributionPct));
   const highImpact = sorted.filter((n) => Math.abs(n.contributionPct) >= 50);
   const selected = highImpact.length > 0 ? highImpact : sorted.slice(0, 3);
@@ -2918,7 +4196,7 @@ export function identifyPrimaryRootCauses(leafNodes: PlanStep[]): RootCauseItem[
       leaf.dimensionPath.length > 0
         ? leaf.dimensionPath.join(" > ")
         : (leaf.dimensionValue ?? leaf.dimensionOrFactor);
-    const formattedDelta = formatVnd(leaf.delta);
+    const formattedDelta = formatMetricValue(metricName, leaf.delta, true);
     const changeVerb = leaf.delta < 0 ? "giảm" : "tăng";
     const summaryVi = `Tổ hợp [${pathStr}]: ${changeVerb} ${formattedDelta} (${Math.abs(leaf.contributionPct).toFixed(1)}% tổng biến động).`;
 
@@ -2942,15 +4220,21 @@ export function generateMarkdownReport(
   rca: Omit<RootCauseAnswer, "finalReportMarkdown">,
 ): string {
   const directionText = plan.absDelta < 0 ? "sụt giảm" : "tăng trưởng";
-  const pctStr = `${plan.pctDelta > 0 ? "+" : ""}${plan.pctDelta.toFixed(1)}%`;
-  const absStr = formatVnd(plan.absDelta);
-  const baselineStr = formatVnd(plan.baselineVal);
-  const currentStr = formatVnd(plan.currentVal);
+  const relativeChangePct = readRcaRelativeChange(plan);
+  const pctStr = relativeChangePct === null
+    ? "không xác định % thay đổi tương đối"
+    : `${relativeChangePct > 0 ? "+" : ""}${relativeChangePct.toFixed(1)}%`;
+  const absStr = formatMetricValue(plan.metricName, plan.absDelta, true);
+  const baselineStr = formatMetricValue(plan.metricName, plan.baselineVal);
+  const currentStr = formatMetricValue(plan.metricName, plan.currentVal);
 
   const doneCount = plan.steps.filter((s) => s.status === "done").length;
+  const incompleteSteps = plan.steps.filter((s) => s.status === "failed" || s.status === "todo" || s.status === "doing");
   const prunedCount = plan.unexploredBranches.filter(
     (b) => b.reason === "PRUNED_BELOW_THRESHOLD",
   ).length;
+  const incompleteAnalysis = !rca.mathVerified || incompleteSteps.length > 0 ||
+    plan.unexploredBranches.some((branch) => branch.reason !== "PRUNED_BELOW_THRESHOLD");
 
   const sections: string[] = [];
 
@@ -2959,11 +4243,23 @@ export function generateMarkdownReport(
 - **Kỳ mốc (${plan.baselinePeriod.start} đến ${plan.baselinePeriod.end}):** ${baselineStr}
 - **Kỳ phân tích (${plan.currentPeriod.start} đến ${plan.currentPeriod.end}):** ${currentStr}
 - **Biến động tổng thể:** ${directionText} **${absStr}** (${pctStr})
-- **Trạng thái:** Đã hoàn thành phân tích bóc tách cây nguyên nhân (${doneCount} bước hoàn thành, ${prunedCount} nhánh cắt tỉa).`);
+- **Trạng thái:** ${incompleteAnalysis ? "Phân tích chưa đầy đủ" : "Đã hoàn thành phân tích bóc tách cây nguyên nhân"} (${doneCount} bước hoàn thành, ${prunedCount} nhánh cắt tỉa, ${incompleteSteps.length} bước chưa hoàn tất).`);
 
   const treeLines: string[] = ["## 2. Cây phân rã nguyên nhân"];
+  const stepsById = new Map(plan.steps.map((s) => [s.stepId, s]));
+  const childrenByParent = new Map<string, PlanStep[]>();
   for (const step of plan.steps) {
-    const indent = "  ".repeat(step.depth);
+    if (step.parentId) {
+      const siblings = childrenByParent.get(step.parentId) ?? [];
+      siblings.push(step);
+      childrenByParent.set(step.parentId, siblings);
+    }
+  }
+  const visited = new Set<string>();
+  const appendTree = (step: PlanStep, depth: number): void => {
+    if (visited.has(step.stepId)) return;
+    visited.add(step.stepId);
+    const indent = "  ".repeat(depth);
     const statusIcon =
       step.status === "done"
         ? "✅"
@@ -2972,20 +4268,35 @@ export function generateMarkdownReport(
           : step.status === "failed"
             ? "❌"
             : "⏳";
-    const deltaPart =
-      step.status === "done" ? `: ${formatVnd(step.delta)} (${step.contributionPct}%)` : "";
+    const exploratory = plan.metricType === "ratio" && step.axis === "dimension" &&
+      (step.parentId !== null || plan.segmentAttributionStatus !== "verified");
+    const deltaPart = step.status !== "done" ? ""
+      : exploratory
+        ? `: Δ chỉ số trong nhánh ${formatMetricValue(plan.metricName, step.delta, true)} (tham khảo)`
+        : `: ${formatMetricValue(plan.metricName, step.delta, true)} (${step.contributionPct}%)`;
     const dimName = step.dimensionValue
       ? `${step.dimensionOrFactor}=${step.dimensionValue}`
       : step.dimensionOrFactor;
     treeLines.push(
-      `${indent}- ${statusIcon} **${dimName}** (depth ${step.depth}, ${step.status})${deltaPart}`,
+      `${indent}- ${statusIcon} **${dimName}** (depth ${depth}, ${step.status})${deltaPart}`,
     );
+    for (const child of childrenByParent.get(step.stepId) ?? []) appendTree(child, depth + 1);
+  };
+  for (const step of plan.steps.filter((s) => !s.parentId || !stepsById.has(s.parentId))) {
+    appendTree(step, 0);
   }
+  for (const step of plan.steps) appendTree(step, 0);
   sections.push(treeLines.join("\n"));
 
   const causeLines: string[] = ["## 3. Nguyên nhân cốt lõi (Primary Root Causes)"];
+  if (rca.primaryCauses.some((cause) => cause.axis === "formula") &&
+      rca.primaryCauses.some((cause) => cause.axis === "dimension")) {
+    causeLines.push("Formula và Dimension giải thích cùng một biến động trên hai trục riêng. Không cộng tỷ lệ đóng góp giữa hai trục.");
+  }
   if (rca.primaryCauses.length === 0) {
-    causeLines.push("_Không xác định được nguyên nhân chính vượt ngưỡng ý nghĩa._");
+    causeLines.push(rca.mathVerified
+      ? "_Không xác định được nguyên nhân chính vượt ngưỡng ý nghĩa._"
+      : "_Chưa đủ bằng chứng đã kiểm chứng để xác định nguyên nhân chính._");
   } else {
     for (let i = 0; i < rca.primaryCauses.length; i++) {
       const cause = rca.primaryCauses[i];
@@ -2993,10 +4304,16 @@ export function generateMarkdownReport(
         cause.dimensionPath.length > 0
           ? cause.dimensionPath.join(" ➔ ")
           : (cause.dimensionValue ?? cause.dimensionOrFactor);
-      causeLines.push(`### ${i + 1}. ${pathStr}`);
-      causeLines.push(`- **Mức độ đóng góp:** ${cause.contributionPct}% (${formatVnd(cause.delta)})`);
+      causeLines.push(`### ${i + 1}. [${cause.axis === "formula" ? "Formula" : "Dimension"}] ${pathStr}`);
+      causeLines.push(`- **Mức độ đóng góp:** ${cause.contributionPct}% (${formatMetricValue(plan.metricName, cause.delta, true)})`);
       if (cause.summaryVi) {
         causeLines.push(`- **Tóm tắt:** ${cause.summaryVi}`);
+      }
+      if (cause.hypothesis?.startsWith("Shift-Share")) {
+        causeLines.push(`- **Phân rã:** ${cause.hypothesis}`);
+        if (cause.sql) {
+          causeLines.push("- **Cách đối chiếu:** Chạy cả hai câu SQL. Với từng kỳ, tính trọng số bằng mẫu số phân khúc chia tổng mẫu số và tính tỷ lệ bằng tử số chia mẫu số. Áp dụng Rate Effect và Mix Effect trên toàn bộ phân hoạch, rồi chia tổng hiệu ứng phân khúc cho biến động chung.");
+        }
       }
       if (cause.sql) {
         causeLines.push(`- **SQL bằng chứng:**\n\`\`\`sql\n${cause.sql}\n\`\`\``);
@@ -3012,18 +4329,43 @@ export function generateMarkdownReport(
     `- **Trạng thái kiểm chứng:** ${mathStatusBadge}`,
     `- **Tổng biến động cần giải trình:** ${absStr}`,
     `- **Sai số toán học:** ${diffPct}% (ngưỡng cho phép: ≤ 5.00%)`,
-    `- **Phần dư từ các nhánh cắt tỉa (Residual Other):** ${formatVnd(rca.residualOtherAbs)}`,
+    `- **Phần dư từ các nhánh cắt tỉa (Residual Other):** ${formatMetricValue(plan.metricName, rca.residualOtherAbs, true)}`,
   ];
-  if (
-    plan.steps.some((s) => s.axis === "formula" && s.status === "done") &&
-    plan.steps.some((s) => s.axis === "dimension" && s.status === "done")
-  ) {
+  const hasDoneFormula = plan.steps.some((s) => s.axis === "formula" && s.status === "done");
+  const hasDoneDim = plan.steps.some((s) => s.axis === "dimension" && s.status === "done");
+  const formulaOnlyOverlappingRatio =
+    plan.metricType === "ratio" &&
+    hasDoneFormula &&
+    hasDoneDim &&
+    plan.segmentAttributionStatus === "not_applicable";
+  const hasDoneDimChild = plan.steps.some((s) => s.axis === "dimension" && s.parentId !== null && s.status === "done");
+  const verifiedRootShiftShareOnly =
+    plan.metricType === "ratio" &&
+    hasDoneDim &&
+    plan.segmentAttributionStatus === "verified" &&
+    hasDoneDimChild;
+  const unverifiedRatioDimensions = plan.metricType === "ratio" && hasDoneDim &&
+    plan.segmentAttributionStatus !== "verified";
+  if (rca.mathVerified && hasDoneFormula && hasDoneDim && !unverifiedRatioDimensions) {
     mathLines.push(`- **Xác minh đa trục:** Cả hai trục Nhân tố (Formula) và Chiều phân rã (Dimension) đều được kiểm chứng số học độc lập.`);
+  } else if (formulaOnlyOverlappingRatio) {
+    mathLines.push(`- **Phạm vi kiểm chứng Waterfall:** Chỉ kiểm chứng trục Nhân tố (Formula); chiều phân rã chồng lấn không thuộc phân hoạch đơn hàng rời nhau nên chỉ mang tính tham khảo trên cây phân rã.`);
+  } else if (unverifiedRatioDimensions) {
+    mathLines.push(`- **Phạm vi kiểm chứng Waterfall:** Chưa kiểm chứng được đóng góp theo phân khúc; các nhánh Dimension chỉ dùng tham khảo, không đưa vào nguyên nhân chính. Sai số hiển thị chỉ đối soát trục Formula nếu có, không chứng minh độ phủ Shift-Share.`);
+  }
+  if (verifiedRootShiftShareOnly) {
+    mathLines.push(`- **Cấp kiểm chứng Shift-Share:** Áp dụng tại phân hoạch gốc (\`parentId = null\`); các nhánh con chi tiết chỉ dùng tham khảo khám phá.`);
+  }
+  if (plan.segmentAttributionStatus) {
+    mathLines.push(`- **Độ phủ phân khúc (Shift-Share):** \`${plan.segmentAttributionStatus}\`${plan.segmentCompletenessNote ? ` — ${plan.segmentCompletenessNote}` : ""}`);
+  }
+  if (plan.scopedFilters && Object.keys(plan.scopedFilters).length > 0) {
+    mathLines.push(`- **Phạm vi lọc cố định (Scoped Filters):** ${JSON.stringify(plan.scopedFilters)}`);
   }
   sections.push(mathLines.join("\n"));
 
   const unexploredLines: string[] = ["## 5. Nhánh chưa phân tích & Giới hạn"];
-  if (rca.unexploredBranches.length === 0) {
+  if (rca.unexploredBranches.length === 0 && !incompleteAnalysis) {
     unexploredLines.push("_Tất cả các nhánh ứng viên đều đã được phân tích đầy đủ._");
   } else {
     for (const ub of rca.unexploredBranches) {
@@ -3031,7 +4373,14 @@ export function generateMarkdownReport(
       unexploredLines.push(`- \`${ub.dimensionOrFactor}${valStr}\`: lý do **${ub.reason}**`);
     }
   }
-  unexploredLines.push(`- **Tổng số truy vấn đã thực thi:** ${rca.totalQueriesCount}`);
+  for (const step of incompleteSteps) {
+    const label = step.dimensionValue ? `${step.dimensionOrFactor}=${step.dimensionValue}` : step.dimensionOrFactor;
+    unexploredLines.push(`- \`${label}\`: **${step.status}**${step.errorMessage ? ` — ${step.errorMessage}` : ""}`);
+  }
+  if (!rca.mathVerified) {
+    unexploredLines.push("- Chưa đối soát được toàn bộ biến động; các nhánh ứng viên hiện tại chưa đủ để kết luận nguyên nhân đầy đủ.");
+  }
+  unexploredLines.push(`- **Tổng số lượt thử truy vấn (bao gồm retry hoặc bị chặn):** ${rca.totalQueriesCount}`);
   sections.push(unexploredLines.join("\n"));
 
   return sections.join("\n\n");
@@ -3041,9 +4390,16 @@ export function synthesizeReport(plan: AnalysisPlan): RootCauseAnswer {
   const hasDim = plan.steps.some((s) => s.axis === "dimension" && s.status === "done");
   const hasFormula = plan.steps.some((s) => s.axis === "formula" && s.status === "done");
 
+  const useVerifiedRootShiftShare =
+    plan.metricType === "ratio" &&
+    hasDim &&
+    plan.segmentAttributionStatus === "verified";
+
   let dimLeaves: PlanStep[] = [];
   if (hasDim) {
-    dimLeaves = getDisjointLeafNodes(plan.steps, "dimension");
+    dimLeaves = useVerifiedRootShiftShare
+      ? plan.steps.filter((s) => s.axis === "dimension" && s.parentId === null && s.status === "done")
+      : getDisjointLeafNodes(plan.steps, "dimension");
     const dimOffsetting = applyOffsettingGuard(dimLeaves, plan.absDelta);
     if (dimOffsetting.isOffsettingActive && dimOffsetting.residualOtherStep) {
       dimLeaves = dimOffsetting.retainedLeaves;
@@ -3059,24 +4415,83 @@ export function synthesizeReport(plan: AnalysisPlan): RootCauseAnswer {
     }
   }
 
-  const allLeaves = hasDim && hasFormula
-    ? [...formulaLeaves, ...dimLeaves]
-    : (hasDim ? dimLeaves : (hasFormula ? formulaLeaves : getDisjointLeafNodes(plan.steps)));
+  const useFormulaOnlyForUnverifiedRatio =
+    plan.metricType === "ratio" &&
+    hasDim &&
+    plan.segmentAttributionStatus !== "verified";
+
+  const allLeavesForMath = useFormulaOnlyForUnverifiedRatio
+    ? formulaLeaves
+    : hasDim && hasFormula
+      ? [...formulaLeaves, ...dimLeaves]
+      : (hasDim ? dimLeaves : (hasFormula ? formulaLeaves : getDisjointLeafNodes(plan.steps)));
+
+  const mathStepsForAttribution = useFormulaOnlyForUnverifiedRatio
+    ? plan.steps.filter((s) => s.axis === "formula")
+    : useVerifiedRootShiftShare
+      ? plan.steps.filter((s) => s.axis === "formula" || (s.axis === "dimension" && s.parentId === null))
+      : plan.steps;
+
+  const residualForMath = useFormulaOnlyForUnverifiedRatio || useVerifiedRootShiftShare
+    ? 0
+    : plan.residualOtherAbs;
 
   const mathResult = verifyWaterfallAttribution(
-    allLeaves,
-    plan.residualOtherAbs,
+    allLeavesForMath,
+    residualForMath,
     plan.absDelta,
-    plan.steps,
+    mathStepsForAttribution,
   );
 
+  let finalMathVerified = mathResult.mathVerified;
+  if (plan.metricType === "ratio" && hasDim) {
+    if (plan.segmentAttributionStatus === "verified") {
+      finalMathVerified = mathResult.mathVerified;
+    } else if (plan.segmentAttributionStatus === "not_applicable") {
+      finalMathVerified = hasFormula ? mathResult.mathVerified : false;
+    } else {
+      finalMathVerified = false;
+    }
+  }
+  if (plan.metricType === "ratio" && plan.segmentAttributionStatus === "failed") {
+    finalMathVerified = false;
+  }
+
+  let dimCandidates = hasDim && !useFormulaOnlyForUnverifiedRatio
+    ? (useVerifiedRootShiftShare
+        ? plan.steps.filter((s) => s.axis === "dimension" && s.parentId === null && s.status === "done")
+        : getCauseCandidateNodes(plan.steps, "dimension"))
+    : [];
+  if (dimCandidates.length > 0) {
+    const candOffsetting = applyOffsettingGuard(dimCandidates, plan.absDelta);
+    if (candOffsetting.isOffsettingActive && candOffsetting.residualOtherStep) {
+      dimCandidates = candOffsetting.retainedLeaves;
+    }
+  }
+  const formulaVerified = hasFormula && verifyWaterfallAttribution(
+    formulaLeaves, 0, plan.absDelta, plan.steps, "formula",
+  ).mathVerified;
+  const formulaCandidates = formulaVerified ? formulaLeaves : [];
+
   let primaryCauses: RootCauseItem[] = [];
-  if (hasFormula && hasDim) {
-    const fCauses = identifyPrimaryRootCauses(formulaLeaves);
-    const dCauses = identifyPrimaryRootCauses(dimLeaves);
+  if (useFormulaOnlyForUnverifiedRatio) {
+    primaryCauses = identifyPrimaryRootCauses(formulaCandidates, plan.metricName);
+  } else if (hasFormula && hasDim) {
+    const fCauses = identifyPrimaryRootCauses(formulaCandidates, plan.metricName);
+    const dCauses = identifyPrimaryRootCauses(dimCandidates, plan.metricName);
     primaryCauses = [...fCauses, ...dCauses];
+  } else if (hasDim) {
+    primaryCauses = identifyPrimaryRootCauses(dimCandidates, plan.metricName);
+  } else if (hasFormula) {
+    primaryCauses = identifyPrimaryRootCauses(formulaCandidates, plan.metricName);
   } else {
-    primaryCauses = identifyPrimaryRootCauses(allLeaves);
+    primaryCauses = identifyPrimaryRootCauses(getCauseCandidateNodes(plan.steps), plan.metricName);
+  }
+
+  const formulaInputs = plan.steps.filter((s) => s.axis === "formula" && s.status === "done");
+  if (formulaInputs.length > 1 && formulaInputs.every((s) => s.sql?.startsWith("-- Kỳ mốc — "))) {
+    const evidence = formulaInputs.map((s) => `-- Nhân tố: ${s.dimensionOrFactor.replace(/[\r\n]/g, " ")}\n${s.sql}`).join("\n\n");
+    primaryCauses = primaryCauses.map((cause) => cause.axis === "formula" ? { ...cause, sql: evidence } : cause);
   }
 
   const partialAnswer = {
@@ -3089,7 +4504,8 @@ export function synthesizeReport(plan: AnalysisPlan): RootCauseAnswer {
     currentVal: plan.currentVal,
     absDelta: plan.absDelta,
     pctDelta: plan.pctDelta,
-    mathVerified: mathResult.mathVerified,
+    relativeChangePct: readRcaRelativeChange(plan),
+    mathVerified: finalMathVerified,
     mathDiffRatio: mathResult.mathDiffRatio,
     primaryCauses,
     residualOtherAbs: plan.residualOtherAbs,
@@ -3105,6 +4521,163 @@ export function synthesizeReport(plan: AnalysisPlan): RootCauseAnswer {
   });
 }
 
+function extractMcpRows(result: unknown): Array<Record<string, unknown>> {
+  if (!result || typeof result !== "object") return [];
+  const rec = result as Record<string, unknown>;
+  if (Array.isArray(rec["rows"])) {
+    return rec["rows"] as Array<Record<string, unknown>>;
+  }
+  const content = rec["content"];
+  if (Array.isArray(content) && content.length > 0) {
+    const first = content[0] as { text?: unknown } | undefined;
+    if (typeof first?.text === "string") {
+      try {
+        const parsed = JSON.parse(first.text) as { rows?: unknown };
+        if (Array.isArray(parsed?.rows)) {
+          return parsed.rows as Array<Record<string, unknown>>;
+        }
+      } catch {
+        return [];
+      }
+    }
+  }
+  return [];
+}
+
+async function lookupCatalogFilterValue(
+  dimension: "category" | "product",
+  rawValue: string,
+  mcpCaller?: McpToolCaller,
+  customResolver?: RcaRuntimeDeps["resolveScopedFilterValue"],
+): Promise<{ matched: string } | { clarification: string }> {
+  const cleaned = rawValue.trim();
+  if (!cleaned) {
+    return { clarification: `Giá trị lọc ${dimension} trống, vui lòng cung cấp tên cụ thể.` };
+  }
+  if (customResolver) {
+    const resolved = await customResolver(dimension, cleaned);
+    if (!resolved) {
+      return {
+        clarification: `Không tìm thấy ${dimension === "category" ? "ngành hàng" : "sản phẩm"} '${cleaned}' trong danh mục dữ liệu. Vui lòng kiểm tra lại tên chính xác trước khi phân tích.`,
+      };
+    }
+    return { matched: resolved };
+  }
+  if (!mcpCaller) {
+    return {
+      clarification: `Không thể xác minh ${dimension === "category" ? "ngành hàng" : "sản phẩm"} '${cleaned}' vì thiếu kết nối danh mục dữ liệu. Vui lòng làm rõ hoặc kết nối CSDL trước khi phân tích.`,
+    };
+  }
+  const table = dimension === "category" ? "public.categories" : "public.products";
+  const col = dimension === "category" ? "name_vi" : "name";
+  const escaped = escapeSqlLiteral(cleaned);
+  const exactSql = `SELECT ${col} AS val FROM ${table} WHERE LOWER(TRIM(${col})) = LOWER(TRIM('${escaped}')) LIMIT 5`;
+  const exactRows = extractMcpRows(await mcpCaller.call("run_query", { sql: exactSql, maxRows: 5 }));
+  if (exactRows.length === 1 && typeof exactRows[0]?.["val"] === "string") {
+    return { matched: exactRows[0]["val"] as string };
+  }
+  const fuzzySql = `SELECT DISTINCT ${col} AS val FROM ${table} WHERE ${col} ILIKE '%${escaped}%' LIMIT 5`;
+  const fuzzyRows = extractMcpRows(await mcpCaller.call("run_query", { sql: fuzzySql, maxRows: 5 }));
+  if (fuzzyRows.length === 1 && typeof fuzzyRows[0]?.["val"] === "string") {
+    return { matched: fuzzyRows[0]["val"] as string };
+  }
+  if (fuzzyRows.length > 1) {
+    const options = fuzzyRows.map((r) => String(r["val"])).join(", ");
+    return {
+      clarification: `Tên ${dimension === "category" ? "ngành hàng" : "sản phẩm"} '${cleaned}' khớp nhiều giá trị (${options}). Vui lòng chọn chính xác một giá trị.`,
+    };
+  }
+  return {
+    clarification: `Không tìm thấy ${dimension === "category" ? "ngành hàng" : "sản phẩm"} '${cleaned}' trong cơ sở dữ liệu. Vui lòng làm rõ lại phạm vi lọc.`,
+  };
+}
+
+export async function resolveScopedFilters(
+  intent: RcaIntent,
+  question: string,
+  mcpCaller?: McpToolCaller,
+  customResolver?: RcaRuntimeDeps["resolveScopedFilterValue"],
+): Promise<{ ok: true; scopedFilters?: ScopedFilters } | { ok: false; clarificationMessage: string }> {
+  const mentions = extractExplicitScopeMentions(question);
+  const merged: ScopedFilters = {};
+
+  const unresolvedRegion = mentions.unresolved.find((u) => u.dimension === "region");
+  if (unresolvedRegion) {
+    return {
+      ok: false,
+      clarificationMessage: `Không xác định được khu vực '${unresolvedRegion.rawValue}'. Vui lòng chọn trong: Miền Bắc, Miền Trung, Miền Nam.`,
+    };
+  }
+  const unresolvedChannel = mentions.unresolved.find((u) => u.dimension === "channel");
+  if (unresolvedChannel) {
+    return {
+      ok: false,
+      clarificationMessage: `Không xác định được kênh bán hàng '${unresolvedChannel.rawValue}'. Vui lòng làm rõ tên kênh hợp lệ.`,
+    };
+  }
+
+  const questionRegion = mentions.canonical.region;
+  const modelRegionRaw = intent.scopedFilters?.region;
+  if (questionRegion) {
+    if (modelRegionRaw) {
+      const mappedModelRegion = normalizeCanonicalRegion(modelRegionRaw);
+      if (!mappedModelRegion || mappedModelRegion !== questionRegion) {
+        return {
+          ok: false,
+          clarificationMessage: `Phạm vi khu vực trong câu hỏi ('${questionRegion}') mâu thuẫn với bộ lọc mô hình đề xuất ('${modelRegionRaw}'). Vui lòng làm rõ khu vực cần phân tích.`,
+        };
+      }
+    }
+    merged.region = questionRegion;
+  }
+
+  const questionChannel = mentions.canonical.channel;
+  const modelChannelRaw = intent.scopedFilters?.channel;
+  if (questionChannel) {
+    if (modelChannelRaw) {
+      const mappedModelChannel = normalizeCanonicalChannel(modelChannelRaw);
+      if (!mappedModelChannel || mappedModelChannel !== questionChannel) {
+        return {
+          ok: false,
+          clarificationMessage: `Phạm vi kênh bán hàng trong câu hỏi ('${questionChannel}') mâu thuẫn với bộ lọc mô hình đề xuất ('${modelChannelRaw}'). Vui lòng làm rõ kênh cần phân tích.`,
+        };
+      }
+    }
+    merged.channel = questionChannel;
+  }
+
+  for (const dim of ["category", "product"] as const) {
+    const questionRaw = mentions.unresolved.find((u) => u.dimension === dim)?.rawValue;
+    const modelRaw = intent.scopedFilters?.[dim];
+    if (questionRaw) {
+      const qLookup = await lookupCatalogFilterValue(dim, questionRaw, mcpCaller, customResolver);
+      if ("clarification" in qLookup) {
+        return { ok: false, clarificationMessage: qLookup.clarification };
+      }
+      if (modelRaw && modelRaw.trim()) {
+        const mNorm = modelRaw.trim().toLowerCase();
+        const qNorm = questionRaw.trim().toLowerCase();
+        const matchedNorm = qLookup.matched.trim().toLowerCase();
+        if (mNorm !== qNorm && mNorm !== matchedNorm) {
+          const mLookup = await lookupCatalogFilterValue(dim, modelRaw, mcpCaller, customResolver);
+          if ("clarification" in mLookup || mLookup.matched.trim().toLowerCase() !== matchedNorm) {
+            const labelVi = dim === "category" ? "ngành hàng" : "sản phẩm";
+            return {
+              ok: false,
+              clarificationMessage: `Phạm vi ${labelVi} trong câu hỏi ('${qLookup.matched}') mâu thuẫn với bộ lọc mô hình đề xuất ('${modelRaw}'). Vui lòng làm rõ chính xác ${labelVi} cần phân tích.`,
+            };
+          }
+        }
+      }
+      merged[dim] = qLookup.matched;
+    }
+  }
+
+  return {
+    ok: true,
+    scopedFilters: Object.keys(merged).length > 0 ? merged : undefined,
+  };
+}
 function readRunContext(rt?: RootRuntime): {
   identity: ExecutorPrincipal;
   transport: TracerRunConfig | null;
@@ -3274,6 +4847,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
           ? state.catalogTables.map((t) => t.name)
           : [...DEFAULT_RCA_CANDIDATE_TABLES];
       const intentPrompt = rcaIntentPrompt(state.question, skill.contract, availableTables);
+      const intentDeadlineMs = Math.min(runBudget.deadlineMs, Date.now() + RCA_INTENT_TIME_LIMIT_MS);
       try {
         const plainCandidate = modelToUse as unknown as Partial<PlainJsonModelLike>;
         const hasPlainTransport =
@@ -3289,7 +4863,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                   name: "rca_intent",
                   node: "intent",
                   budget: runBudget,
-                  deadlineMs: runBudget.deadlineMs,
+                  deadlineMs: intentDeadlineMs,
                   emit: rt.emit,
                 },
               )
@@ -3301,7 +4875,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                   name: "rca_intent",
                   node: "intent",
                   budget: runBudget,
-                  deadlineMs: runBudget.deadlineMs,
+                  deadlineMs: intentDeadlineMs,
                   emit: rt.emit,
                 },
               );
@@ -3325,7 +4899,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
           successfulUsage.inputTokens,
           successfulUsage.outputTokens,
         );
-        rt.emit({
+        rt?.emit?.({
           node: "intent",
           type: "llm_call",
           durationMs: 0,
@@ -3363,6 +4937,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
     let activePeriod: TimePeriod | null = null;
     let activeAllowedCols: string[] | null = null;
     let activeTargetTable: string | null = null;
+    let activeMetricContext: RcaMetricGuardContext | null = null;
     const setActivePeriod = (p: TimePeriod | null) => {
       activePeriod = p;
     };
@@ -3372,6 +4947,11 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
     const setTargetTable = (table: string | null) => {
       activeTargetTable = table;
     };
+    const setMetricContext = (ctx: RcaMetricGuardContext | null) => {
+      activeMetricContext = ctx;
+    };
+
+    const rawMcp = deps.mcpCaller ?? (transport ? createRuntimeMcpCaller(transport) : undefined);
 
     let effectiveDeps: RcaRuntimeDeps = {
       ...deps,
@@ -3380,16 +4960,17 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       setActivePeriod: deps.setActivePeriod ?? setActivePeriod,
       setAllowedDateColumns: deps.setAllowedDateColumns ?? setAllowedDateColumns,
       setTargetTable: deps.setTargetTable ?? setTargetTable,
+      setMetricContext: deps.setMetricContext ?? setMetricContext,
     };
 
     if (!deps.executor && !deps.fetchBaseline) {
-      const rawMcp = deps.mcpCaller ?? (transport ? createRuntimeMcpCaller(transport) : undefined);
       if (rawMcp) {
         const guardedMcp = createDateGuardedMcpCaller(
           rawMcp,
           () => activePeriod,
           () => activeAllowedCols,
           () => activeTargetTable,
+          () => activeMetricContext,
         );
         const executor = new ValidatedQueryExecutor({
           model: deps.sqlModel ?? (createChatModel("sql", {
@@ -3447,6 +5028,15 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
     if (state.analysisPlan && state.analysisPlan.isValidBaseline) {
       plan = state.analysisPlan;
       effectiveIntent.direction = (plan.direction as "increase" | "decrease") ?? "decrease";
+      effectiveIntent.scopedFilters = plan.scopedFilters ?? effectiveIntent.scopedFilters;
+      effectiveIntent.formulaComponents =
+        plan.metricName === "aov"
+          ? {
+              numerator: "delivered_revenue",
+              denominator: "delivered_orders",
+              formula: "delivered_revenue / delivered_orders",
+            }
+          : (plan.formulaComponents ?? effectiveIntent.formulaComponents);
       baseline = {
         baselineVal: plan.baselineVal,
         currentVal: plan.currentVal,
@@ -3454,7 +5044,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
         pctDelta: plan.pctDelta,
         isValidBaseline: true,
         isSignificant: true,
-        message: `Tiền đề hợp lệ: ${plan.metricName} thực tế biến động ${plan.pctDelta}%.`,
+        message: `Tiền đề hợp lệ: ${plan.metricName} thực tế biến động ${formatMetricValue(plan.metricName, plan.absDelta, true)}.`,
         queriesExecuted: plan.totalQueriesCount,
         lastSql: null,
         tablesUsed: ["orders", "order_items"],
@@ -3513,6 +5103,15 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
             if (parsed.success) {
               plan = parsed.data;
               effectiveIntent.direction = (plan.direction as "increase" | "decrease") ?? "decrease";
+              effectiveIntent.scopedFilters = plan.scopedFilters ?? effectiveIntent.scopedFilters;
+              effectiveIntent.formulaComponents =
+                plan.metricName === "aov"
+                  ? {
+                      numerator: "delivered_revenue",
+                      denominator: "delivered_orders",
+                      formula: "delivered_revenue / delivered_orders",
+                    }
+                  : (plan.formulaComponents ?? effectiveIntent.formulaComponents);
               baseline = {
                 baselineVal: plan.baselineVal,
                 currentVal: plan.currentVal,
@@ -3520,7 +5119,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                 pctDelta: plan.pctDelta,
                 isValidBaseline: true,
                 isSignificant: true,
-                message: `Tiền đề hợp lệ: ${plan.metricName} thực tế biến động ${plan.pctDelta}%.`,
+                message: `Tiền đề hợp lệ: ${plan.metricName} thực tế biến động ${formatMetricValue(plan.metricName, plan.absDelta, true)}.`,
                 queriesExecuted: plan.totalQueriesCount,
                 lastSql: null,
                 tablesUsed: ["orders", "order_items"],
@@ -3535,6 +5134,14 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       }
     }
 
+    if (plan) {
+      effectiveIntent.metricName = plan.metricName;
+      effectiveIntent.metricType = plan.metricType;
+      effectiveIntent.baselinePeriod = plan.baselinePeriod;
+      effectiveIntent.currentPeriod = plan.currentPeriod;
+      effectiveIntent.scopedFilters = plan.scopedFilters;
+    }
+
     // Fail closed if resuming a thread without a recoverable analysis plan.
     if (isResume && !plan) {
       return withBudget({
@@ -3545,10 +5152,32 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
 
     if (!plan) {
       const initialAsOf = deps.asOf ?? (deps.now?.() ?? new Date()).toISOString();
+      const scopeResolution = await resolveScopedFilters(
+        effectiveIntent,
+        state.question,
+        rawMcp,
+        effectiveDeps.resolveScopedFilterValue,
+      );
+      if (!scopeResolution.ok) {
+        return withBudget({
+          status: "needs_clarification",
+          answerText: scopeResolution.clarificationMessage,
+          resultPreview: [],
+        });
+      }
+      effectiveIntent.scopedFilters = scopeResolution.scopedFilters;
+      if (effectiveIntent.metricName === "aov") {
+        effectiveIntent.formulaComponents = {
+          numerator: "delivered_revenue",
+          denominator: "delivered_orders",
+          formula: "delivered_revenue / delivered_orders",
+        };
+      }
+
       try {
         baseline = await validateBaseline(
           state.question,
-          intent,
+          effectiveIntent,
           effectiveDeps,
           principal,
           initialAsOf,
@@ -3581,7 +5210,12 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
         effectiveIntent,
         baseline,
         deps.candidateRegions ?? DEFAULT_CANDIDATE_REGIONS,
-        { asOf: initialAsOf },
+        {
+          asOf: initialAsOf,
+          candidateChannels: deps.candidateChannels,
+          candidateCategories: deps.candidateCategories,
+          candidateProducts: deps.candidateProducts,
+        },
       );
       if (!plan) {
         return withBudget({
@@ -3680,35 +5314,22 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
         return { outcome: "execute", nextPlan: activePlan };
       }
 
-      if (
-        decisionAction === "MODIFY" ||
-        Boolean(
-          feedbackObj &&
-            (feedbackObj["updated_plan"] ||
-              feedbackObj["currentPlan"] ||
-              feedbackObj["steps"] ||
-              feedbackObj["plan"]),
-        )
-      ) {
-        let modified = activePlan;
-        if (feedbackObj) {
-          if (Array.isArray(feedbackObj["steps"])) {
-            modified = {
-              ...activePlan,
-              steps: z.array(PlanStepSchema).parse(feedbackObj["steps"]),
-            };
-          } else if (feedbackObj["updated_plan"]) {
-            modified = AnalysisPlanSchema.parse(feedbackObj["updated_plan"]);
-          } else if (feedbackObj["currentPlan"] && typeof feedbackObj["currentPlan"] === "object") {
-            modified = AnalysisPlanSchema.parse(feedbackObj["currentPlan"]);
-          } else if (feedbackObj["plan"] && typeof feedbackObj["plan"] === "object") {
-            modified = AnalysisPlanSchema.parse(feedbackObj["plan"]);
-          }
-          if (activePlan.asOf) {
-            modified = { ...modified, asOf: activePlan.asOf };
-          }
+      if (decisionAction === "MODIFY") {
+        const edit = validateRcaPlanEdit(activePlan, feedback);
+        if (!edit.ok) {
+          return { outcome: "return", update: {
+            status: "error", errorCode: "INVALID_PARAMS", analysisPlan: activePlan, answerText: edit.message,
+          } };
         }
-        return { outcome: "execute", nextPlan: modified };
+        if (!edit.steps) return { outcome: "execute", nextPlan: activePlan };
+        return { outcome: "execute", nextPlan: {
+          ...activePlan,
+          steps: edit.steps.map((step) => resetStepMeasurement(step, step.status === "skipped" ? "skipped" : "todo")),
+          unexploredBranches: [],
+          residualOtherAbs: 0,
+          segmentAttributionStatus: undefined,
+          segmentCompletenessNote: undefined,
+        } };
       }
 
       if (
@@ -3806,7 +5427,13 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                 currentVal: recheck.currentVal,
                 absDelta: recheck.absDelta,
                 pctDelta: recheck.pctDelta,
+                relativeChangePct: readRcaRelativeChange(recheck),
                 isValidBaseline: recheck.isValidBaseline,
+                steps: plan.steps.map((step) => resetStepMeasurement(step, "todo")),
+                unexploredBranches: [],
+                residualOtherAbs: 0,
+                segmentAttributionStatus: undefined,
+                segmentCompletenessNote: undefined,
                 asOf: nowIso,
               });
             }
@@ -3927,7 +5554,10 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       analysisPlan: executedPlan,
       rootCauseAnswer: rcaAnswer,
       answerText: rcaAnswer.finalReportMarkdown,
-      sql: rcaAnswer.primaryCauses[0]?.sql ?? baseline.lastSql,
+      sql: currentEvidenceStatement(executedPlan.steps.find(
+        (step) => step.sql && rcaAnswer.primaryCauses.some((cause) => cause.stepId === step.stepId) &&
+          (step.axis === "formula" || executedPlan.metricType !== "ratio"),
+      )?.sql) ?? baseline.lastSql,
       tablesUsed: baseline.tablesUsed,
       toolsCalled: [...state.toolsCalled, ...baseline.actualToolsCalled],
     });
