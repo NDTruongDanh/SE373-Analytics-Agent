@@ -110,7 +110,7 @@ export const DEFAULT_ANOMALY_CATALOG: SchemaCatalog = {
         col("score", "numeric"),
         col("title", "text"),
         col("message", "text"),
-        col("created_at", "timestamp"),
+        col("created_at", "timestamp with time zone"),
       ],
     },
   ],
