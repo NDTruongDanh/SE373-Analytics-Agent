@@ -446,6 +446,10 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
         if (error instanceof StreamHttpError && error.status === 409) {
           dispatch({ type: "conflict", message: error.message });
           pushTrace("waiting", "CONFLICT");
+        } else if (error instanceof StreamHttpError && error.status === 400 &&
+          error.code === "INVALID_PARAMS" && identity && state.planReview) {
+          dispatch({ type: "invalid-plan", message: error.message });
+          pushTrace("waiting", "INVALID_PARAMS");
         } else if (error instanceof StreamHttpError) {
           dispatch({
             type: "error",

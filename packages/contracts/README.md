@@ -20,6 +20,18 @@ constant consumers can assert against. Enforcement is by CODEOWNERS review on
 
 ## Version history
 
+- **Unreleased (additive):** `PlanStep.periodValues` records the two measured
+  formula inputs so UC-05 can recalculate factor contributions after resuming.
+  Checkpoints without this field still parse.
+- **Unreleased (additive):** `AnalysisPlan.relativeChangePct` and
+  `RootCauseAnswer.relativeChangePct` carry the relative change in percent.
+  New responses send `null` for a zero baseline. Read this field in preference
+  to the legacy numeric `pctDelta`, which keeps its old zero-baseline value of
+  `0` for compatibility. For older responses where the field is absent, use
+  `baselineVal === 0 ? null : pctDelta`.
+  Successful UC-05 `completed` events include the structured
+  `rootCauseAnswer` and `analysisPlan` when the wire privacy and size checks pass.
+
 - **2.0.0** (breaking): removed user-role and row-scope concepts across the
   harness (`TraceEventSchema.role` and `RunQueryOutputSchema.rowScopeApplied` /
   `RowScopeAppliedSchema`).

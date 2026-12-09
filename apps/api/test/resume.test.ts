@@ -25,9 +25,13 @@ import {
 } from "../src/ports.js";
 import {
   buildRootGraph,
+  createPlan,
+  createRcaRuntime,
+  parseRcaIntent,
   pauseForApproval,
   type UcEntryHandler,
 } from "@shared/agent";
+import type { AnalysisPlan, PlanStep } from "@shared/contracts";
 import type { LangSmithRunConfig } from "@shared/agent/telemetry";
 
 interface SseBlock {
@@ -93,6 +97,7 @@ describe("buildApp resume", () => {
   let tracesDir = "";
   let apiServer: { close: (cb?: () => void) => void } | null = null;
   let checkpointer: MemorySaver;
+  const rcaSteps: PlanStep[] = [];
 
   beforeAll(async () => {
     tracesDir = mkdtempSync(path.join(tmpdir(), "fullhost-resume-"));
@@ -103,7 +108,22 @@ describe("buildApp resume", () => {
       tracesDir,
       env: stubEnv,
       allowInMemoryLockForTests: true,
-      routes: { "text-to-sql": pausingHandler },
+      routes: {
+        "text-to-sql": pausingHandler,
+        "root-cause-analysis": createRcaRuntime({
+          intentModel: {
+            withStructuredOutput: () => ({
+              invoke: async () => parseRcaIntent("Vì sao doanh thu thuần tháng 9/2026 giảm so với tháng 8/2026?"),
+            }),
+          },
+          fetchBaseline: async (_metric, _type, period) => period.start.startsWith("2026-08") ? 200 : 100,
+          fetchStepMetrics: async (step) => {
+            rcaSteps.push(step);
+            return { baselineVal: 200, currentVal: 100 };
+          },
+          candidateCategories: [],
+        }).entry,
+      },
     });
     await new Promise<void>((resolve) => {
       apiServer = app.listen(0, "127.0.0.1", () => resolve());
@@ -141,6 +161,41 @@ describe("buildApp resume", () => {
       checkpointId: "ckpt-1",
     });
     expect(out.status).toBe(404);
+  });
+
+  it("rejects invalid RCA edits before execution and accepts a corrected edit on the same checkpoint", async () => {
+    const asked = await post("/api/ask", { question: "Vì sao doanh thu thuần tháng 9/2026 giảm so với tháng 8/2026?" });
+    const waiting = parseSse(asked.text).find((block) => block.event === "interrupt_waiting")!;
+    const { runId, checkpointId } = waiting.data;
+    const { currentPlan } = waiting.data["data"] as { currentPlan: AnalysisPlan };
+    const sample = currentPlan.steps[0]!;
+    const forbidden: Array<Partial<PlanStep>> = [
+      { dimensionOrFactor: "payment_type", dimensionValue: "COD" },
+      { dimensionOrFactor: "channel", dimensionValue: null },
+      { dimensionOrFactor: "channel", dimensionValue: "   " },
+      { axis: "formula", dimensionOrFactor: "payment_value", dimensionValue: null },
+      { dimensionOrFactor: "product", dimensionValue: null, stepId: "step_discover_products" },
+    ];
+    for (const edit of forbidden) {
+      const result = await post(`/api/runs/${runId}/resume`, {
+        checkpointId, value: { action: "modify", steps: [{ ...sample, ...edit }] },
+      });
+      expect(result.status).toBe(400);
+      expect(result.json).toMatchObject({ code: "INVALID_PARAMS" });
+    }
+    expect(rcaSteps).toHaveLength(0);
+    const resumed = await post(`/api/runs/${runId}/resume`, {
+      checkpointId, value: { action: "modify", steps: [
+        { ...sample, dimensionOrFactor: "channel", dimensionValue: "Shopee" },
+      ] },
+    });
+    expect(resumed.status).toBe(200);
+    expect(rcaSteps).toHaveLength(1);
+    expect(rcaSteps[0]).toMatchObject({ dimensionOrFactor: "channel", dimensionValue: "Shopee", dimensionPath: ["Shopee"] });
+    const completed = parseSse(resumed.text).find((block) => block.event === "completed");
+    expect(completed?.data["data"]).toMatchObject({
+      status: "ok", rootCauseAnswer: { relativeChangePct: -50 }, analysisPlan: { relativeChangePct: -50 },
+    });
   });
 
   it("rejects a non-object resume body with 400", async () => {
@@ -366,11 +421,10 @@ describe("buildApp resume", () => {
 
   it("forwards plan payload in interrupt_waiting SSE event for UC-05 plan review", async () => {
     const planReviewHandler: UcEntryHandler = async (state) => {
-      const mockPlan = {
-        question: state.question,
-        metricName: "net_revenue",
-        steps: [{ stepId: "s1", status: "todo" }],
-      };
+      const mockPlan = createPlan(state.question, parseRcaIntent(state.question), {
+        isValidBaseline: true, baselineVal: 200, currentVal: 100, absDelta: -100,
+        pctDelta: -50, queriesExecuted: 2,
+      });
       const verdict = interrupt({
         action: "review_analysis_plan",
         plan: mockPlan,

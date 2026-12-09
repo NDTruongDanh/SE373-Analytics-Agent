@@ -3,7 +3,7 @@ import {
   type DbToolError,
   type SchemaCatalog,
 } from "@shared/contracts";
-import type { GuardAst, GuardSuccess } from "@shared/access-policy";
+import { PolicyError, resolveColumns, type GuardAst, type GuardSuccess } from "@shared/access-policy";
 import {
   DETAIL_QUERY_LIMIT,
   FANOUT_CHILD_TABLES,
@@ -53,25 +53,14 @@ function rootSelectStmt(ast: GuardAst): Record<string, unknown> | undefined {
   return asRecord(asRecord(stmt)?.["SelectStmt"]);
 }
 
-/** GuardSuccess.columns already collects refs from every clause, so one set check covers all clauses. */
 function sensitiveRef(
   guard: GuardSuccess,
   catalog: SchemaCatalog,
 ): { table: string; column: string } | undefined {
-  const referenced = new Set(guard.columns.map((c) => c.toLowerCase()));
-  const scanned = new Set(guard.tables.map((t) => t.toLowerCase()));
-  for (const table of catalog.tables) {
-    if (!scanned.has(table.name.toLowerCase())) continue;
-    for (const column of table.columns) {
-      if (
-        column.sensitive &&
-        referenced.has(column.name.toLowerCase())
-      ) {
-        return { table: table.name, column: column.name };
-      }
-    }
-  }
-  return undefined;
+  const scanned = new Set(guard.tables.map((table) => table.toLowerCase()));
+  if (!catalog.tables.some((table) => scanned.has(table.name.toLowerCase()) &&
+    table.columns.some((column) => column.sensitive))) return undefined;
+  return resolveColumns(guard.ast, catalog, []).find((ref) => ref.sensitive);
 }
 
 /** NATURAL JOIN is left to the server guard because resolving it requires output-column mapping. */
@@ -478,7 +467,24 @@ export function localQuerySafetyGate(
   catalog: SchemaCatalog,
   joinRules?: readonly SemanticJoinRuleMeta[],
 ): SafetyGateResult {
-  const sensitive = sensitiveRef(guard, catalog);
+  const badJoin = unconditionedJoin(guard.ast, sql);
+  if (badJoin) {
+    return {
+      verdict: "deny",
+      error: dbToolError("FORBIDDEN_STATEMENT", badJoin),
+    };
+  }
+  let sensitive: ReturnType<typeof sensitiveRef>;
+  try {
+    sensitive = sensitiveRef(guard, catalog);
+  } catch (error) {
+    return {
+      verdict: "deny",
+      error: error instanceof PolicyError
+        ? dbToolError(error.code, error.message)
+        : dbToolError("FORBIDDEN_STATEMENT", "Cannot resolve column lineage safely"),
+    };
+  }
   if (sensitive) {
     return {
       verdict: "deny",
@@ -486,14 +492,6 @@ export function localQuerySafetyGate(
         "SENSITIVE_COLUMN_DENIED",
         `Sensitive column referenced: ${sensitive.table}.${sensitive.column}`,
       ),
-    };
-  }
-
-  const badJoin = unconditionedJoin(guard.ast, sql);
-  if (badJoin) {
-    return {
-      verdict: "deny",
-      error: dbToolError("FORBIDDEN_STATEMENT", badJoin),
     };
   }
 

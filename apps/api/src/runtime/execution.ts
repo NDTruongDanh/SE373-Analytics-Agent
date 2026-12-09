@@ -239,6 +239,9 @@ export function streamCompletion(
       toolsCalled: [...(out.toolsCalled ?? [])],
       total: previewCountTotal((out.columns ?? []) as string[], preview),
       ...(artifacts ?? {}),
+      ...(out.status === "ok" && !out.budgetExceeded && out.rootCauseAnswer
+        ? { rootCauseAnswer: out.rootCauseAnswer, analysisPlan: out.analysisPlan ?? undefined }
+        : {}),
     }),
   });
 }

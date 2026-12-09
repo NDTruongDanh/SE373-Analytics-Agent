@@ -18,6 +18,21 @@ export const PlanStepAxisSchema = z.enum(["dimension", "formula"]);
 
 export type PlanStepAxis = z.infer<typeof PlanStepAxisSchema>;
 
+export const RCA_DIMENSIONS = ["region", "channel", "category", "product"] as const;
+export type RcaDimension = (typeof RCA_DIMENSIONS)[number];
+
+const RCA_FACTORS = {
+  net_revenue: ["delivered_orders", "delivered_aov", "return_deductions"],
+  aov: ["delivered_revenue", "delivered_orders"],
+  return_rate: ["returned_orders", "total_orders"],
+} as const;
+
+export function rcaFormulaFactors(metricName: string): readonly string[] {
+  return Object.hasOwn(RCA_FACTORS, metricName)
+    ? RCA_FACTORS[metricName as keyof typeof RCA_FACTORS]
+    : [];
+}
+
 export const UnexploredBranchReasonSchema = z.enum([
   "MAX_QUERIES_REACHED",
   "MAX_DEPTH_REACHED",
@@ -51,6 +66,25 @@ export const FormulaComponentsSchema = z.object({
 
 export type FormulaComponents = z.infer<typeof FormulaComponentsSchema>;
 
+export const ScopedFiltersSchema = z.object({
+  region: z.string().min(1).optional(),
+  channel: z.string().min(1).optional(),
+  category: z.string().min(1).optional(),
+  product: z.string().min(1).optional(),
+});
+
+export type ScopedFilters = z.infer<typeof ScopedFiltersSchema>;
+
+export const SegmentAttributionStatusSchema = z.enum([
+  "verified",
+  "failed",
+  "not_applicable",
+]);
+
+export type SegmentAttributionStatus = z.infer<
+  typeof SegmentAttributionStatusSchema
+>;
+
 export const PlanStepSchema = z.object({
   stepId: z.string().min(1),
   axis: PlanStepAxisSchema.default("dimension"),
@@ -63,6 +97,7 @@ export const PlanStepSchema = z.object({
   delta: z.number(),
   contributionPct: z.number(),
   sql: z.string().nullable(),
+  periodValues: z.object({ baseline: z.number(), current: z.number() }).optional(),
   errorMessage: z.string().optional(),
   retryCount: z.number().int().min(0).max(2).default(0),
   hypothesis: z.string().optional(),
@@ -76,12 +111,14 @@ export const AnalysisPlanSchema = z.object({
   metricType: MetricTypeSchema,
   direction: z.enum(["increase", "decrease"]).optional(),
   formulaComponents: FormulaComponentsSchema.optional(),
+  scopedFilters: ScopedFiltersSchema.optional(),
   currentPeriod: TimePeriodSchema,
   baselinePeriod: TimePeriodSchema,
   baselineVal: z.number(),
   currentVal: z.number(),
   absDelta: z.number(),
   pctDelta: z.number(),
+  relativeChangePct: z.number().nullable().optional().describe("Relative change in percent. Null when the baseline is zero. Older payloads may omit this field."),
   isValidBaseline: z.boolean(),
   steps: z.array(PlanStepSchema),
   totalQueriesCount: z.number().int().nonnegative().default(0),
@@ -90,6 +127,8 @@ export const AnalysisPlanSchema = z.object({
   drilldownThreshold: z.number().positive().default(30.0),
   unexploredBranches: z.array(UnexploredBranchSchema).default([]),
   residualOtherAbs: z.number().default(0),
+  segmentAttributionStatus: SegmentAttributionStatusSchema.optional(),
+  segmentCompletenessNote: z.string().optional(),
   asOf: z.iso.datetime({ offset: true }).optional(),
 });
 
@@ -120,6 +159,7 @@ export const RootCauseAnswerSchema = z.object({
   currentVal: z.number(),
   absDelta: z.number(),
   pctDelta: z.number(),
+  relativeChangePct: z.number().nullable().optional().describe("Relative change in percent. Null when the baseline is zero. Older payloads may omit this field."),
   mathVerified: z.boolean(),
   mathDiffRatio: z.number(),
   primaryCauses: z.array(RootCauseItemSchema),
@@ -130,3 +170,8 @@ export const RootCauseAnswerSchema = z.object({
 });
 
 export type RootCauseAnswer = z.infer<typeof RootCauseAnswerSchema>;
+
+export function readRcaRelativeChange(value: Pick<AnalysisPlan, "baselineVal" | "pctDelta" | "relativeChangePct">): number | null {
+  if (value.baselineVal === 0) return null;
+  return value.relativeChangePct === undefined ? value.pctDelta : value.relativeChangePct;
+}

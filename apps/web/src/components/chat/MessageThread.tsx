@@ -368,6 +368,7 @@ export function MessageThread({
                       currentVal={turnRootCause.currentVal}
                       absDelta={turnRootCause.absDelta}
                       pctDelta={turnRootCause.pctDelta}
+                      relativeChangePct={turnRootCause.relativeChangePct}
                       baselinePeriod={turnRootCause.baselinePeriod}
                       currentPeriod={turnRootCause.currentPeriod}
                       viz={
@@ -660,6 +661,7 @@ export function MessageThread({
               asOf={state.planReview.asOf}
               busy={busy}
               conflictError={state.conflictError}
+              error={state.errorCode === "INVALID_PARAMS" ? state.error : null}
               onResume={onResumePlan}
             />
           )}
@@ -733,7 +735,8 @@ export function MessageThread({
             </Card>
           )}
 
-          {state.error && !(state.conflictError && (state.planReview || state.operationApproval)) && (
+          {state.error && !(state.conflictError && (state.planReview || state.operationApproval)) &&
+            !(state.errorCode === "INVALID_PARAMS" && state.planReview) && (
             <Callout
               variant="danger"
               role="alert"

@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { Command } from "@langchain/langgraph";
 import {
   compactTurnCheckpoint,
+  validateRcaPlanEdit,
   createVizCancelledError,
   RCA_ROUTE,
   TEXT_TO_SQL_ROUTE,
@@ -13,7 +14,7 @@ import {
   createSpanEmitter,
   flushLangSmith,
 } from "@shared/agent/telemetry";
-import { dbToolError } from "@shared/contracts";
+import { AnalysisPlanSchema, dbToolError } from "@shared/contracts";
 import { SSE_HEADERS } from "../middleware/security.js";
 import {
   approvalDecision,
@@ -113,12 +114,10 @@ export function createRunsRouter(ctx: AppContext): Router {
       emit = built.emit;
       const graph = built.graph;
       const saved = await graph.getState({ configurable: configurableForRun(stored, runId) });
-      const hasActiveInterrupt =
-        Array.isArray(saved.tasks) &&
-        saved.tasks.some(
-          (t) => Array.isArray(t.interrupts) && t.interrupts.length > 0,
-        );
-      if (!hasActiveInterrupt) {
+      const activeInterrupts = Array.isArray(saved.tasks)
+        ? saved.tasks.flatMap((task) => Array.isArray(task.interrupts) ? task.interrupts : [])
+        : [];
+      if (activeInterrupts.length === 0) {
         res.status(409).json({
           code: "CONFLICT",
           message: "thread has no active interrupt to resume",
@@ -132,6 +131,21 @@ export function createRunsRouter(ctx: AppContext): Router {
           message: "stale checkpointId: checkpoint does not match active interrupt",
         });
         return;
+      }
+      const rcaInterrupt = activeInterrupts.map((entry) => entry.value).find(
+        (value) => isRecord(value) && value["action"] === "review_analysis_plan",
+      );
+      if (isRecord(rcaInterrupt)) {
+        const plan = AnalysisPlanSchema.safeParse(rcaInterrupt["currentPlan"] ?? rcaInterrupt["plan"]);
+        if (!plan.success) {
+          res.status(409).json({ code: "CONFLICT", message: "Kế hoạch UC-05 đang chờ duyệt không hợp lệ." });
+          return;
+        }
+        const edit = validateRcaPlanEdit(plan.data, req.body["value"]);
+        if (!edit.ok) {
+          res.status(400).json(dbToolError("INVALID_PARAMS", edit.message));
+          return;
+        }
       }
 
       res.writeHead(200, { ...SSE_HEADERS, "x-run-id": runId });

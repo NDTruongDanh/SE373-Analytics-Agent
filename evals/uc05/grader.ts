@@ -16,6 +16,12 @@ import { RCA_ROUTE } from "../../packages/agent/src/constants.js";
 import { createChatModel } from "../../packages/agent/src/models/factory.js";
 import {
   createRcaRuntime,
+  createPlan,
+  executeAnalysis,
+  parseRcaIntent,
+  synthesizeReport,
+  validateBaseline,
+  validateRcaPlanEdit,
   type RcaRuntimeDeps,
 } from "../../packages/agent/src/subgraphs/rootCauseAnalysis.js";
 import { AgentStateSchema, type AgentState, type RootRuntime } from "../../packages/agent/src/state.js";
@@ -127,7 +133,79 @@ export async function gradeUc05(
     let note = "";
 
     try {
-      if (c.caseId === "EC-01") {
+      if (c.caseId === "EC-14") {
+        const intent = parseRcaIntent(c.question);
+        const baseline = await validateBaseline(c.question, intent, {
+          fetchBaseline: async (_metric, _type, period) => period.start.includes("-08-") ? 0 : 0.015,
+        }, { runId: "eval_zero_baseline", userId: "eval_grader" });
+        const plan = createPlan(c.question, intent, baseline)!;
+        const candidate = plan.steps.find((step) => step.axis === "dimension")!;
+        const rejected = validateRcaPlanEdit(plan, { action: "modify", steps: [
+          { ...candidate, dimensionOrFactor: "payment_type", dimensionValue: "COD" },
+        ] });
+        const answer = synthesizeReport(plan);
+        exPass = !rejected.ok && plan.relativeChangePct === null &&
+          answer.relativeChangePct === null && Math.abs(answer.absDelta - 0.015) < 1e-9;
+        note = `Unsupported plan edit rejected=${!rejected.ok}, relativeChangePct=${answer.relativeChangePct}`;
+      } else if (c.caseId === "EC-13") {
+        const intent = { ...parseRcaIntent(c.question), scopedFilters: {
+          region: "Miền Nam", channel: "Lazada", category: "Điện gia dụng",
+        } };
+        const plan = createPlan(c.question, intent, {
+          isValidBaseline: true, baselineVal: 200, currentVal: 100,
+          absDelta: -100, pctDelta: -50, queriesExecuted: 2,
+        })!;
+        const queries: string[] = [];
+        const measured = await executeAnalysis(plan, intent, {
+          maxQueriesLimit: 4,
+          executor: {
+            run: async ({ initialSql }) => {
+              const sql = initialSql!;
+              queries.push(sql);
+              const rows = sql.includes(">= '2026-08-01")
+                ? [{ product_name: "Sản phẩm từ DB", val: 120 }, { product_name: "Sản phẩm ổn định", val: 80 }]
+                : [{ product_name: "Sản phẩm từ DB", val: 20 }, { product_name: "Sản phẩm ổn định", val: 80 }];
+              return { status: "ok", sql, tablesUsed: ["orders", "products"],
+                columns: ["product_name", "val"], rows, maskedColumns: [], attempts: 1 };
+            },
+          },
+        }, { runId: "eval_product_discovery", userId: "eval_grader" });
+        const answer = synthesizeReport(measured);
+        exPass = answer.mathVerified && measured.totalQueriesCount === 4 && queries.length === 2 &&
+          queries.every((sql) => sql.includes("GROUP BY p.name") && sql.includes("ch.channel_name = 'Lazada'")) &&
+          answer.primaryCauses.some((cause) => cause.dimensionValue === "Sản phẩm từ DB" && cause.delta === -100);
+        note = `Scoped product discovery: mathVerified=${answer.mathVerified}, queries=${measured.totalQueriesCount}, causes=${answer.primaryCauses.length}`;
+      } else if (c.caseId === "EC-11" || c.caseId === "EC-12") {
+        const plan = createPlan(c.question, parseRcaIntent(c.question), {
+          isValidBaseline: true, baselineVal: 200, currentVal: 100,
+          absDelta: -100, pctDelta: -50, queriesExecuted: 2,
+        })!;
+        const step = (id: string, delta: number, extra: Partial<PlanStep> = {}): PlanStep => ({
+          stepId: id, axis: "dimension", dimensionOrFactor: "region", dimensionValue: id,
+          dimensionPath: [id], parentId: null, depth: 0, status: "done", delta,
+          contributionPct: -delta, sql: "SELECT 1", retryCount: 0, ...extra,
+        });
+        if (c.caseId === "EC-11") {
+          plan.segmentAttributionStatus = "failed";
+          plan.steps = [step("numerator", -120, { axis: "formula" }),
+            step("denominator", 20, { axis: "formula" }), step("unverified-region", -700)];
+          const answer = synthesizeReport(plan);
+          exPass = !answer.mathVerified && answer.primaryCauses.length > 0 &&
+            answer.primaryCauses.every((cause) => cause.axis === "formula") &&
+            !answer.finalReportMarkdown.includes("Cả hai trục");
+          note = `Failed Shift-Share: mathVerified=${answer.mathVerified}, causes=${answer.primaryCauses.map((cause) => cause.axis).join(",")}`;
+        } else {
+          plan.steps = [step("north", -60), step("south", -40),
+            step("north-child", -60, { parentId: "north", dimensionOrFactor: "channel", status: "skipped", depth: 4 }),
+            step("south-child", 0, { parentId: "south", dimensionOrFactor: "channel", status: "failed", depth: 4 })];
+          const answer = synthesizeReport(plan);
+          const report = answer.finalReportMarkdown;
+          exPass = answer.mathVerified && answer.primaryCauses.some((cause) => cause.dimensionValue === "north") &&
+            report.indexOf("channel=north-child") < report.indexOf("region=south") &&
+            report.includes("channel=south-child** (depth 1, failed)");
+          note = `Completed parents retained with skipped/failed children: mathVerified=${answer.mathVerified}, parentId tree=${exPass}`;
+        }
+      } else if (c.caseId === "EC-01") {
         // KB1: August 2.50B, September 2.04B (-460M, -18.4%)
         // Dimension hierarchy: Region -> Channel -> Category -> Product
         const stepMetricsMap: Record<string, { baselineVal: number; currentVal: number }> = {
@@ -172,21 +250,22 @@ export async function gradeUc05(
         // KB2: AOV ratio drop in Southern region, week 39/2026
         // TikTok Shop x Thời trang nữ voucher bug
         const stepMetricsMap: Record<string, { baselineVal: number; currentVal: number }> = {
-          step_factor_numerator: { baselineVal: 450_000, currentVal: 334_350 },
-          step_factor_denominator: { baselineVal: 1, currentVal: 1 },
-          step_region_south: { baselineVal: 450_000, currentVal: 334_350 }, // -115,650 (100%) -> expand
-          step_region_central: { baselineVal: 450_000, currentVal: 450_000 }, // 0 -> skipped
-          step_region_north: { baselineVal: 450_000, currentVal: 450_000 }, // 0 -> skipped
-          step_channel_tiktok_shop_step_region_south: { baselineVal: 450_000, currentVal: 350_000 }, // -100,000 (86.47%) -> expand
-          step_channel_shopee_step_region_south: { baselineVal: 450_000, currentVal: 434_350 }, // -15,650 -> skipped
-          step_category_thoi_trang_nu_step_channel_tiktok_shop_step_region_south: { baselineVal: 400_000, currentVal: 310_000 }, // -90,000 (77.82%) -> done
-          step_category_do_gia_dung_step_channel_tiktok_shop_step_region_south: { baselineVal: 500_000, currentVal: 490_000 }, // -10,000 -> skipped
+          step_factor_numerator: { baselineVal: 90_000_000, currentVal: 66_870_000 },
+          step_factor_denominator: { baselineVal: 200, currentVal: 200 },
+          step_channel_tiktok_shop: { baselineVal: 450_000, currentVal: 234_350 },
+          step_channel_shopee: { baselineVal: 450_000, currentVal: 434_350 },
+          step_category_thoi_trang_nu_step_channel_tiktok_shop: { baselineVal: 400_000, currentVal: 100_000 },
+          step_category_do_gia_dung_step_channel_tiktok_shop: { baselineVal: 500_000, currentVal: 368_700 },
         };
 
         const deps: RcaRuntimeDeps = {
           skipHitlReview: true,
           maxDepthLimit: 2,
           candidateChannels: ["TikTok Shop", "Shopee"],
+          shiftShareSegments: [
+            { id: "step_channel_tiktok_shop", name: "TikTok Shop", n0: 45_000_000, d0: 100, n1: 23_435_000, d1: 100 },
+            { id: "step_channel_shopee", name: "Shopee", n0: 45_000_000, d0: 100, n1: 43_435_000, d1: 100 },
+          ],
           candidateCategories: ["Thời trang nữ", "Đồ gia dụng"],
           fetchBaseline: async () => 450_000, // baseline
         };
@@ -204,26 +283,28 @@ export async function gradeUc05(
         const out = await runtime.entry(fakeState(c.question), fakeRuntime());
 
         const primaryCauses = out.rootCauseAnswer?.primaryCauses ?? [];
-        const hasTiktokAndFashion = primaryCauses.some((cause) => {
+        const hasTiktok = primaryCauses.some((cause) => {
           const pathJoined = cause.dimensionPath.join(" ");
-          return pathJoined.includes("TikTok") && pathJoined.includes("Thời trang");
+          return pathJoined.includes("TikTok");
         });
+        const fashionExplored = out.analysisPlan?.steps.some((step) =>
+          step.status === "done" && step.dimensionPath.join(" ").includes("TikTok") && step.dimensionPath.join(" ").includes("Thời trang"));
         const mathOk = Boolean(out.rootCauseAnswer?.mathVerified);
 
-        exPass = out.status === "ok" && hasTiktokAndFashion && mathOk;
+        exPass = out.status === "ok" && hasTiktok && fashionExplored && mathOk && out.analysisPlan?.segmentAttributionStatus === "verified";
         note = exPass
-          ? `Passed: AOV drop identified with TikTok Shop / Thời trang nữ, mathVerified=${mathOk}`
-          : `Failed: status=${out.status}, hasDims=${hasTiktokAndFashion}, mathOk=${mathOk}`;
+          ? `Passed: TikTok Shop channel attribution verified; Thời trang nữ explored without claiming verified child attribution`
+          : `Failed: status=${out.status}, hasChannel=${hasTiktok}, fashionExplored=${fashionExplored}, mathOk=${mathOk}, segment=${out.analysisPlan?.segmentAttributionStatus}`;
       } else if (c.caseId === "EC-03") {
         // KB3: Net revenue growth in Northern region, August 2026 vs July 2026 (+630M, +31.5%)
         const stepMetricsMap: Record<string, { baselineVal: number; currentVal: number }> = {
           step_region_north: { baselineVal: 2_000_000_000, currentVal: 2_630_000_000 }, // +630M (100%)
           step_region_central: { baselineVal: 1_000_000_000, currentVal: 1_000_000_000 }, // 0 -> skipped
           step_region_south: { baselineVal: 1_000_000_000, currentVal: 1_000_000_000 }, // 0 -> skipped
-          step_channel_website_step_region_north: { baselineVal: 1_000_000_000, currentVal: 1_500_000_000 }, // +500M (79.37%)
-          step_channel_shopee_step_region_north: { baselineVal: 1_000_000_000, currentVal: 1_130_000_000 }, // +130M
-          step_category_laptop_thiet_bi_it_step_channel_website_step_region_north: { baselineVal: 500_000_000, currentVal: 950_000_000 }, // +450M (71.43%)
-          step_category_phu_kien_step_channel_website_step_region_north: { baselineVal: 500_000_000, currentVal: 550_000_000 },
+          step_channel_website: { baselineVal: 1_000_000_000, currentVal: 1_500_000_000 }, // +500M (79.37%)
+          step_channel_shopee: { baselineVal: 1_000_000_000, currentVal: 1_130_000_000 }, // +130M
+          step_category_laptop_thiet_bi_it_step_channel_website: { baselineVal: 500_000_000, currentVal: 950_000_000 }, // +450M (71.43%)
+          step_category_phu_kien_step_channel_website: { baselineVal: 500_000_000, currentVal: 550_000_000 },
         };
 
         const deps: RcaRuntimeDeps = {
@@ -601,11 +682,13 @@ WHERE o.status = 'delivered'
         const hasShiftShareInHypothesis = Boolean(
           out.analysisPlan?.steps.some((s) => s.hypothesis?.includes("Shift-Share")),
         );
+        const formulaSteps = out.analysisPlan?.steps.filter((step) => step.axis === "formula") ?? [];
+        const hasPersistedInputs = formulaSteps.length === 2 && formulaSteps.every((step) => step.periodValues);
 
-        exPass = out.status === "ok" && mathVerified && hasFormulaAttribution && hasShiftShareInHypothesis;
+        exPass = out.status === "ok" && mathVerified && hasFormulaAttribution && hasShiftShareInHypothesis && hasPersistedInputs;
         note = exPass
           ? `Passed: AOV formula decomposition (-50k VND) + Shift-Share rate/mix verified, mathVerified=true`
-          : `Failed: status=${out.status}, mathVerified=${mathVerified}, hasFormula=${hasFormulaAttribution}, hasShiftShare=${hasShiftShareInHypothesis}`;
+          : `Failed: status=${out.status}, mathVerified=${mathVerified}, hasFormula=${hasFormulaAttribution}, hasShiftShare=${hasShiftShareInHypothesis}, savedFormulaInputs=${hasPersistedInputs}`;
       } else if (c.caseId === "EC-10") {
         // EC-10: Offsetting Movement Guard with Residual Other (Issue #133)
         // Net delta is small (-5M), but gross movement is large (99M).

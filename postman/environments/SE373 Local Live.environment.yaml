@@ -1,0 +1,10 @@
+name: SE373 Local Live
+values:
+  - key: apiBaseUrl
+    value: http://127.0.0.1:3001
+  - key: runId
+    value: ''
+  - key: threadId
+    value: ''
+  - key: checkpointId
+    value: ''

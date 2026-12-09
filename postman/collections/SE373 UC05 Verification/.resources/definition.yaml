@@ -1,0 +1,65 @@
+$kind: collection
+scripts:
+  - type: http:afterResponse
+    code: |
+      const contentType = pm.response.headers.get("Content-Type") || "";
+      const csp = pm.response.headers.get("Content-Security-Policy") || "";
+      pm.environment.unset("checkpointId");
+
+      pm.test("HTTP 200 with SSE response", () => {
+        pm.expect(pm.response.code).to.eql(200);
+        pm.expect(contentType).to.include("text/event-stream");
+      });
+      pm.test("Security header Content-Security-Policy present", () => {
+        pm.expect(csp).to.include("default-src 'self'");
+      });
+
+      if (contentType.includes("text/event-stream")) {
+        const raw = pm.response.text().replace(/\r\n/g, "\n");
+        const blocks = raw.trim().split("\n\n").flatMap((block) => {
+          const lines = block.split("\n");
+          const event = lines.find((line) => line.startsWith("event:"));
+          const data = lines.filter((line) => line.startsWith("data:"));
+          return event && data.length > 0
+            ? [{ event: event.slice(6).trim(), data: JSON.parse(data.map((line) => line.slice(5).trim()).join("\n")) }]
+            : [];
+        });
+        const allowlist = [
+          "intent_parsed", "schema_retrieved", "sql_generated", "sql_repaired",
+          "query_running", "viz", "thought_summary", "answer_delta", "completed",
+          "failed", "interrupt_waiting",
+        ];
+        pm.test("SSE stream reaches approval or completion", () => {
+          pm.expect(blocks.length).to.be.greaterThan(0);
+          for (const block of blocks) pm.expect(allowlist).to.include(block.event);
+          pm.expect(["interrupt_waiting", "completed"]).to.include(blocks[blocks.length - 1]?.event);
+        });
+
+        const headerRunId = pm.response.headers.get("X-Run-Id");
+        const sseRunId = blocks[0]?.data?.runId;
+        const sseThreadId = blocks[0]?.data?.threadId;
+        pm.test("X-Run-Id header matches SSE runId", () => {
+          pm.expect(headerRunId).to.be.a("string").and.not.empty;
+          pm.expect(sseRunId).to.eql(headerRunId);
+        });
+        if (sseRunId) pm.environment.set("runId", sseRunId);
+        if (sseThreadId) pm.environment.set("threadId", sseThreadId);
+        const waiting = blocks.find((block) => block.event === "interrupt_waiting");
+        if (waiting) {
+          const checkpointId = waiting.data.checkpointId ?? waiting.data.data?.checkpointId;
+          pm.test("HITL checkpoint is present", () => {
+            pm.expect(checkpointId).to.be.a("string").and.not.empty;
+          });
+          if (checkpointId) pm.environment.set("checkpointId", checkpointId);
+        }
+
+        // Strip UUIDs before scanning for VN phone and email shapes.
+        const scrubbed = raw.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "<uuid>");
+        const phone = /(?<!\d|\d[.,\-/])(?:0(?:3|5|7|8|9)(?:[\s.\-]?\d){8}|02\d(?:[\s.\-]?\d){7,9}|\+84(?:[\s.\-]?\d){8,10})\b/;
+        const email = /\S+@\S+\.\S+/;
+        pm.test("Zero raw PII (phone/email) on SSE wire", () => {
+          pm.expect(phone.test(scrubbed)).to.eql(false);
+          pm.expect(email.test(scrubbed)).to.eql(false);
+        });
+      }
+    language: text/javascript

@@ -1,10 +1,11 @@
-import type {
-  AnalysisPlan,
-  InsightReport,
-  PlanStep,
-  RootCauseAnswer,
-  SQLAnswer,
-  TimePeriod,
+import {
+  readRcaRelativeChange,
+  type AnalysisPlan,
+  type InsightReport,
+  type PlanStep,
+  type RootCauseAnswer,
+  type SQLAnswer,
+  type TimePeriod,
 } from "@shared/contracts";
 import {
   Button,
@@ -56,6 +57,7 @@ export interface RootCauseViewProps {
   currentVal?: number;
   absDelta?: number;
   pctDelta?: number;
+  relativeChangePct?: number | null;
   baselinePeriod?: TimePeriod;
   currentPeriod?: TimePeriod;
   viz?: {
@@ -103,6 +105,7 @@ function formatSignedDelta(
 ): string {
   if (!Number.isFinite(value)) return "—";
   const sign = value > 0 ? "+" : value < 0 ? "-" : "";
+  if (metricName === "return_rate") return `${sign}${(Math.abs(value) * 100).toFixed(2)} điểm phần trăm`;
   return `${sign}${formatMetricValue(Math.abs(value), metricName, metricType)}`;
 }
 
@@ -251,6 +254,7 @@ export function RootCauseView({
   currentVal: currentValProp,
   absDelta: absDeltaProp,
   pctDelta: pctDeltaProp,
+  relativeChangePct: relativeChangeProp,
   baselinePeriod: baselinePeriodProp,
   currentPeriod: currentPeriodProp,
   viz,
@@ -262,7 +266,13 @@ export function RootCauseView({
   const effectiveBaselineVal = baselineValProp ?? answer?.baselineVal ?? plan?.baselineVal;
   const effectiveCurrentVal = currentValProp ?? answer?.currentVal ?? plan?.currentVal;
   const effectiveAbsDelta = absDeltaProp ?? answer?.absDelta ?? plan?.absDelta;
-  const effectivePctDelta = pctDeltaProp ?? answer?.pctDelta ?? plan?.pctDelta;
+  const effectivePctDelta = effectiveBaselineVal === 0 ? null
+    : relativeChangeProp !== undefined ? relativeChangeProp
+    : answer ? readRcaRelativeChange(answer)
+    : plan ? readRcaRelativeChange(plan)
+    : pctDeltaProp;
+  const mixedCauseAxes = Boolean(answer?.primaryCauses.some((cause) => cause.axis === "formula") &&
+    answer.primaryCauses.some((cause) => cause.axis === "dimension"));
   const effectiveBaselinePeriod =
     baselinePeriodProp ?? answer?.baselinePeriod ?? plan?.baselinePeriod;
   const effectiveCurrentPeriod = currentPeriodProp ?? answer?.currentPeriod ?? plan?.currentPeriod;
@@ -319,7 +329,10 @@ export function RootCauseView({
 
   const chartItems = useMemo<ChartableEntry[]>(() => {
     if (answer && answer.primaryCauses.length > 0) {
-      return answer.primaryCauses.map((cause) => ({
+      const causes = mixedCauseAxes
+        ? answer.primaryCauses.filter((cause) => cause.axis === "dimension")
+        : answer.primaryCauses;
+      return causes.map((cause) => ({
         label:
           cause.dimensionPath.length > 0
             ? cause.dimensionPath.join(" > ")
@@ -328,9 +341,13 @@ export function RootCauseView({
         contributionPct: cause.contributionPct,
       }));
     }
+    if (effectiveMetricType === "ratio") return [];
     const doneSteps = effectiveSteps.filter((step) => step.status === "done");
-    if (doneSteps.length > 0) {
-      return doneSteps.map((step) => ({
+    const chartSteps = doneSteps.some((step) => step.axis === "dimension")
+      ? doneSteps.filter((step) => step.axis === "dimension")
+      : doneSteps;
+    if (chartSteps.length > 0) {
+      return chartSteps.map((step) => ({
         label:
           step.dimensionPath.length > 0
             ? step.dimensionPath.join(" > ")
@@ -347,7 +364,7 @@ export function RootCauseView({
       }));
     }
     return [];
-  }, [answer, effectiveSteps, decompositionFactors]);
+  }, [answer, effectiveSteps, decompositionFactors, effectiveMetricType, mixedCauseAxes]);
 
   const hasTrustedExternalViz = Boolean(
     viz && viz.openuiLang && isTrustedOpenuiLang(viz.openuiLang) && viz.report.chartType !== "none",
@@ -384,6 +401,7 @@ export function RootCauseView({
   }, [chartMode, hasTrustedExternalViz, viz, effectiveQuestion, effectiveMetric, chartItems]);
 
   const offsettingSummary = useMemo(() => {
+    if (mixedCauseAxes) return null;
     const items =
       answer && answer.primaryCauses.length > 0
         ? answer.primaryCauses.map((c) => ({
@@ -394,7 +412,7 @@ export function RootCauseView({
             delta: c.delta,
             contributionPct: c.contributionPct,
           }))
-        : effectiveSteps
+        : effectiveMetricType === "ratio" ? [] : effectiveSteps
             .filter((s) => s.status === "done" && s.axis === "dimension")
             .map((s) => ({
               label:
@@ -426,7 +444,7 @@ export function RootCauseView({
       positiveSum: positive.reduce((sum, i) => sum + i.delta, 0),
       negativeSum: negative.reduce((sum, i) => sum + i.delta, 0),
     };
-  }, [answer, effectiveSteps, effectiveAbsDelta]);
+  }, [answer, effectiveSteps, effectiveAbsDelta, effectiveMetricType, mixedCauseAxes]);
 
   const rateMixFactors = useMemo(() => {
     if (!decompositionFactors) return [];
@@ -459,7 +477,8 @@ export function RootCauseView({
   const formattedDeltaSummary =
     effectiveAbsDelta !== undefined
       ? `${formatSignedDelta(effectiveAbsDelta, effectiveMetric, effectiveMetricType)}${
-          effectivePctDelta !== undefined ? ` (${formatSignedPct(effectivePctDelta)})` : ""
+          effectivePctDelta === null ? " (không xác định % tương đối)"
+            : effectivePctDelta !== undefined ? ` (${formatSignedPct(effectivePctDelta)})` : ""
         }`
       : "—";
 
@@ -947,6 +966,11 @@ export function RootCauseView({
             </span>
           </div>
 
+          {mixedCauseAxes && (
+            <p className="m-0 text-muted-foreground">
+              Formula và Dimension giải thích cùng một biến động trên hai trục riêng. Không cộng tỷ lệ giữa hai trục.
+            </p>
+          )}
           {answer.primaryCauses.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border p-3 text-muted-foreground">
               Không xác định được nguyên nhân cốt lõi vượt ngưỡng ý nghĩa.
@@ -1084,6 +1108,10 @@ export function RootCauseView({
                   : (step.dimensionValue ?? step.dimensionOrFactor);
               const stepDrawerKey = `step-${step.stepId}`;
               const sqlOpen = Boolean(openSqlDrawers[stepDrawerKey]);
+              const exploratory = effectiveMetricType === "ratio" && step.axis === "dimension" &&
+                (step.parentId !== null || (plan
+                  ? plan.segmentAttributionStatus !== "verified"
+                  : !answer?.primaryCauses.some((cause) => cause.stepId === step.stepId)));
 
               return (
                 <li
@@ -1108,8 +1136,9 @@ export function RootCauseView({
                           step.delta < 0 ? "text-destructive" : "text-primary",
                         )}
                       >
-                        {formatSignedDelta(step.delta, effectiveMetric, effectiveMetricType)} (
-                        {formatSignedPct(step.contributionPct)})
+                        {exploratory && "Δ chỉ số trong nhánh "}
+                        {formatSignedDelta(step.delta, effectiveMetric, effectiveMetricType)}{" "}
+                        ({exploratory ? "tham khảo" : formatSignedPct(step.contributionPct)})
                       </span>
                     )}
                   </div>
