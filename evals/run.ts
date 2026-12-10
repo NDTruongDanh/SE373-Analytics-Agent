@@ -295,6 +295,13 @@ async function httpOk(url: string): Promise<boolean> {
   }
 }
 
+export function interruptActionOf(interrupts: unknown): string | undefined {
+  if (!Array.isArray(interrupts) || interrupts.length === 0) return undefined;
+  const first = interrupts[0] as { value?: unknown } | null;
+  const value = (first?.value ?? first) as { action?: unknown } | null;
+  return typeof value?.action === "string" && value.action.length > 0 ? value.action : "unknown";
+}
+
 export interface LiveHandle {
   adapter: HarnessAdapter;
   close: () => Promise<void>;
@@ -350,7 +357,7 @@ export function buildEvalGraph(deps: RootGraphDeps) {
  */
 export async function buildLiveAdapter(
   repoRoot: string,
-  opts: { loadEnv?: boolean; withViz?: boolean } = {},
+  opts: { loadEnv?: boolean; withViz?: boolean; approvalMode?: "default" | "yolo" } = {},
 ): Promise<LiveHandle> {
   // Unit tests pass loadEnv: false so a developer's real .env (keys, DB
   // URLs) never leaks into the test process or spawns a live gateway.
@@ -470,6 +477,7 @@ export async function buildLiveAdapter(
               userId,
               threadId,
               tracesDir,
+              ...(opts.approvalMode ? { approvalMode: opts.approvalMode } : {}),
             },
           },
         ),
@@ -481,8 +489,11 @@ export async function buildLiveAdapter(
         resultPreview?: Record<string, unknown>[];
         vizSpec?: unknown;
         answerText?: unknown;
+        __interrupt__?: unknown[];
       };
-      const status = out.status ?? "error";
+      // A paused graph still carries its initial status, which would read as a genuine no_data result.
+      const interruptAction = interruptActionOf(out.__interrupt__);
+      const status = interruptAction !== undefined ? "interrupt_waiting" : (out.status ?? "error");
       // Graph errors are normalized into answerText instead of being thrown.
       // Keep a redacted, bounded diagnostic so a failed benchmark remains
       // actionable without writing returned rows to results.
@@ -502,7 +513,9 @@ export async function buildLiveAdapter(
         reason:
           status === "ok" || status === "no_data"
             ? undefined
-            : diagnostic ?? `harness status '${status}'`,
+            : interruptAction !== undefined
+              ? `graph paused at interrupt '${interruptAction}' with no resume in eval`
+              : diagnostic ?? `harness status '${status}'`,
         ms: Date.now() - t0,
         ...usage,
         wired: true,
@@ -667,7 +680,8 @@ async function runUc03WithModes(
   if (!wantLiveGraph) {
     return gradeUc03(repoRoot, { mode: "live" });
   }
-  const live = await buildLiveAdapter(repoRoot, { loadEnv: false, withViz: true });
+  // Unattended graph runs cannot answer the ungoverned-SQL approval, so they auto-approve like the API's yolo mode.
+  const live = await buildLiveAdapter(repoRoot, { loadEnv: false, withViz: true, approvalMode: "yolo" });
   try {
     const liveGraphRunner: LiveGraphRunner = async (liveCase) => {
       const outcome = await live.adapter({

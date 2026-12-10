@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeColumns,
   isNumericCell,
+  isTimeValue,
   selectChartType,
 } from "../src/validators/chartSelector.js";
 
@@ -159,5 +160,92 @@ describe("UC-03 chart selector", () => {
     expect(isNumericCell("Nam")).toBe(false);
     expect(isNumericCell("")).toBe(false);
     expect(isNumericCell(null)).toBe(false);
+  });
+});
+
+describe("UC-03 chart selector ISO timestamps", () => {
+  it("picks line for 9 monthly date_trunc rows serialized as ISO strings", () => {
+    const rows = Array.from({ length: 9 }, (_, i) => ({
+      month: new Date(Date.UTC(2026, i, 1)).toISOString(),
+      net_revenue_vnd: "44633425000",
+    }));
+    const out = selectChartType(
+      { columns: ["month", "net_revenue_vnd"], rows },
+      "ok",
+    );
+    expect(out.chartType).toBe("line");
+  });
+
+  it("picks line for 30 daily ISO timestamp rows", () => {
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      day: new Date(Date.UTC(2026, 0, i + 1)).toISOString(),
+      net_revenue_vnd: 1000 + i * 10,
+    }));
+    const out = selectChartType(
+      { columns: ["day", "net_revenue_vnd"], rows },
+      "ok",
+    );
+    expect(out.chartType).toBe("line");
+  });
+
+  it("picks line for region x month long format with ISO timestamps", () => {
+    const months = [
+      new Date(Date.UTC(2026, 7, 1)).toISOString(),
+      new Date(Date.UTC(2026, 8, 1)).toISOString(),
+    ];
+    const rows = months.flatMap((month) => [
+      { region_group: "Nam", month, net_revenue_vnd: 5200 },
+      { region_group: "Trung", month, net_revenue_vnd: 3100 },
+      { region_group: "Bac", month, net_revenue_vnd: 2800 },
+    ]);
+    const out = selectChartType(
+      { columns: ["region_group", "month", "net_revenue_vnd"], rows },
+      "ok",
+    );
+    expect(out.chartType).toBe("line");
+  });
+
+  it("recognises +07:00 offset and space-separated forms", () => {
+    expect(isTimeValue("2026-08-01T00:00:00+07:00")).toBe(true);
+    expect(isTimeValue("2026-08-01T00:00:00.000+07:00")).toBe(true);
+    expect(isTimeValue("2026-01-01 00:00:00+00")).toBe(true);
+    expect(isTimeValue("2026-01-01 00:00:00+07:00")).toBe(true);
+    expect(isTimeValue("2026-01-15T12:30:45.123Z")).toBe(true);
+    expect(isTimeValue("2026-01-01T00:00:00.000Z")).toBe(true);
+  });
+
+  it("recognises Date objects", () => {
+    expect(isTimeValue(new Date("2026-01-01T00:00:00.000Z"))).toBe(true);
+    expect(isTimeValue(new Date("invalid"))).toBe(false);
+    const out = selectChartType(
+      {
+        columns: ["month", "net_revenue_vnd"],
+        rows: [
+          { month: new Date(Date.UTC(2026, 0, 1)), net_revenue_vnd: 100 },
+          { month: new Date(Date.UTC(2026, 1, 1)), net_revenue_vnd: 120 },
+        ],
+      },
+      "ok",
+    );
+    expect(out.chartType).toBe("line");
+  });
+
+  it("rejects non-time values", () => {
+    expect(isTimeValue("9f8e7d6c5b4a39281706f5e4d3c2b1a0")).toBe(false);
+    expect(isTimeValue(44633425000)).toBe(false);
+    expect(isTimeValue("44633425000")).toBe(false);
+    expect(isTimeValue("2026-13-01T00:00:00Z")).toBe(false);
+    expect(isTimeValue("2026-02-30T00:00:00Z")).toBe(false);
+    expect(isTimeValue("2026-01-01T25:00:00Z")).toBe(false);
+    expect(isTimeValue("total revenue by month")).toBe(false);
+    expect(isTimeValue("")).toBe(false);
+    expect(isTimeValue(null)).toBe(false);
+  });
+
+  it("keeps existing time formats working", () => {
+    expect(isTimeValue("2026-08")).toBe(true);
+    expect(isTimeValue("2026-08-15")).toBe(true);
+    expect(isTimeValue("Q1 2026")).toBe(true);
+    expect(isTimeValue("January 2026")).toBe(true);
   });
 });

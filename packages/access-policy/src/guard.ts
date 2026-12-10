@@ -140,6 +140,8 @@ type CollectedColumnRef = {
 
 type SubquerySource = { alias: string; subquery: unknown };
 
+type CteSource = { name: string; query: unknown; aliasColNames: string[] };
+
 function svalText(field: unknown): string | undefined {
   if (typeof field !== "object" || field === null) return undefined;
   const stringNode = (field as Record<string, unknown>)["String"] as
@@ -293,6 +295,7 @@ export async function sqlGuard(
   const rangeVars: CollectedRangeVar[] = [];
   const columnRefs: CollectedColumnRef[] = [];
   const subqueries: SubquerySource[] = [];
+  const cteDefs: CteSource[] = [];
   const aliasToTable = new Map<string, string>();
 
   const deniedVisitors: Record<string, (path: unknown, ctx: unknown) => void> =
@@ -324,9 +327,25 @@ export async function sqlGuard(
       }
     },
     CommonTableExpr: (path) => {
-      const node = (path as { node: { ctename?: unknown } }).node;
+      const node = (path as {
+        node: {
+          ctename?: unknown;
+          ctequery?: unknown;
+          aliascolnames?: unknown;
+        };
+      }).node;
       if (typeof node.ctename === "string") {
-        cteNames.add(node.ctename.toLowerCase());
+        const lowered = node.ctename.toLowerCase();
+        cteNames.add(lowered);
+        const aliasColNames = Array.isArray(node.aliascolnames)
+          ? node.aliascolnames
+              .map(svalText)
+              .filter((s): s is string => typeof s === "string")
+              .map((s) => s.toLowerCase())
+          : [];
+        if (node.ctequery !== undefined) {
+          cteDefs.push({ name: lowered, query: node.ctequery, aliasColNames });
+        }
       }
     },
     FuncCall: (path, ctx) => {
@@ -474,6 +493,31 @@ export async function sqlGuard(
     }
   }
 
+  // Enumerate CTE outputs the same way so unqualified refs against them resolve
+  // without being misreported as physical columns; star/unnamed outputs stay
+  // opaque and defer to downstream policy resolution like qualified CTE refs do.
+  const cteOutputs = new Map<string, string[] | null>();
+  for (const def of cteDefs) {
+    if (cteOutputs.has(def.name)) continue;
+    cteOutputs.set(
+      def.name,
+      def.aliasColNames.length > 0
+        ? [...def.aliasColNames]
+        : subqueryOutputColumns(def.query),
+    );
+  }
+  const fromNames = new Set(rangeVars.map((rv) => rv.name.toLowerCase()));
+  const cteDerivedOutputs = new Set<string>(derivedOutputs);
+  let opaqueCteInFrom = false;
+  for (const [name, outputs] of cteOutputs) {
+    if (!fromNames.has(name)) continue;
+    if (outputs === null) {
+      opaqueCteInFrom = true;
+    } else {
+      for (const col of outputs) cteDerivedOutputs.add(col);
+    }
+  }
+
   const seenTables = new Set<string>();
   for (const rv of rangeVars) {
     if (
@@ -548,6 +592,11 @@ export async function sqlGuard(
     ) {
       // Allow ORDER BY/GROUP BY over a provably enumerated FROM-subquery output column.
     } else if (seenTables.size > 0 && !anyTableHas(ref.name)) {
+      const lowered = ref.name.toLowerCase();
+      // Unqualified refs resolving to a referenced CTE or derived FROM-subquery
+      // output are accepted but not recorded as physical columns; opaque CTEs
+      // defer to downstream policy resolution, which enumerates them precisely.
+      if (cteDerivedOutputs.has(lowered) || opaqueCteInFrom) continue;
       return {
         ok: false,
         error: unknownIdentifierError("column", ref.name,
@@ -555,6 +604,8 @@ export async function sqlGuard(
       };
     } else if (seenTables.size === 0) {
       // Fail closed on any named column reference when the query has no FROM tables.
+      const lowered = ref.name.toLowerCase();
+      if (cteDerivedOutputs.has(lowered) || opaqueCteInFrom) continue;
       return {
         ok: false,
         error: unknownIdentifierError("column", ref.name, []),

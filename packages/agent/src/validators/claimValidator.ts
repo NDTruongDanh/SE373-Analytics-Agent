@@ -55,7 +55,29 @@ const TRAILING_RE = new RegExp(
 );
 
 // Exclude date spans from numeric extraction; dates ground through rowKeys/label cells instead.
-const DATE_SPAN_RE = /\d{4}-\d{2}(?:-\d{2})?|\d{1,2}\/\d{1,2}\/\d{2,4}/g;
+const PERIOD_YEAR = String.raw`(?:19\d{2}|20\d{2}|2100)`;
+const PERIOD_MONTH = String.raw`(?:0?[1-9]|1[0-2])`;
+const PERIOD_QUARTER = String.raw`[1-4]`;
+// A bare year is a period label unless a metric suffix follows, so genuine counts still extract.
+const METRIC_AFTER_YEAR = String.raw`(?:%|﹪|pct|phần\s*trăm|percent|điểm|diem|pp|tỷ|tỉ|triệu|trieu|nghìn|nghin|[kmb]|₫|vnd|đồng|dong|usd|đơn|don|hàng|hang|chiếc|chiec|cái|sản\s*phẩm|san\s*pham|khách|khach|người|nguoi|lượt|luot|hóa\s*đơn|hoa\s*don|giao\s*dịch|giao\s*dich|orders?|units?)(?![\p{L}])`;
+const DATE_SPAN_RE = new RegExp(
+  [
+    String.raw`(?<![\p{L}\d])\d{4}-\d{2}(?:-\d{2})?(?![\d])`,
+    String.raw`(?<![\p{L}\d])\d{1,2}/\d{1,2}/\d{2,4}(?![\d])`,
+    String.raw`(?<![\p{L}\d])(?:tháng|thang)\s*${PERIOD_MONTH}\s*(?:năm|nam)?\s*${PERIOD_YEAR}(?![\d])`,
+    String.raw`(?<![\p{L}\d])(?:quý|quy)\s*${PERIOD_QUARTER}\s*(?:năm|nam)?\s*${PERIOD_YEAR}(?![\d])`,
+    String.raw`(?<![\p{L}\d])(?:(?:quý|quy)\s+)?q\s*${PERIOD_QUARTER}\s*/\s*${PERIOD_YEAR}(?![\d])`,
+    String.raw`(?<![\p{L}\d])(?:quý|quy)\s*${PERIOD_QUARTER}\s*/\s*${PERIOD_YEAR}(?![\d])`,
+    String.raw`(?<![\p{L}\d])(?:(?:quý|quy)\s+)?q\s*${PERIOD_QUARTER}\s+${PERIOD_YEAR}(?![\d])`,
+    String.raw`(?<![\p{L}\d])(?:(?:tháng|thang|t)\s*)?${PERIOD_MONTH}\s*/\s*${PERIOD_YEAR}(?![\d])`,
+    String.raw`(?<![\p{L}\d])(?:năm|nam)\s*${PERIOD_YEAR}(?![\d])`,
+    String.raw`(?<![\p{L}\d])(?:tháng|thang)\s*${PERIOD_MONTH}(?![\d])`,
+    String.raw`(?<![\p{L}\d])(?:quý|quy)\s*${PERIOD_QUARTER}(?![\d])`,
+    String.raw`(?<![\p{L}\d])q\s*${PERIOD_QUARTER}(?![\d])`,
+    String.raw`(?<![\p{L}\d.,])${PERIOD_YEAR}(?![\d])(?![.,]\d)(?!\s*${METRIC_AFTER_YEAR})`,
+  ].join("|"),
+  "giu",
+);
 
 function dateSpans(text: string): Array<[number, number]> {
   const spans: Array<[number, number]> = [];
