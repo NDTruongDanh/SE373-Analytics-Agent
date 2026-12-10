@@ -23,6 +23,30 @@ const YEAR_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])(-\d{2})?$/;
 const QUARTER_RE = /^(Q[1-4]|quy|quý\s*[1-4])\s*\d{4}$|^\d{4}\s*[-/]?\s*(Q[1-4]|quy|quý\s*[1-4])$/i;
 const MONTH_NAME_RE =
   /^(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+\d{4}$/i;
+const ISO_DATE_TIME_RE =
+  /^(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?:[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}:?\d{2}|[+-]\d{2})?)?$/;
+
+function isLeapYear(year: number): boolean {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  const dim = [
+    31,
+    isLeapYear(year) ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ][month - 1] as number;
+  return day >= 1 && day <= dim;
+}
 
 function cellText(value: unknown): string | null {
   if (typeof value === "string") return value;
@@ -47,11 +71,38 @@ export function toNumberCell(value: unknown): number | null {
 }
 
 export function isTimeValue(value: unknown): boolean {
+  if (value instanceof Date) return !Number.isNaN(value.getTime());
   const text = cellText(value)?.trim() ?? "";
   if (text === "") return false;
-  return (
-    YEAR_MONTH_RE.test(text) || QUARTER_RE.test(text) || MONTH_NAME_RE.test(text)
-  );
+  if (
+    YEAR_MONTH_RE.test(text) ||
+    QUARTER_RE.test(text) ||
+    MONTH_NAME_RE.test(text)
+  ) {
+    return true;
+  }
+  const m = ISO_DATE_TIME_RE.exec(text);
+  if (m === null) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (!isValidCalendarDate(year, month, day)) return false;
+  if (m[4] === undefined) return true;
+  const hour = Number(m[4]);
+  const minute = Number(m[5]);
+  if (hour > 23 || minute > 59) return false;
+  if (m[6] !== undefined) {
+    const second = Number(m[6]);
+    if (second > 59) return false;
+  }
+  const tz = m[8];
+  if (tz !== undefined && tz !== "Z") {
+    const digits = tz.slice(1).replace(":", "");
+    const tzHour = Number(digits.slice(0, 2));
+    const tzMinute = Number(digits.slice(2, 4) || "0");
+    if (tzHour > 23 || tzMinute > 59) return false;
+  }
+  return true;
 }
 
 export interface ColumnRoles {
