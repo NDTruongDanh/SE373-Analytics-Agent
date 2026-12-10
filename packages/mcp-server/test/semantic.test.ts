@@ -1013,9 +1013,9 @@ describe("6-type YAML semantic corpus & delete-aware SHA-256 indexer (UC-02 #28)
     expect(rule?.content).toMatch(/CTE|pre-aggregate/i);
   });
 
-  it("parses 18 example chunks with questions and SQL", () => {
+  it("parses 19 example chunks with questions and SQL", () => {
     const chunks = chunksFor("examples.yaml");
-    expect(chunks).toHaveLength(18);
+    expect(chunks).toHaveLength(19);
     for (const chunk of chunks) {
       expect(chunk.docType).toBe("example");
       expect(chunk.content).toContain("Question");
