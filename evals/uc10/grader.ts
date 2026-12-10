@@ -407,6 +407,9 @@ function normalBaselineForMetric(metricId: string, targetDate: string): TimeSeri
     if (metricId === "metric:review_score_avg") {
       return { value: Number((4.62 + ((idx % 3) - 1) * 0.06).toFixed(2)), supportCount: 40 };
     }
+    if (metricId === "metric:aov") {
+      return { value: Math.round(550_000 * (1 + wave)), supportCount: 145 };
+    }
     return { value: Math.round(145_000_000 * (1 + wave)), supportCount: 145 };
   });
 }

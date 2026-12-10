@@ -23,7 +23,7 @@ subscriptions:
     primaryDimension: orders.purchase_date
     suggestedSecondaryDimensions:
       - customers.region_group
-      - orders.channel_id
+      - channels.channel_name
     recipientId: "finance_lead"
     recipientRole: "finance"
     channel: webhook
@@ -56,15 +56,15 @@ subscriptions:
     metricId: metric:order_count
     primaryDimension: orders.purchase_date
     suggestedSecondaryDimensions:
-      - sellers.province
-      - sellers.seller_id
+      - regions.province
+      - channels.channel_name
     recipientId: "sales_director"
     recipientRole: "sales_lead"
     channel: webhook
     digestPreference: digest
     absoluteThreshold:
-      operator: above
-      value: 100
+      operator: below
+      value: 20
       unit: orders
     minSupport: 15
 
@@ -83,4 +83,47 @@ subscriptions:
       operator: below
       value: 3.0
       unit: stars
+    minSupport: 15
+
+  # ANOM-06: Doanh thu thuần theo tỉnh (phát hiện đột biến vùng miền)
+  - id: net-revenue-by-province-daily
+    metricId: metric:net_revenue
+    primaryDimension: orders.purchase_date
+    sliceDimension: regions.province
+    suggestedSecondaryDimensions:
+      - regions.province
+      - channels.channel_name
+    recipientId: "finance_lead"
+    recipientRole: "finance"
+    channel: webhook
+    digestPreference: digest
+    minSupport:
+      minOrders: 30
+      minMetricTrimmedMean: 10000000
+
+  # ANOM-07: Số đơn hàng theo tỉnh (phát hiện đột biến vùng miền)
+  - id: orders-by-province-daily
+    metricId: metric:order_count
+    primaryDimension: orders.purchase_date
+    sliceDimension: regions.province
+    suggestedSecondaryDimensions:
+      - regions.province
+      - channels.channel_name
+    recipientId: "sales_director"
+    recipientRole: "sales_lead"
+    channel: webhook
+    digestPreference: digest
+    minSupport: 15
+
+  # ANOM-08: Giá trị đơn hàng trung bình (AOV)
+  - id: aov-daily
+    metricId: metric:aov
+    primaryDimension: orders.purchase_date
+    suggestedSecondaryDimensions:
+      - channels.channel_name
+      - categories.name_vi
+    recipientId: "finance_lead"
+    recipientRole: "finance"
+    channel: webhook
+    digestPreference: digest
     minSupport: 15

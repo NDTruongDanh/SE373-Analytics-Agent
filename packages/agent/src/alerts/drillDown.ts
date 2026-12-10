@@ -5,10 +5,11 @@ import {
   type SchemaCatalog,
   type Subscription,
 } from "@shared/contracts";
-import type { AnomalyDetectorOutput } from "./anomalyDetector.js";
+import type { AlertDirection, AnomalyDetectorOutput } from "./anomalyDetector.js";
 import { DEFAULT_ANOMALY_CATALOG } from "./catalog.js";
 import { calculateAlertFingerprint } from "./fingerprint.js";
 import {
+  addDaysToDate,
   AlertDateSchema,
   bangkokDayBounds,
   executeAlertQuery,
@@ -26,6 +27,11 @@ export interface ChatModelLike {
   bindTools?: (tools: unknown[]) => ChatModelLike;
 }
 
+export interface DrillDownSliceFilter {
+  dimension: string;
+  value: string;
+}
+
 export interface DrillDownInput {
   subscription: Subscription;
   dimensionKey: string;
@@ -34,16 +40,65 @@ export interface DrillDownInput {
   queryExecutor: AlertQueryExecutor;
   queryPrincipal: ExecutorPrincipal;
   recipientRole?: string;
+  sliceFilter?: DrillDownSliceFilter;
   catalog?: SchemaCatalog;
   model?: ChatModelLike | unknown;
 }
 
 const ISO_DATE_RE = /\b\d{4}-\d{2}-\d{2}\b/g;
 
+function parseLocalizedNumber(rawToken: string): number {
+  const sign = rawToken.startsWith("-") ? -1 : 1;
+  const body = rawToken.replace(/^[+-]/, "");
+  const lastDot = body.lastIndexOf(".");
+  const lastComma = body.lastIndexOf(",");
+  let normalized: string;
+
+  if (lastDot !== -1 && lastComma !== -1) {
+    normalized =
+      lastComma > lastDot
+        ? body.replace(/\./g, "").replace(",", ".")
+        : body.replace(/,/g, "");
+  } else if (lastComma !== -1) {
+    if (/^\d{1,3}(?:,\d{3})+$/.test(body)) {
+      normalized = body.replace(/,/g, "");
+    } else if (body.indexOf(",") === lastComma) {
+      normalized = body.replace(",", ".");
+    } else {
+      normalized = body.replace(/,/g, "");
+    }
+  } else if (lastDot !== -1) {
+    normalized = /^\d{1,3}(?:\.\d{3})+$/.test(body) ? body.replace(/\./g, "") : body;
+  } else {
+    normalized = body;
+  }
+
+  return sign * Number(normalized);
+}
+
+function magnitudeScale(unit: string | undefined): number {
+  if (!unit) return 1;
+  const lower = unit.toLowerCase();
+  if (lower === "nghìn" || lower === "ngàn") return 1e3;
+  if (lower === "triệu") return 1e6;
+  if (lower === "tỷ" || lower === "tỉ") return 1e9;
+  return 1;
+}
+
+interface ExtractedNumber {
+  value: number;
+  scaled: boolean;
+}
+
+interface ScaledEvidence {
+  raw: number;
+  candidate: number;
+}
+
 function extractDatesAndNumbers(
   text: string,
   inferDirectionFromProse: boolean,
-): { dates: string[]; numbers: number[] } {
+): { dates: string[]; numbers: ExtractedNumber[] } {
   const dates: string[] = [];
   // Keep ISO dates as standalone date tokens so YYYY/MM/DD digits cannot pass as numeric evidence.
   const stripped = text.replace(ISO_DATE_RE, (m) => {
@@ -51,42 +106,62 @@ function extractDatesAndNumbers(
     return " ".repeat(m.length);
   });
 
-  const numbers: number[] = [];
-  const numRe = /(?<![\d.,])([+-]?\d[\d,]*(?:\.\d+)?)(%?)/g;
+  const numbers: ExtractedNumber[] = [];
+  const numRe =
+    /(?<![\d.,])([+-]?\d(?:[\d.,]*\d)?)(%?)(?:\s*(nghìn|ngàn|triệu|tỷ|tỉ)(?![\p{L}\d]))?/giu;
   let match: RegExpExecArray | null;
   while ((match = numRe.exec(stripped)) !== null) {
     const rawToken = match[1]!;
     const hasPercent = match[2] === "%";
-    const parsed = Number(rawToken.replace(/,/g, ""));
+    const scale = inferDirectionFromProse ? magnitudeScale(match[3]) : 1;
+    const parsed = parseLocalizedNumber(rawToken);
     if (!Number.isFinite(parsed)) continue;
 
-    let value = parsed;
+    let value = parsed * scale;
     const hasExplicitSign = rawToken.startsWith("+") || rawToken.startsWith("-");
-    if (!hasExplicitSign && inferDirectionFromProse && hasPercent) {
+    if (!hasExplicitSign && inferDirectionFromProse && (hasPercent || scale > 1)) {
       const before = stripped.slice(Math.max(0, match.index - 24), match.index);
-      if (/(?:giảm(?:\s+mạnh)?|sụt|rơi|rớt)\s*$/i.test(before)) {
-        value = -Math.abs(parsed);
+      if (/(?:giảm(?:\s+mạnh)?|sụt|rơi|rớt|âm)\s*$/i.test(before)) {
+        value = -Math.abs(value);
       } else if (/(?:tăng(?:\s+mạnh)?|vọt|nhảy)\s*$/i.test(before)) {
-        value = Math.abs(parsed);
+        value = Math.abs(value);
       }
     }
-    numbers.push(value);
+    numbers.push({ value, scaled: scale > 1 });
   }
   return { dates, numbers };
 }
 
 function collectAllowedEvidence(sources: unknown[]): {
   dates: Set<string>;
-  numbers: number[];
+  exactNumbers: number[];
+  scaledNumbers: ScaledEvidence[];
 } {
   const dates = new Set<string>();
-  const numbers: number[] = [];
+  const exactNumbers: number[] = [];
+  const scaledNumbers: ScaledEvidence[] = [];
   const pushVal = (n: number): void => {
     if (!Number.isFinite(n)) return;
-    numbers.push(n, Number(n.toFixed(1)), Number(n.toFixed(2)), Math.round(n));
+    exactNumbers.push(n, Number(n.toFixed(1)), Number(n.toFixed(2)), Math.round(n));
     if (Math.abs(n) > 0 && Math.abs(n) <= 1) {
       const pct = n * 100;
-      numbers.push(pct, Number(pct.toFixed(1)), Number(pct.toFixed(2)), Math.round(pct));
+      exactNumbers.push(pct, Number(pct.toFixed(1)), Number(pct.toFixed(2)), Math.round(pct));
+    }
+    if (Math.abs(n) >= 1_000) {
+      for (const scale of [1e3, 1e6, 1e9]) {
+        if (Math.abs(n) >= scale * 0.1) {
+          const scaled = n / scale;
+          for (const digits of [1, 2]) {
+            const candidate = Number(scaled.toFixed(digits)) * scale;
+            if (
+              Math.abs(candidate - n) <= 0.01 * Math.max(1, Math.abs(n)) &&
+              (n === 0 || Math.sign(candidate) === Math.sign(n))
+            ) {
+              scaledNumbers.push({ raw: n, candidate });
+            }
+          }
+        }
+      }
     }
   };
   const visit = (node: unknown): void => {
@@ -95,7 +170,7 @@ function collectAllowedEvidence(sources: unknown[]): {
     } else if (typeof node === "string") {
       const extracted = extractDatesAndNumbers(node, false);
       for (const d of extracted.dates) dates.add(d);
-      for (const n of extracted.numbers) pushVal(n);
+      for (const entry of extracted.numbers) pushVal(entry.value);
     } else if (Array.isArray(node)) {
       for (const item of node) visit(item);
     } else if (node !== null && typeof node === "object") {
@@ -103,7 +178,7 @@ function collectAllowedEvidence(sources: unknown[]): {
     }
   };
   for (const src of sources) visit(src);
-  return { dates, numbers };
+  return { dates, exactNumbers, scaledNumbers };
 }
 
 export function isNarrativeNumericallyGrounded(
@@ -115,9 +190,16 @@ export function isNarrativeNumericallyGrounded(
   const allowed = collectAllowedEvidence(evidenceSources);
   return (
     claimed.dates.every((d) => allowed.dates.has(d)) &&
-    claimed.numbers.every((c) =>
-      allowed.numbers.some((a) => Math.abs(c - a) <= 1e-6),
-    )
+    claimed.numbers.every((c) => {
+      if (!c.scaled) {
+        return allowed.exactNumbers.some((a) => Math.abs(c.value - a) <= 1e-6);
+      }
+      return allowed.scaledNumbers.some(
+        ({ raw, candidate }) =>
+          Math.abs(c.value - raw) <= 0.01 * Math.max(1, Math.abs(raw)) &&
+          Math.abs(c.value - candidate) <= 1e-6 * Math.max(1, Math.abs(candidate)),
+      );
+    })
   );
 }
 
@@ -134,9 +216,13 @@ export function drillDownCandidateTables(
   metricId: string,
   dimensions: string[],
   recipientRole: string | undefined,
+  sliceFilter?: DrillDownSliceFilter,
 ): string[] {
   const tables = new Set<string>(["orders"]);
   const dims = dimensions.slice(0, 2);
+  if (sliceFilter && !dims.includes(sliceFilter.dimension)) {
+    dims.push(sliceFilter.dimension);
+  }
   const hasItemDim = dims.some((d) => {
     const t = d.split(".")[0];
     return t === "order_items" || t === "products" || t === "categories" || t === "sellers";
@@ -176,69 +262,96 @@ export function drillDownCandidateTables(
   return [...tables];
 }
 
+function validateDrillDownDimension(
+  dimension: string,
+  catalog: SchemaCatalog,
+): void {
+  const [tableName, columnName, extra] = dimension.split(".");
+  const table = catalog.tables.find(
+    (candidate) => candidate.name.toLowerCase() === tableName?.toLowerCase(),
+  );
+  const column = table?.columns.find(
+    (candidate) => candidate.name.toLowerCase() === columnName?.toLowerCase(),
+  );
+  if (
+    !table ||
+    !column ||
+    extra !== undefined ||
+    !tableName ||
+    !columnName ||
+    column.sensitive
+  ) {
+    throw new Error(`Unsupported drill-down dimension: ${dimension}`);
+  }
+}
+
 export function buildDrillDownSql(options: {
   metricId: string;
   secondaryDimensions: string[];
   date: string;
   dimensionKey?: string;
   recipientRole?: string;
+  direction?: AlertDirection | "none";
+  sliceFilter?: DrillDownSliceFilter;
   catalog?: SchemaCatalog;
 }): string {
-  const { metricId, secondaryDimensions, date, recipientRole } = options;
+  const { metricId, secondaryDimensions, date, recipientRole, direction, sliceFilter } = options;
   AlertDateSchema.parse(date);
   const catalog = options.catalog ?? DEFAULT_ANOMALY_CATALOG;
 
   for (const dimension of secondaryDimensions) {
-    const [tableName, columnName, extra] = dimension.split(".");
-    const table = catalog.tables.find(
-      (candidate) => candidate.name.toLowerCase() === tableName?.toLowerCase(),
-    );
-    const column = table?.columns.find(
-      (candidate) => candidate.name.toLowerCase() === columnName?.toLowerCase(),
-    );
-    if (
-      !table ||
-      !column ||
-      extra !== undefined ||
-      !tableName ||
-      !columnName ||
-      column.sensitive
-    ) {
-      throw new Error(`Unsupported drill-down dimension: ${dimension}`);
-    }
+    validateDrillDownDimension(dimension, catalog);
+  }
+  if (sliceFilter) {
+    validateDrillDownDimension(sliceFilter.dimension, catalog);
   }
 
   const dims = secondaryDimensions.slice(0, 2);
   const primaryDim = dims[0] || "regions.province";
   const secondaryDim = dims[1];
 
-  const { startIso, endExclusiveIso } = bangkokDayBounds(date, date);
+  const useDeltaWindow =
+    !sliceFilter &&
+    (direction === "drop" || direction === "spike") &&
+    (metricId === "metric:net_revenue" || metricId === "metric:order_count");
+  const windowStartDate = useDeltaWindow ? addDaysToDate(date, -7) : date;
+  const { startIso: targetStartIso, endExclusiveIso } = bangkokDayBounds(date, date);
+  const { startIso: windowStartIso } = bangkokDayBounds(windowStartDate, date);
   const regionScope = parseRegionScope(recipientRole);
   const rbacClauses = regionScope ? [`customers.region_group = '${regionScope}'`] : [];
+  const sliceClauses = sliceFilter
+    ? [
+        `${sliceFilter.dimension.startsWith("payments.") ? `pay_agg.${sliceFilter.dimension.slice("payments.".length)}` : sliceFilter.dimension} = '${sliceFilter.value.replace(/'/g, "''")}'`,
+      ]
+    : [];
 
   const ordersDateWhere =
-    `orders.purchase_date >= '${startIso}' AND orders.purchase_date < '${endExclusiveIso}'`;
-  const whereConditions = [ordersDateWhere, ...rbacClauses];
+    `orders.purchase_date >= '${windowStartIso}' AND orders.purchase_date < '${endExclusiveIso}'`;
+  const whereConditions = [ordersDateWhere, ...rbacClauses, ...sliceClauses];
   const whereSql = whereConditions.join(" AND ");
 
   const activeDims = secondaryDim ? [primaryDim, secondaryDim] : [primaryDim];
-  const needsPayments = activeDims.some((d) => d.startsWith("payments."));
+  const joinDims =
+    sliceFilter && !activeDims.includes(sliceFilter.dimension)
+      ? [...activeDims, sliceFilter.dimension]
+      : activeDims;
+  const needsPayments = joinDims.some((d) => d.startsWith("payments."));
   const mapDimExpr = (dim: string): string =>
     dim.startsWith("payments.") ? `pay_agg.${dim.slice("payments.".length)}` : dim;
 
   const selectCols = activeDims.map(mapDimExpr).join(", ");
   const groupByCols = selectCols;
 
-  const needsRegions = activeDims.some((d) => d.startsWith("regions."));
+  const needsRegions = joinDims.some((d) => d.startsWith("regions."));
   const needsCustomers =
-    activeDims.some((d) => d.startsWith("customers.")) || needsRegions || rbacClauses.length > 0;
-  const needsChannels = activeDims.some((d) => d.startsWith("channels."));
-  const needsSellers = activeDims.some((d) => d.startsWith("sellers."));
-  const needsCategories = activeDims.some((d) => d.startsWith("categories."));
+    joinDims.some((d) => d.startsWith("customers.")) || needsRegions || rbacClauses.length > 0;
+  const needsChannels = joinDims.some((d) => d.startsWith("channels."));
+  const needsSellers = joinDims.some((d) => d.startsWith("sellers."));
+  const needsCategories = joinDims.some((d) => d.startsWith("categories."));
   const needsProducts =
-    activeDims.some((d) => d.startsWith("products.")) || needsCategories;
+    joinDims.some((d) => d.startsWith("products.")) || needsCategories;
   const needsOrderItems =
-    activeDims.some((d) => d.startsWith("order_items.")) ||
+    joinDims.some((d) => d.startsWith("order_items.")) ||
     needsProducts ||
     needsSellers;
 
@@ -273,7 +386,7 @@ export function buildDrillDownSql(options: {
 
   const ctes: string[] = [];
   if (needsPayments && metricId !== "metric:review_score_avg") {
-    const paymentCols = activeDims.filter((d) => d.startsWith("payments."));
+    const paymentCols = joinDims.filter((d) => d.startsWith("payments."));
     ctes.push(
       `pay_agg AS (` +
       `SELECT DISTINCT payments.order_id, ${paymentCols.join(", ")} ` +
@@ -318,6 +431,21 @@ export function buildDrillDownSql(options: {
 
   if (metricId === "metric:order_count") {
     const joinSql = buildDimJoins(needsOrderItems);
+    if (useDeltaWindow) {
+      const orderDir = direction === "drop" ? "ASC" : "DESC";
+      return (
+        `${withPrefix()}` +
+        `SELECT ${selectCols}, ` +
+        `COUNT(DISTINCT CASE WHEN orders.purchase_date >= '${targetStartIso}' THEN orders.order_id END) AS total_orders, ` +
+        `(COUNT(DISTINCT CASE WHEN orders.purchase_date >= '${targetStartIso}' THEN orders.order_id END) - ` +
+        `(COUNT(DISTINCT CASE WHEN orders.purchase_date < '${targetStartIso}' THEN orders.order_id END)::numeric / 7.0)) AS delta ` +
+        `FROM orders${joinSql} ` +
+        `WHERE ${whereSql} ` +
+        `GROUP BY ${groupByCols} ` +
+        `ORDER BY delta ${orderDir}, total_orders DESC ` +
+        `LIMIT 10`
+      );
+    }
     return (
       `${withPrefix()}` +
       `SELECT ${selectCols}, COUNT(DISTINCT orders.order_id) AS total_orders ` +
@@ -357,12 +485,16 @@ export function buildDrillDownSql(options: {
       directJoins.push("JOIN sellers ON order_items.seller_id = sellers.seller_id");
     }
     const reviewJoinSql = directJoins.length > 0 ? ` ${directJoins.join(" ")}` : "";
+    const reviewSliceClauses = sliceFilter
+      ? [`${sliceFilter.dimension} = '${sliceFilter.value.replace(/'/g, "''")}'`]
+      : [];
     const reviewWhere = [
-      `reviews.created_at >= '${startIso}'`,
+      `reviews.created_at >= '${targetStartIso}'`,
       `reviews.created_at < '${endExclusiveIso}'`,
       `orders.purchase_date >= '2020-01-01T00:00:00+07:00'`,
       `orders.purchase_date < '${endExclusiveIso}'`,
       ...rbacClauses,
+      ...reviewSliceClauses,
     ].join(" AND ");
     const cteDimCols = activeDims
       .map((dim, idx) => `${dim} AS dim_${idx}`)
@@ -390,6 +522,45 @@ export function buildDrillDownSql(options: {
     );
   }
 
+  if (metricId === "metric:aov") {
+    const aovWhere = `${whereSql} AND orders.status = 'delivered'`;
+    const aovOrderDir = direction === "drop" ? "ASC" : "DESC";
+    if (!needsOrderItems) {
+      ctes.push(
+        `oi_agg AS (` +
+        `SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd ` +
+        `FROM order_items JOIN orders ON order_items.order_id = orders.order_id ` +
+        `WHERE ${ordersDateWhere} AND orders.status = 'delivered' ` +
+        `GROUP BY order_items.order_id` +
+        `)`,
+      );
+      const joinSql = buildDimJoins(false);
+      return (
+        `WITH ${ctes.join(", ")} ` +
+        `SELECT ${selectCols}, COUNT(*) AS total_orders, ` +
+        `COALESCE(AVG(oi_agg.items_price_vnd), 0) AS aov ` +
+        `FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id${joinSql} ` +
+        `WHERE ${aovWhere} ` +
+        `GROUP BY ${groupByCols} ` +
+        `HAVING COUNT(*) >= 5 ` +
+        `ORDER BY aov ${aovOrderDir} ` +
+        `LIMIT 10`
+      );
+    }
+    const joinSql = buildDimJoins(true);
+    return (
+      `${withPrefix()}` +
+      `SELECT ${selectCols}, COUNT(DISTINCT orders.order_id) AS total_orders, ` +
+      `COALESCE(SUM(order_items.price_vnd)::numeric / NULLIF(COUNT(DISTINCT orders.order_id), 0), 0) AS aov ` +
+      `FROM orders${joinSql} ` +
+      `WHERE ${aovWhere} ` +
+      `GROUP BY ${groupByCols} ` +
+      `HAVING COUNT(DISTINCT orders.order_id) >= 5 ` +
+      `ORDER BY aov ${aovOrderDir} ` +
+      `LIMIT 10`
+    );
+  }
+
   const revenueWhere = `${whereSql} AND orders.status IN ('delivered', 'returned')`;
   if (!needsOrderItems) {
     ctes.push(
@@ -401,6 +572,29 @@ export function buildDrillDownSql(options: {
       `)`,
     );
     const joinSql = buildDimJoins(false);
+    if (useDeltaWindow) {
+      const orderDir = direction === "drop" ? "ASC" : "DESC";
+      const targetRevExpr =
+        `COALESCE(SUM(CASE WHEN orders.purchase_date >= '${targetStartIso}' THEN ` +
+        `(CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd ` +
+        `WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0)`;
+      const baseAvgExpr =
+        `COALESCE(SUM(CASE WHEN orders.purchase_date < '${targetStartIso}' THEN ` +
+        `(CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd ` +
+        `WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) / 7.0`;
+      return (
+        `WITH ${ctes.join(", ")} ` +
+        `SELECT ${selectCols}, ` +
+        `COUNT(CASE WHEN orders.purchase_date >= '${targetStartIso}' THEN 1 END) AS total_orders, ` +
+        `${targetRevExpr} AS revenue, ` +
+        `(${targetRevExpr} - (${baseAvgExpr})) AS delta ` +
+        `FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id${joinSql} ` +
+        `WHERE ${revenueWhere} ` +
+        `GROUP BY ${groupByCols} ` +
+        `ORDER BY delta ${orderDir}, revenue DESC ` +
+        `LIMIT 10`
+      );
+    }
     return (
       `WITH ${ctes.join(", ")} ` +
       `SELECT ${selectCols}, COUNT(*) AS total_orders, ` +
@@ -415,6 +609,29 @@ export function buildDrillDownSql(options: {
   }
 
   const joinSql = buildDimJoins(true);
+  if (useDeltaWindow) {
+    const orderDir = direction === "drop" ? "ASC" : "DESC";
+    const targetRevExpr =
+      `COALESCE(SUM(CASE WHEN orders.purchase_date >= '${targetStartIso}' THEN ` +
+      `(CASE WHEN orders.status = 'delivered' THEN order_items.price_vnd ` +
+      `WHEN orders.status = 'returned' THEN -order_items.price_vnd ELSE 0 END) ELSE 0 END), 0)`;
+    const baseAvgExpr =
+      `COALESCE(SUM(CASE WHEN orders.purchase_date < '${targetStartIso}' THEN ` +
+      `(CASE WHEN orders.status = 'delivered' THEN order_items.price_vnd ` +
+      `WHEN orders.status = 'returned' THEN -order_items.price_vnd ELSE 0 END) ELSE 0 END), 0) / 7.0`;
+    return (
+      `${withPrefix()}` +
+      `SELECT ${selectCols}, ` +
+      `COUNT(DISTINCT CASE WHEN orders.purchase_date >= '${targetStartIso}' THEN orders.order_id END) AS total_orders, ` +
+      `${targetRevExpr} AS revenue, ` +
+      `(${targetRevExpr} - (${baseAvgExpr})) AS delta ` +
+      `FROM orders${joinSql} ` +
+      `WHERE ${revenueWhere} ` +
+      `GROUP BY ${groupByCols} ` +
+      `ORDER BY delta ${orderDir}, revenue DESC ` +
+      `LIMIT 10`
+    );
+  }
   return (
     `${withPrefix()}` +
     `SELECT ${selectCols}, COUNT(DISTINCT orders.order_id) AS total_orders, ` +
@@ -459,10 +676,14 @@ export async function runDrillDownAnalysis(
   const recipientRole = input.recipientRole ?? subscription.recipientRole;
 
   const candidateDims = subscription.suggestedSecondaryDimensions ?? [];
-  const selectedDimensions =
-    candidateDims.length > 0
-      ? candidateDims.slice(0, 2)
-      : ["regions.province"];
+  let selectedDimensions: string[];
+  if (input.sliceFilter) {
+    const others = candidateDims.filter((d) => d !== input.sliceFilter!.dimension);
+    selectedDimensions = [input.sliceFilter.dimension, ...others].slice(0, 2);
+  } else {
+    selectedDimensions =
+      candidateDims.length > 0 ? candidateDims.slice(0, 2) : ["regions.province"];
+  }
 
   const catalog = input.catalog ?? DEFAULT_ANOMALY_CATALOG;
   const initialSql = buildDrillDownSql({
@@ -471,6 +692,8 @@ export async function runDrillDownAnalysis(
     date,
     dimensionKey,
     recipientRole,
+    direction: anomaly.direction,
+    sliceFilter: input.sliceFilter,
     catalog,
   });
 
@@ -487,6 +710,7 @@ export async function runDrillDownAnalysis(
       subscription.metricId,
       selectedDimensions,
       recipientRole,
+      input.sliceFilter,
     ),
   });
   const evidenceSql = queryResult.sql;

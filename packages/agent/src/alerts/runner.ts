@@ -2,6 +2,7 @@ import cron from "node-cron";
 import type { AlertSeverity, AnomalyAlert, SchemaCatalog, Subscription } from "@shared/contracts";
 import {
   detectAnomaly,
+  getMinSupportCount,
   type AnomalyDetectorOutput,
   type TimeSeriesPoint,
 } from "./anomalyDetector.js";
@@ -33,6 +34,7 @@ import type { ExecutorPrincipal } from "../queryExecutor/executor.js";
 export interface AnomalyRunnerSliceResult {
   subscriptionId: string;
   metricId: string;
+  sliceValue?: string;
   date: string;
   isAnomaly: boolean;
   severity: AlertSeverity | "none";
@@ -218,7 +220,12 @@ export function studentTTwoTailedPValue(t: number, df: number): number {
 export function calculateStatisticalPValue(anomaly: AnomalyDetectorOutput): number {
   if (!Number.isFinite(anomaly.zScore)) return 1.0;
   const n = anomaly.baselineSampleSize;
-  if (anomaly.isSameWeekday && n !== undefined && n >= 4 && n <= 8) {
+  if (
+    (anomaly.isSameWeekday || anomaly.usesSmallSampleT) &&
+    n !== undefined &&
+    n >= 4 &&
+    n <= 8
+  ) {
     return studentTTwoTailedPValue(anomaly.zScore, Math.max(1, n - 1));
   }
   return normalTwoTailedPValue(anomaly.zScore);
@@ -268,24 +275,188 @@ export function subtractDays(dateStr: string, days: number): string {
   return addDaysToDate(dateStr, -days);
 }
 
+const MAX_SLICES_PER_QUERY = 14;
+
+function escapeSqlLiteral(value: string): string {
+  return value.replace(/'/g, "''");
+}
+
+function validateAlertDimension(
+  dimension: string,
+  catalog: SchemaCatalog = DEFAULT_ANOMALY_CATALOG,
+): void {
+  const [tableName, columnName, extra] = dimension.split(".");
+  const table = catalog.tables.find(
+    (candidate) => candidate.name.toLowerCase() === tableName?.toLowerCase(),
+  );
+  const column = table?.columns.find(
+    (candidate) => candidate.name.toLowerCase() === columnName?.toLowerCase(),
+  );
+  if (
+    !table ||
+    !column ||
+    extra !== undefined ||
+    !tableName ||
+    !columnName ||
+    column.sensitive
+  ) {
+    throw new Error(`Unsupported slice dimension: ${dimension}`);
+  }
+}
+
+function resolveDimensionJoins(
+  dimension: string | undefined,
+  regionScope: "Nam" | "Bắc" | "Trung" | null,
+): {
+  needsCustomers: boolean;
+  needsRegions: boolean;
+  needsChannels: boolean;
+  needsSellers: boolean;
+  needsProducts: boolean;
+  needsCategories: boolean;
+  needsOrderItems: boolean;
+  joinsSql: string;
+} {
+  const needsRegions = Boolean(dimension?.startsWith("regions."));
+  const needsChannels = Boolean(dimension?.startsWith("channels."));
+  const needsSellers = Boolean(dimension?.startsWith("sellers."));
+  const needsCategories = Boolean(dimension?.startsWith("categories."));
+  const needsProducts = Boolean(dimension?.startsWith("products.")) || needsCategories;
+  const needsOrderItems =
+    Boolean(dimension?.startsWith("order_items.")) || needsProducts || needsSellers;
+  const needsCustomers =
+    Boolean(dimension?.startsWith("customers.")) || needsRegions || regionScope !== null;
+
+  const joins: string[] = [];
+  if (needsCustomers) {
+    joins.push("JOIN customers ON orders.customer_id = customers.customer_id");
+  }
+  if (needsRegions) {
+    joins.push("JOIN regions ON customers.province = regions.province");
+  }
+  if (needsChannels) {
+    joins.push("JOIN channels ON orders.channel_id = channels.channel_id");
+  }
+  if (needsOrderItems) {
+    joins.push("JOIN order_items ON orders.order_id = order_items.order_id");
+  }
+  if (needsProducts) {
+    joins.push("JOIN products ON order_items.product_id = products.product_id");
+  }
+  if (needsCategories) {
+    joins.push("JOIN categories ON products.category_id = categories.category_id");
+  }
+  if (needsSellers) {
+    joins.push("JOIN sellers ON order_items.seller_id = sellers.seller_id");
+  }
+
+  return {
+    needsCustomers,
+    needsRegions,
+    needsChannels,
+    needsSellers,
+    needsProducts,
+    needsCategories,
+    needsOrderItems,
+    joinsSql: joins.length > 0 ? ` ${joins.join(" ")}` : "",
+  };
+}
+
 export function seriesCandidateTables(
   metricId: string,
   recipientRole: string | undefined,
+  sliceDimension?: string,
 ): string[] {
+  const tables = new Set<string>();
   const hasRegionScope = parseRegionScope(recipientRole) !== null;
+
   if (metricId === "metric:review_score_avg") {
-    return hasRegionScope ? ["reviews", "orders", "customers"] : ["reviews"];
-  }
-  if (
+    tables.add("reviews");
+    if (hasRegionScope || sliceDimension) tables.add("orders");
+  } else if (
     metricId === "metric:return_rate" ||
     metricId === "metric:cancellation_rate" ||
     metricId === "metric:order_count"
   ) {
-    return hasRegionScope ? ["orders", "customers"] : ["orders"];
+    tables.add("orders");
+  } else {
+    tables.add("orders");
+    tables.add("order_items");
   }
-  return hasRegionScope
-    ? ["orders", "order_items", "customers"]
-    : ["orders", "order_items"];
+
+  if (hasRegionScope) tables.add("customers");
+  if (sliceDimension) {
+    const [table] = sliceDimension.split(".");
+    if (table) tables.add(table);
+    if (table === "regions") tables.add("customers");
+    if (table === "sellers" || table === "products" || table === "categories") {
+      tables.add("order_items");
+    }
+    if (table === "categories") tables.add("products");
+  }
+
+  return [...tables];
+}
+
+export function buildActiveSlicesQuery(options: {
+  metricId: string;
+  targetDate: string;
+  sliceDimension: string;
+  minSupport?: number;
+  recipientRole?: string;
+  catalog?: SchemaCatalog;
+}): string {
+  const {
+    metricId,
+    targetDate,
+    sliceDimension,
+    minSupport = 15,
+    recipientRole,
+    catalog,
+  } = options;
+  AlertDateSchema.parse(targetDate);
+  validateAlertDimension(sliceDimension, catalog);
+
+  const { startIso, endExclusiveIso } = bangkokDayBounds(targetDate, targetDate);
+  const regionScope = parseRegionScope(recipientRole);
+  const dimJoins = resolveDimensionJoins(sliceDimension, regionScope);
+  const rbacSql = regionScope ? ` AND customers.region_group = '${regionScope}'` : "";
+
+  if (metricId === "metric:review_score_avg") {
+    const reviewWhere =
+      `reviews.created_at >= '${startIso}' AND reviews.created_at < '${endExclusiveIso}' ` +
+      `AND orders.purchase_date >= '2020-01-01T00:00:00+07:00' ` +
+      `AND orders.purchase_date < '${endExclusiveIso}'${rbacSql}`;
+    return (
+      `SELECT ${sliceDimension} AS slice_value, COUNT(DISTINCT reviews.review_id) AS support_count ` +
+      `FROM reviews JOIN orders ON reviews.order_id = orders.order_id${dimJoins.joinsSql} ` +
+      `WHERE ${reviewWhere} ` +
+      `GROUP BY ${sliceDimension} ` +
+      `HAVING COUNT(DISTINCT reviews.review_id) >= ${minSupport} ` +
+      `ORDER BY support_count DESC LIMIT 50`
+    );
+  }
+
+  const orderDateWhere =
+    `orders.purchase_date >= '${startIso}' AND orders.purchase_date < '${endExclusiveIso}'`;
+  const statusFilter =
+    metricId === "metric:aov"
+      ? " AND orders.status = 'delivered'"
+      : metricId === "metric:net_revenue"
+        ? " AND orders.status IN ('delivered', 'returned')"
+        : "";
+  const countExpr = dimJoins.needsOrderItems
+    ? "COUNT(DISTINCT orders.order_id)"
+    : "COUNT(*)";
+
+  return (
+    `SELECT ${sliceDimension} AS slice_value, ${countExpr} AS support_count ` +
+    `FROM orders${dimJoins.joinsSql} ` +
+    `WHERE ${orderDateWhere}${statusFilter}${rbacSql} ` +
+    `GROUP BY ${sliceDimension} ` +
+    `HAVING ${countExpr} >= ${minSupport} ` +
+    `ORDER BY support_count DESC LIMIT 50`
+  );
 }
 
 export function buildTimeSeriesQuery(options: {
@@ -293,97 +464,179 @@ export function buildTimeSeriesQuery(options: {
   startDate: string;
   endDate: string;
   recipientRole?: string;
+  sliceDimension?: string;
+  sliceValues?: string[];
+  catalog?: SchemaCatalog;
 }): string {
-  const { metricId, startDate, endDate, recipientRole } = options;
+  const {
+    metricId,
+    startDate,
+    endDate,
+    recipientRole,
+    sliceDimension,
+    sliceValues,
+    catalog,
+  } = options;
   AlertDateSchema.parse(startDate);
   AlertDateSchema.parse(endDate);
   if (startDate > endDate) {
     throw new Error("Time-series startDate must not be after endDate");
   }
+  if (sliceDimension) {
+    validateAlertDimension(sliceDimension, catalog);
+  }
 
   const { startIso, endExclusiveIso } = bangkokDayBounds(startDate, endDate);
   const regionScope = parseRegionScope(recipientRole);
-  const customerJoin = regionScope
-    ? " JOIN customers ON orders.customer_id = customers.customer_id"
-    : "";
+  const dimJoins = resolveDimensionJoins(sliceDimension, regionScope);
   const rbacSql = regionScope ? ` AND customers.region_group = '${regionScope}'` : "";
+  const sliceInSql =
+    sliceDimension && sliceValues && sliceValues.length > 0
+      ? ` AND ${sliceDimension} IN (${sliceValues.map((v) => `'${escapeSqlLiteral(v)}'`).join(", ")})`
+      : "";
   const localOrderDate = "(orders.purchase_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date";
   const orderDateWhere =
     `orders.purchase_date >= '${startIso}' AND orders.purchase_date < '${endExclusiveIso}'`;
 
   if (metricId === "metric:return_rate") {
+    const sliceSelect = sliceDimension ? `${sliceDimension} AS slice_value, ` : "";
+    const sliceGroup = sliceDimension ? `${sliceDimension}, ` : "";
+    const sliceOrder = sliceDimension ? `${sliceDimension} ASC, ` : "";
+    const countExpr = dimJoins.needsOrderItems ? "COUNT(DISTINCT orders.order_id)" : "COUNT(*)";
+    const valueExpr = dimJoins.needsOrderItems
+      ? "(COUNT(DISTINCT CASE WHEN orders.status = 'returned' THEN orders.order_id END)::numeric / NULLIF(COUNT(DISTINCT orders.order_id), 0))"
+      : "AVG(CASE WHEN orders.status = 'returned' THEN 1.0 ELSE 0.0 END)";
     return (
-      `SELECT ${localOrderDate}::text AS date, ` +
-      `COUNT(*) AS support_count, ` +
-      `AVG(CASE WHEN orders.status = 'returned' THEN 1.0 ELSE 0.0 END) AS value ` +
-      `FROM orders${customerJoin} ` +
-      `WHERE ${orderDateWhere}${rbacSql} ` +
-      `GROUP BY ${localOrderDate} ` +
-      `ORDER BY ${localOrderDate} ASC`
+      `SELECT ${sliceSelect}${localOrderDate}::text AS date, ` +
+      `${countExpr} AS support_count, ` +
+      `${valueExpr} AS value ` +
+      `FROM orders${dimJoins.joinsSql} ` +
+      `WHERE ${orderDateWhere}${rbacSql}${sliceInSql} ` +
+      `GROUP BY ${sliceGroup}${localOrderDate} ` +
+      `ORDER BY ${sliceOrder}${localOrderDate} ASC`
     );
   }
 
   if (metricId === "metric:cancellation_rate") {
+    const sliceSelect = sliceDimension ? `${sliceDimension} AS slice_value, ` : "";
+    const sliceGroup = sliceDimension ? `${sliceDimension}, ` : "";
+    const sliceOrder = sliceDimension ? `${sliceDimension} ASC, ` : "";
+    const countExpr = dimJoins.needsOrderItems ? "COUNT(DISTINCT orders.order_id)" : "COUNT(*)";
+    const valueExpr = dimJoins.needsOrderItems
+      ? "(COUNT(DISTINCT CASE WHEN orders.status = 'canceled' THEN orders.order_id END)::numeric / NULLIF(COUNT(DISTINCT orders.order_id), 0))"
+      : "AVG(CASE WHEN orders.status = 'canceled' THEN 1.0 ELSE 0.0 END)";
     return (
-      `SELECT ${localOrderDate}::text AS date, ` +
-      `COUNT(*) AS support_count, ` +
-      `AVG(CASE WHEN orders.status = 'canceled' THEN 1.0 ELSE 0.0 END) AS value ` +
-      `FROM orders${customerJoin} ` +
-      `WHERE ${orderDateWhere}${rbacSql} ` +
-      `GROUP BY ${localOrderDate} ` +
-      `ORDER BY ${localOrderDate} ASC`
+      `SELECT ${sliceSelect}${localOrderDate}::text AS date, ` +
+      `${countExpr} AS support_count, ` +
+      `${valueExpr} AS value ` +
+      `FROM orders${dimJoins.joinsSql} ` +
+      `WHERE ${orderDateWhere}${rbacSql}${sliceInSql} ` +
+      `GROUP BY ${sliceGroup}${localOrderDate} ` +
+      `ORDER BY ${sliceOrder}${localOrderDate} ASC`
     );
   }
 
   if (metricId === "metric:review_score_avg") {
     const localReviewDate = "(reviews.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date";
-    const reviewJoins = regionScope
-      ? `JOIN orders ON reviews.order_id = orders.order_id${customerJoin} `
+    const needsOrderJoin = regionScope !== null || Boolean(sliceDimension);
+    const reviewJoins = needsOrderJoin
+      ? `JOIN orders ON reviews.order_id = orders.order_id${dimJoins.joinsSql} `
       : "";
-    const reviewOrderBound = regionScope
+    const reviewOrderBound = needsOrderJoin
       ? ` AND orders.purchase_date >= '2020-01-01T00:00:00+07:00' AND orders.purchase_date < '${endExclusiveIso}'`
       : "";
+    if (sliceDimension && dimJoins.needsOrderItems) {
+      return (
+        `WITH rev_slice AS (` +
+        `SELECT DISTINCT reviews.review_id, ${localReviewDate} AS review_date, reviews.score, ${sliceDimension} AS slice_value ` +
+        `FROM reviews ${reviewJoins}` +
+        `WHERE reviews.created_at >= '${startIso}' AND reviews.created_at < '${endExclusiveIso}'` +
+        `${reviewOrderBound}${rbacSql}${sliceInSql}` +
+        `) ` +
+        `SELECT rev_slice.slice_value, rev_slice.review_date::text AS date, ` +
+        `COUNT(*) AS support_count, AVG(rev_slice.score) AS value ` +
+        `FROM rev_slice ` +
+        `GROUP BY rev_slice.slice_value, rev_slice.review_date ` +
+        `ORDER BY rev_slice.slice_value ASC, rev_slice.review_date ASC`
+      );
+    }
+    const sliceSelect = sliceDimension ? `${sliceDimension} AS slice_value, ` : "";
+    const sliceGroup = sliceDimension ? `${sliceDimension}, ` : "";
+    const sliceOrder = sliceDimension ? `${sliceDimension} ASC, ` : "";
     return (
-      `SELECT ${localReviewDate}::text AS date, ` +
+      `SELECT ${sliceSelect}${localReviewDate}::text AS date, ` +
       `COUNT(*) AS support_count, ` +
       `AVG(reviews.score) AS value ` +
       `FROM reviews ` +
       `${reviewJoins}` +
       `WHERE reviews.created_at >= '${startIso}' AND reviews.created_at < '${endExclusiveIso}'` +
-      `${reviewOrderBound}${rbacSql} ` +
-      `GROUP BY ${localReviewDate} ` +
-      `ORDER BY ${localReviewDate} ASC`
+      `${reviewOrderBound}${rbacSql}${sliceInSql} ` +
+      `GROUP BY ${sliceGroup}${localReviewDate} ` +
+      `ORDER BY ${sliceOrder}${localReviewDate} ASC`
     );
   }
 
   if (metricId === "metric:order_count") {
+    const sliceSelect = sliceDimension ? `${sliceDimension} AS slice_value, ` : "";
+    const sliceGroup = sliceDimension ? `${sliceDimension}, ` : "";
+    const sliceOrder = sliceDimension ? `${sliceDimension} ASC, ` : "";
+    const countExpr = dimJoins.needsOrderItems ? "COUNT(DISTINCT orders.order_id)" : "COUNT(*)";
     return (
-      `SELECT ${localOrderDate}::text AS date, ` +
+      `SELECT ${sliceSelect}${localOrderDate}::text AS date, ` +
+      `${countExpr} AS support_count, ` +
+      `${countExpr} AS value ` +
+      `FROM orders${dimJoins.joinsSql} ` +
+      `WHERE ${orderDateWhere}${rbacSql}${sliceInSql} ` +
+      `GROUP BY ${sliceGroup}${localOrderDate} ` +
+      `ORDER BY ${sliceOrder}${localOrderDate} ASC`
+    );
+  }
+
+  const nonItemDimJoins = resolveDimensionJoins(
+    sliceDimension?.startsWith("order_items.") ? undefined : sliceDimension,
+    regionScope,
+  );
+  const cteSliceSelect = sliceDimension ? `, ${sliceDimension} AS slice_value` : "";
+  const cteSliceGroup = sliceDimension ? `, ${sliceDimension}` : "";
+  const outerSliceSelect = sliceDimension ? "order_agg.slice_value, " : "";
+  const outerSliceGroup = sliceDimension ? "order_agg.slice_value, " : "";
+  const outerSliceOrder = sliceDimension ? "order_agg.slice_value ASC, " : "";
+
+  if (metricId === "metric:aov") {
+    return (
+      `WITH order_agg AS (` +
+      `SELECT orders.order_id, ${localOrderDate} AS order_date${cteSliceSelect}, ` +
+      `SUM(order_items.price_vnd) AS metric_amount ` +
+      `FROM orders ` +
+      `JOIN order_items ON orders.order_id = order_items.order_id${nonItemDimJoins.joinsSql} ` +
+      `WHERE ${orderDateWhere} AND orders.status = 'delivered'${rbacSql}${sliceInSql} ` +
+      `GROUP BY orders.order_id, ${localOrderDate}${cteSliceGroup}` +
+      `) ` +
+      `SELECT ${outerSliceSelect}order_agg.order_date::text AS date, ` +
       `COUNT(*) AS support_count, ` +
-      `COUNT(*) AS value ` +
-      `FROM orders${customerJoin} ` +
-      `WHERE ${orderDateWhere}${rbacSql} ` +
-      `GROUP BY ${localOrderDate} ` +
-      `ORDER BY ${localOrderDate} ASC`
+      `COALESCE(AVG(order_agg.metric_amount), 0) AS value ` +
+      `FROM order_agg ` +
+      `GROUP BY ${outerSliceGroup}order_agg.order_date ` +
+      `ORDER BY ${outerSliceOrder}order_agg.order_date ASC`
     );
   }
 
   return (
-    `WITH order_net AS (` +
-    `SELECT orders.order_id, ${localOrderDate} AS order_date, ` +
+    `WITH order_agg AS (` +
+    `SELECT orders.order_id, ${localOrderDate} AS order_date${cteSliceSelect}, ` +
     `SUM(CASE WHEN orders.status = 'delivered' THEN order_items.price_vnd ` +
-    `WHEN orders.status = 'returned' THEN -order_items.price_vnd ELSE 0 END) AS net_amount ` +
+    `WHEN orders.status = 'returned' THEN -order_items.price_vnd ELSE 0 END) AS metric_amount ` +
     `FROM orders ` +
-    `JOIN order_items ON orders.order_id = order_items.order_id${customerJoin} ` +
-    `WHERE ${orderDateWhere} AND orders.status IN ('delivered', 'returned')${rbacSql} ` +
-    `GROUP BY orders.order_id, ${localOrderDate}` +
+    `JOIN order_items ON orders.order_id = order_items.order_id${nonItemDimJoins.joinsSql} ` +
+    `WHERE ${orderDateWhere} AND orders.status IN ('delivered', 'returned')${rbacSql}${sliceInSql} ` +
+    `GROUP BY orders.order_id, ${localOrderDate}${cteSliceGroup}` +
     `) ` +
-    `SELECT order_net.order_date::text AS date, ` +
+    `SELECT ${outerSliceSelect}order_agg.order_date::text AS date, ` +
     `COUNT(*) AS support_count, ` +
-    `COALESCE(SUM(order_net.net_amount), 0) AS value ` +
-    `FROM order_net ` +
-    `GROUP BY order_net.order_date ` +
-    `ORDER BY order_net.order_date ASC`
+    `COALESCE(SUM(order_agg.metric_amount), 0) AS value ` +
+    `FROM order_agg ` +
+    `GROUP BY ${outerSliceGroup}order_agg.order_date ` +
+    `ORDER BY ${outerSliceOrder}order_agg.order_date ASC`
   );
 }
 
@@ -429,6 +682,8 @@ export async function runAnomalyRunner(
 
   interface CandidateItem {
     subscription: Subscription;
+    sliceDimension?: string;
+    sliceValue?: string;
     series: TimeSeriesPoint[];
     current: TimeSeriesPoint;
     history: TimeSeriesPoint[];
@@ -436,9 +691,214 @@ export async function runAnomalyRunner(
     hypothesisKey: string;
   }
   const candidateItems: CandidateItem[] = [];
+  const slicedSubscriptionIds = new Set<string>();
+  const slicedSubEmitted = new Set<string>();
+
+  const pushCandidate = (
+    subscription: Subscription,
+    series: TimeSeriesPoint[],
+    sliceDimension?: string,
+    sliceValue?: string,
+  ): void => {
+    if (series.length === 0) {
+      if (!sliceDimension) {
+        sliceResults.push({
+          subscriptionId: subscription.id,
+          metricId: subscription.metricId,
+          date: targetDate,
+          isAnomaly: false,
+          severity: "none",
+          status: "insufficient_history",
+        });
+      }
+      return;
+    }
+
+    const current = series[series.length - 1]!;
+    // Do not score stale data when targetDate itself has no row yet.
+    if (current.date !== targetDate) {
+      if (!sliceDimension) {
+        sliceResults.push({
+          subscriptionId: subscription.id,
+          metricId: subscription.metricId,
+          date: targetDate,
+          isAnomaly: false,
+          severity: "none",
+          status: "skipped_insufficient_support",
+        });
+      }
+      return;
+    }
+    const history = series.slice(0, -1);
+
+    const anomaly = detectAnomaly({
+      history,
+      current,
+      metricId: subscription.metricId,
+      minSupport: subscription.minSupport,
+      absoluteThreshold: subscription.absoluteThreshold
+        ? {
+          operator: subscription.absoluteThreshold.operator,
+          value: subscription.absoluteThreshold.value,
+        }
+        : undefined,
+      calendarConfig: options.calendarConfig,
+      wowThreshold: subscription.wowThreshold,
+    });
+
+    if (anomaly.status === "skipped_insufficient_support") {
+      if (!sliceDimension) {
+        sliceResults.push({
+          subscriptionId: subscription.id,
+          metricId: subscription.metricId,
+          date: targetDate,
+          isAnomaly: false,
+          severity: "none",
+          status: "skipped_insufficient_support",
+          anomaly,
+        });
+      }
+      return;
+    }
+
+    if (anomaly.status === "insufficient_history" && !anomaly.absoluteBreached) {
+      if (!sliceDimension) {
+        sliceResults.push({
+          subscriptionId: subscription.id,
+          metricId: subscription.metricId,
+          date: targetDate,
+          isAnomaly: false,
+          severity: "none",
+          status: "insufficient_history",
+          anomaly,
+        });
+      }
+      return;
+    }
+
+    const slice =
+      sliceDimension && sliceValue
+        ? `${sliceDimension}=${sliceValue}`
+        : (subscription.primaryDimension ?? "overall");
+    const role = subscription.recipientRole ?? "all";
+    const hypothesisKey = `${subscription.metricId}|${role}|${slice}`;
+    candidateItems.push({
+      subscription,
+      sliceDimension,
+      sliceValue,
+      series,
+      current,
+      history,
+      anomaly,
+      hypothesisKey,
+    });
+  };
 
   for (const subscription of subs) {
     try {
+      const catalog = options.catalog ?? DEFAULT_ANOMALY_CATALOG;
+      if (subscription.sliceDimension && !mockSeriesProvider) {
+        const minOrders = getMinSupportCount(subscription.metricId, subscription.minSupport);
+        const activeSql = buildActiveSlicesQuery({
+          metricId: subscription.metricId,
+          targetDate,
+          sliceDimension: subscription.sliceDimension,
+          minSupport: minOrders,
+          recipientRole: subscription.recipientRole,
+          catalog,
+        });
+        const activeRes = await executeAlertQuery({
+          queryExecutor: options.queryExecutor,
+          principal: options.queryPrincipal,
+          catalog,
+          question:
+            `Find active ${subscription.sliceDimension} slices for ${subscription.metricId} ` +
+            `on ${targetDate} using the supplied SQL.`,
+          sql: activeSql,
+          candidateTables: seriesCandidateTables(
+            subscription.metricId,
+            subscription.recipientRole,
+            subscription.sliceDimension,
+          ),
+        });
+
+        const isUnslicedMockResponse =
+          activeRes.rows.length > 0 && activeRes.rows[0]!["slice_value"] === undefined;
+
+        if (!isUnslicedMockResponse) {
+          slicedSubscriptionIds.add(subscription.id);
+          const activeSliceValues = activeRes.rows
+            .map((row) => row["slice_value"])
+            .filter((v): v is string | number => v !== null && v !== undefined)
+            .map((v) => String(v));
+
+          if (activeSliceValues.length === 0) {
+            sliceResults.push({
+              subscriptionId: subscription.id,
+              metricId: subscription.metricId,
+              date: targetDate,
+              isAnomaly: false,
+              severity: "none",
+              status: "skipped_insufficient_support",
+            });
+            slicedSubEmitted.add(subscription.id);
+            continue;
+          }
+
+          const startDate = subtractDays(targetDate, 63);
+          const seriesBySlice = new Map<string, TimeSeriesPoint[]>();
+          for (let offset = 0; offset < activeSliceValues.length; offset += MAX_SLICES_PER_QUERY) {
+            const batch = activeSliceValues.slice(offset, offset + MAX_SLICES_PER_QUERY);
+            const batchSql = buildTimeSeriesQuery({
+              metricId: subscription.metricId,
+              startDate,
+              endDate: targetDate,
+              recipientRole: subscription.recipientRole,
+              sliceDimension: subscription.sliceDimension,
+              sliceValues: batch,
+              catalog,
+            });
+            const batchRes = await executeAlertQuery({
+              queryExecutor: options.queryExecutor,
+              principal: options.queryPrincipal,
+              catalog,
+              question:
+                `Query ${subscription.metricId} daily time series by ${subscription.sliceDimension} ` +
+                `from ${startDate} through ${targetDate} using the supplied SQL.`,
+              sql: batchSql,
+              candidateTables: seriesCandidateTables(
+                subscription.metricId,
+                subscription.recipientRole,
+                subscription.sliceDimension,
+              ),
+            });
+
+            for (const row of batchRes.rows) {
+              const rawSlice = row["slice_value"];
+              if (rawSlice === null || rawSlice === undefined) continue;
+              const sliceKey = String(rawSlice);
+              const pt: TimeSeriesPoint = {
+                date: String(row.date),
+                value: Number(row.value ?? 0),
+                supportCount:
+                  row.support_count !== undefined ? Number(row.support_count) : undefined,
+              };
+              const list = seriesBySlice.get(sliceKey);
+              if (list) list.push(pt);
+              else seriesBySlice.set(sliceKey, [pt]);
+            }
+          }
+
+          for (const sliceValue of activeSliceValues) {
+            const sliceSeries = (seriesBySlice.get(sliceValue) ?? []).sort((a, b) =>
+              a.date.localeCompare(b.date),
+            );
+            pushCandidate(subscription, sliceSeries, subscription.sliceDimension, sliceValue);
+          }
+          continue;
+        }
+      }
+
       let series: TimeSeriesPoint[];
 
       if (mockSeriesProvider) {
@@ -450,9 +910,9 @@ export async function runAnomalyRunner(
           startDate,
           endDate: targetDate,
           recipientRole: subscription.recipientRole,
+          catalog,
         });
 
-        const catalog = options.catalog ?? DEFAULT_ANOMALY_CATALOG;
         const queryRes = await executeAlertQuery({
           queryExecutor: options.queryExecutor,
           principal: options.queryPrincipal,
@@ -475,85 +935,7 @@ export async function runAnomalyRunner(
         }));
       }
 
-      if (series.length === 0) {
-        sliceResults.push({
-          subscriptionId: subscription.id,
-          metricId: subscription.metricId,
-          date: targetDate,
-          isAnomaly: false,
-          severity: "none",
-          status: "insufficient_history",
-        });
-        continue;
-      }
-
-      const current = series[series.length - 1]!;
-      // Do not score stale data when targetDate itself has no row yet.
-      if (current.date !== targetDate) {
-        sliceResults.push({
-          subscriptionId: subscription.id,
-          metricId: subscription.metricId,
-          date: targetDate,
-          isAnomaly: false,
-          severity: "none",
-          status: "skipped_insufficient_support",
-        });
-        continue;
-      }
-      const history = series.slice(0, -1);
-
-      const anomaly = detectAnomaly({
-        history,
-        current,
-        metricId: subscription.metricId,
-        minSupport: subscription.minSupport,
-        absoluteThreshold: subscription.absoluteThreshold
-          ? {
-            operator: subscription.absoluteThreshold.operator,
-            value: subscription.absoluteThreshold.value,
-          }
-          : undefined,
-        calendarConfig: options.calendarConfig,
-        wowThreshold: subscription.wowThreshold,
-      });
-
-      if (anomaly.status === "skipped_insufficient_support") {
-        sliceResults.push({
-          subscriptionId: subscription.id,
-          metricId: subscription.metricId,
-          date: targetDate,
-          isAnomaly: false,
-          severity: "none",
-          status: "skipped_insufficient_support",
-          anomaly,
-        });
-        continue;
-      }
-
-      if (anomaly.status === "insufficient_history" && !anomaly.absoluteBreached) {
-        sliceResults.push({
-          subscriptionId: subscription.id,
-          metricId: subscription.metricId,
-          date: targetDate,
-          isAnomaly: false,
-          severity: "none",
-          status: "insufficient_history",
-          anomaly,
-        });
-        continue;
-      }
-
-      const slice = subscription.primaryDimension ?? "overall";
-      const role = subscription.recipientRole ?? "all";
-      const hypothesisKey = `${subscription.metricId}|${role}|${slice}`;
-      candidateItems.push({
-        subscription,
-        series,
-        current,
-        history,
-        anomaly,
-        hypothesisKey,
-      });
+      pushCandidate(subscription, series);
     } catch (err) {
       // Isolate failures per subscription so one bad slice does not abort the batch.
       const errorMsg = err instanceof Error ? err.message : String(err);
@@ -570,26 +952,15 @@ export async function runAnomalyRunner(
         status: "failed",
         error: errorMsg,
       });
+      slicedSubEmitted.add(subscription.id);
       logger?.(`Subscription ${subscription.id} failed in Phase 1, continuing other slices`, {
         error: errorMsg,
       });
     }
   }
 
-  const hypothesisGroups = new Map<string, CandidateItem[]>();
-  for (const c of candidateItems) {
-    const list = hypothesisGroups.get(c.hypothesisKey) ?? [];
-    list.push(c);
-    hypothesisGroups.set(c.hypothesisKey, list);
-  }
-
-  const uniqueHypothesisEntries = Array.from(hypothesisGroups.entries());
-  const m = Math.max(1, uniqueHypothesisEntries.length);
   const q = 0.05;
-  const bRequired = Math.max(500, Math.ceil(m / q) * 2);
-
   const pool = options.poolingResiduals ?? [];
-  const hasEmpiricalPool = pool.length >= bRequired;
 
   const candidateFdrSignificant = new Map<CandidateItem, boolean>();
   const candidateHeuristicAlert = new Map<CandidateItem, boolean>();
@@ -612,29 +983,49 @@ export async function runAnomalyRunner(
     );
   };
 
-  if (hasEmpiricalPool) {
-    const hypothesisPValues = uniqueHypothesisEntries.map(([, group]) => {
-      const rep = group[0]!;
-      return calculateEmpiricalPValue(rep.anomaly.zScore, pool);
-    });
+  const runFdrForCandidates = (
+    items: CandidateItem[],
+    useByFallback: boolean,
+  ): void => {
+    if (items.length === 0) return;
 
-    const rejections = calculateFdrSignificance({
-      pValues: hypothesisPValues,
-      q,
-      useByFallback: options.byFallback,
-    });
+    const hypothesisGroups = new Map<string, CandidateItem[]>();
+    for (const c of items) {
+      const list = hypothesisGroups.get(c.hypothesisKey) ?? [];
+      list.push(c);
+      hypothesisGroups.set(c.hypothesisKey, list);
+    }
 
-    uniqueHypothesisEntries.forEach(([, group], idx) => {
-      const isRejected = rejections[idx] ?? false;
-      const p = hypothesisPValues[idx] ?? 1.0;
-      for (const c of group) {
-        candidateFdrSignificant.set(c, isRejected);
-        candidateHeuristicAlert.set(c, false);
-        candidateUncalibrated.set(c, false);
-        candidatePValues.set(c, p);
-      }
-    });
-  } else {
+    const uniqueHypothesisEntries = Array.from(hypothesisGroups.entries());
+    const m = Math.max(1, uniqueHypothesisEntries.length);
+    const bRequired = Math.max(500, Math.ceil(m / q) * 2);
+    const hasEmpiricalPool = pool.length >= bRequired;
+
+    if (hasEmpiricalPool) {
+      const hypothesisPValues = uniqueHypothesisEntries.map(([, group]) => {
+        const rep = group[0]!;
+        return calculateEmpiricalPValue(rep.anomaly.zScore, pool);
+      });
+
+      const rejections = calculateFdrSignificance({
+        pValues: hypothesisPValues,
+        q,
+        useByFallback,
+      });
+
+      uniqueHypothesisEntries.forEach(([, group], idx) => {
+        const isRejected = rejections[idx] ?? false;
+        const p = hypothesisPValues[idx] ?? 1.0;
+        for (const c of group) {
+          candidateFdrSignificant.set(c, isRejected);
+          candidateHeuristicAlert.set(c, false);
+          candidateUncalibrated.set(c, false);
+          candidatePValues.set(c, p);
+        }
+      });
+      return;
+    }
+
     const fdrEntries: Array<{ group: CandidateItem[]; pValue: number }> = [];
     for (const [, group] of uniqueHypothesisEntries) {
       const rep = group[0]!;
@@ -658,7 +1049,7 @@ export async function runAnomalyRunner(
       const rejections = calculateFdrSignificance({
         pValues: fdrEntries.map((entry) => entry.pValue),
         q,
-        useByFallback: options.byFallback,
+        useByFallback,
       });
       fdrEntries.forEach((entry, idx) => {
         const isRejected = rejections[idx] ?? false;
@@ -670,7 +1061,12 @@ export async function runAnomalyRunner(
         }
       });
     }
-  }
+  };
+
+  const nationalCandidates = candidateItems.filter((c) => !c.sliceDimension);
+  const slicedCandidates = candidateItems.filter((c) => Boolean(c.sliceDimension));
+  runFdrForCandidates(nationalCandidates, options.byFallback ?? false);
+  runFdrForCandidates(slicedCandidates, options.byFallback ?? true);
 
   for (const c of candidateItems) {
     try {
@@ -711,19 +1107,21 @@ export async function runAnomalyRunner(
       }
 
       if (finalSeverity === "none") {
-        sliceResults.push({
-          subscriptionId: c.subscription.id,
-          metricId: c.subscription.metricId,
-          date: targetDate,
-          isAnomaly: false,
-          severity: "none",
-          status: c.anomaly.status,
-          anomaly: c.anomaly,
-          isFdrSignificant: isFdr,
-          isHeuristicAlert: isHeuristic,
-          isUncalibrated,
-          pValue: candidatePValues.get(c),
-        });
+        if (!c.sliceDimension) {
+          sliceResults.push({
+            subscriptionId: c.subscription.id,
+            metricId: c.subscription.metricId,
+            date: targetDate,
+            isAnomaly: false,
+            severity: "none",
+            status: c.anomaly.status,
+            anomaly: c.anomaly,
+            isFdrSignificant: isFdr,
+            isHeuristicAlert: isHeuristic,
+            isUncalibrated,
+            pValue: candidatePValues.get(c),
+          });
+        }
         continue;
       }
 
@@ -737,12 +1135,16 @@ export async function runAnomalyRunner(
 
       const drillDown = await runDrillDownAnalysis({
         subscription: c.subscription,
-        dimensionKey: c.current.date,
+        dimensionKey: c.sliceValue ? `${c.current.date}|${c.sliceValue}` : c.current.date,
         date: targetDate,
         anomaly: updatedAnomaly,
         queryExecutor: options.queryExecutor,
         queryPrincipal: options.queryPrincipal,
         recipientRole: c.subscription.recipientRole,
+        sliceFilter:
+          c.sliceDimension && c.sliceValue
+            ? { dimension: c.sliceDimension, value: c.sliceValue }
+            : undefined,
         catalog: options.catalog,
         model: options.model,
       });
@@ -761,9 +1163,11 @@ export async function runAnomalyRunner(
         alertsBlocked++;
       }
 
+      slicedSubEmitted.add(c.subscription.id);
       sliceResults.push({
         subscriptionId: c.subscription.id,
         metricId: c.subscription.metricId,
+        sliceValue: c.sliceValue,
         date: targetDate,
         isAnomaly: true,
         severity: finalSeverity,
@@ -784,9 +1188,11 @@ export async function runAnomalyRunner(
         subscriptionId: c.subscription.id,
         error: errorMsg,
       });
+      slicedSubEmitted.add(c.subscription.id);
       sliceResults.push({
         subscriptionId: c.subscription.id,
         metricId: c.subscription.metricId,
+        sliceValue: c.sliceValue,
         date: targetDate,
         isAnomaly: false,
         severity: "none",
@@ -795,6 +1201,19 @@ export async function runAnomalyRunner(
       });
       logger?.(`Subscription ${c.subscription.id} failed in Phase 3, continuing other slices`, {
         error: errorMsg,
+      });
+    }
+  }
+
+  for (const sub of subs) {
+    if (slicedSubscriptionIds.has(sub.id) && !slicedSubEmitted.has(sub.id)) {
+      sliceResults.push({
+        subscriptionId: sub.id,
+        metricId: sub.metricId,
+        date: targetDate,
+        isAnomaly: false,
+        severity: "none",
+        status: "ok",
       });
     }
   }
@@ -826,7 +1245,7 @@ export async function runAnomalyRunner(
     date: targetDate,
     manual,
     totalSubscriptions: subs.length,
-    evaluatedSubscriptions: sliceResults.length,
+    evaluatedSubscriptions: new Set(sliceResults.map((s) => s.subscriptionId)).size,
     anomaliesDetected,
     alertsSent,
     alertsQueued,

@@ -41,6 +41,9 @@ function preprocessSubscription(val: unknown): unknown {
   if ("primary_dimension" in obj && !("primaryDimension" in obj)) {
     out.primaryDimension = obj.primary_dimension;
   }
+  if ("slice_dimension" in obj && !("sliceDimension" in obj)) {
+    out.sliceDimension = obj.slice_dimension;
+  }
   if ("suggested_secondary_dimensions" in obj && !("suggestedSecondaryDimensions" in obj)) {
     out.suggestedSecondaryDimensions = obj.suggested_secondary_dimensions;
   }
@@ -69,6 +72,7 @@ export const RawSubscriptionSchema = z.object({
   id: z.string().min(1),
   metricId: z.string().min(1),
   primaryDimension: z.string().min(1),
+  sliceDimension: z.string().min(1).optional(),
   suggestedSecondaryDimensions: z.array(z.string()).default([]),
   recipientId: z.string().min(1),
   recipientRole: z.string().min(1),
