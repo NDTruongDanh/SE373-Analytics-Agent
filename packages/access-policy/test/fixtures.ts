@@ -47,10 +47,12 @@ export const fixtureCatalog: SchemaCatalog = {
       name: "orders",
       columns: cols([
         ["id", "integer", false],
+        ["order_id", "integer", false],
         ["customer_id", "integer", true],
         ["total", "numeric", true],
         ["status", "text", true],
         ["created_at", "timestamp", true],
+        ["purchase_date", "timestamp", true],
       ]),
     },
     {
@@ -61,6 +63,7 @@ export const fixtureCatalog: SchemaCatalog = {
         ["product_id", "integer", true],
         ["qty", "integer", true],
         ["price", "numeric", true],
+        ["price_vnd", "numeric", true],
       ]),
     },
     {
@@ -77,6 +80,7 @@ export const fixtureCatalog: SchemaCatalog = {
       columns: cols([
         ["id", "integer", false],
         ["name", "text", true],
+        ["name_vi", "text", true],
       ]),
     },
     {

@@ -541,6 +541,111 @@ describe("sqlGuard malicious matrix", () => {
   });
 });
 
+describe("sqlGuard CTE output columns (unqualified refs)", () => {
+  beforeAll(async () => {
+    await warmupSqlGuard();
+  });
+
+  it("C1 accepts the minimal CTE-output repro", async () => {
+    const result = await sqlGuard(
+      "WITH a AS (SELECT o.order_id, oi.price_vnd AS v FROM public.order_items oi JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2026-09-01') SELECT SUM(v) FROM a",
+      fixtureCatalog,
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.tables).toEqual(["order_items", "orders"]);
+      expect(result.columns).not.toContain("v");
+    }
+  });
+
+  it("C2 accepts the chained-CTE revenue query", async () => {
+    const result = await sqlGuard(
+      "WITH cat_rev AS (SELECT cat.name_vi AS category, SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) JOIN public.products p USING (product_id) JOIN public.categories cat USING (category_id) WHERE o.purchase_date >= '2026-09-01'::date AND o.purchase_date < '2026-10-01'::date AND o.status IN ('delivered','returned') GROUP BY cat.name_vi), total_rev AS (SELECT SUM(net_revenue_vnd) AS total_vnd FROM cat_rev) SELECT cr.category, cr.net_revenue_vnd, ROUND(100.0 * cr.net_revenue_vnd / tr.total_vnd, 2) AS revenue_pct FROM cat_rev cr CROSS JOIN total_rev tr ORDER BY cr.net_revenue_vnd DESC LIMIT 5",
+      fixtureCatalog,
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.tables).toEqual([
+        "categories",
+        "order_items",
+        "orders",
+        "products",
+      ]);
+      expect(result.columns).not.toContain("net_revenue_vnd");
+      expect(result.columns).not.toContain("total_vnd");
+    }
+  });
+
+  it("C3 accepts ORDER BY over an unqualified CTE alias", async () => {
+    const result = await sqlGuard(
+      "WITH a AS (SELECT o.id AS x FROM orders o) SELECT x FROM a ORDER BY x",
+      fixtureCatalog,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it("C4 accepts an explicit CTE column list", async () => {
+    const result = await sqlGuard(
+      "WITH a(p, q) AS (SELECT o.id, o.total FROM orders o) SELECT p, q FROM a",
+      fixtureCatalog,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it("C5 accepts an unqualified derived FROM-subquery output", async () => {
+    const result = await sqlGuard(
+      "SELECT s FROM (SELECT sum(total) AS s FROM orders) sub",
+      fixtureCatalog,
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it("C6 rejects an unqualified unknown column with a CTE in scope", async () => {
+    const result = await sqlGuard(
+      "WITH a AS (SELECT o.id AS x FROM orders o) SELECT nope FROM a",
+      fixtureCatalog,
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("UNKNOWN_TABLE");
+    }
+  });
+
+  it("C7 rejects DML inside a CTE that projects an output alias", async () => {
+    const result = await sqlGuard(
+      "WITH a AS (DELETE FROM orders RETURNING id AS v) SELECT v FROM a",
+      fixtureCatalog,
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
+    }
+  });
+
+  it("C8 still accepts a CTE over a sensitive column at guard level", async () => {
+    const result = await sqlGuard(
+      "WITH c AS (SELECT phone, name FROM customers) SELECT phone FROM c",
+      fixtureCatalog,
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.tables).toEqual(["customers"]);
+      expect(result.columns).toContain("phone");
+    }
+  });
+
+  it("C9 rejects pg_sleep inside a CTE", async () => {
+    const result = await sqlGuard(
+      "WITH a AS (SELECT pg_sleep(1) AS v) SELECT v FROM a",
+      fixtureCatalog,
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("FORBIDDEN_FUNCTION");
+    }
+  });
+});
+
 describe("sqlGuard error shapes", () => {
   beforeAll(async () => {
     await warmupSqlGuard();
