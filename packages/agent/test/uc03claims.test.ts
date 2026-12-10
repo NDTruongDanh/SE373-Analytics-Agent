@@ -42,8 +42,78 @@ describe("UC-03 claim number extraction", () => {
   it("does not split hyphenated and slashed dates into numbers", () => {
     expect(extractClaimNumbers("in 2026-09 revenue grew")).toEqual([]);
     expect(extractClaimNumbers("từ ngày 05/09/2026")).toEqual([]);
-    // A bare year still extracts (grounded later as a label number).
-    expect(extractClaimNumbers("Revenue in 2026 was high")).toHaveLength(1);
+    expect(extractClaimNumbers("Revenue in 2026 was high")).toEqual([]);
+  });
+});
+
+describe("UC-03 Vietnamese period labels are not numeric claims", () => {
+  it("excludes month/year and month-name/year spans", () => {
+    expect(extractClaimNumbers("doanh thu tháng 9/2026 tăng")).toEqual([]);
+    expect(extractClaimNumbers("doanh thu 09/2026 tăng")).toEqual([]);
+    expect(extractClaimNumbers("doanh thu T9/2026 tăng")).toEqual([]);
+    expect(extractClaimNumbers("doanh thu tháng 9 năm 2026 tăng")).toEqual([]);
+    expect(extractClaimNumbers("doanh thu tháng 9 tăng")).toEqual([]);
+    expect(extractClaimNumbers("doanh thu năm 2026 tăng")).toEqual([]);
+    expect(extractClaimNumbers("doanh thu trong 2026 tăng")).toEqual([]);
+  });
+
+  it("excludes quarter spans with and without year", () => {
+    expect(extractClaimNumbers("doanh thu quý 3/2026 tăng")).toEqual([]);
+    expect(extractClaimNumbers("doanh thu Q3/2026 tăng")).toEqual([]);
+    expect(extractClaimNumbers("doanh thu Q3 2026 tăng")).toEqual([]);
+    expect(extractClaimNumbers("doanh thu quý 3 năm 2026 tăng")).toEqual([]);
+    expect(extractClaimNumbers("doanh thu quý 3 tăng")).toEqual([]);
+  });
+
+  it("strips period labels from the regression sentences, keeping metric values", () => {
+    const lazada = extractClaimNumbers(
+      "Lazada dẫn đầu doanh thu thuần tháng 9/2026 với 1,981,547,000 VND.",
+    );
+    expect(lazada.map((n) => n.bare)).toEqual([1981547000]);
+    const quarter = extractClaimNumbers("Doanh thu quý 3/2026 đạt 8,56 tỷ.");
+    expect(quarter).toHaveLength(1);
+    expect(quarter[0].bare).toBeCloseTo(8.56, 10);
+    expect(quarter[0].scaled).toBeCloseTo(8.56e9, 4);
+    expect(extractClaimNumbers("ngày 30/09/2026")).toEqual([]);
+  });
+
+  it("still extracts genuine counts, percents, points, and scaled units", () => {
+    expect(extractClaimNumbers("có 2026 đơn hàng").map((n) => n.bare)).toEqual([2026]);
+    expect(extractClaimNumbers("có 2026 VND").map((n) => n.bare)).toEqual([2026]);
+    expect(extractClaimNumbers("có 2.026 tỷ").map((n) => n.bare)).toEqual([2026]);
+    expect(extractClaimNumbers("bán 15497 đơn").map((n) => n.bare)).toEqual([15497]);
+    const pct = extractClaimNumbers("giảm 14,3%");
+    expect(pct).toHaveLength(1);
+    expect(pct[0].bare).toBeCloseTo(14.3, 10);
+    expect(pct[0].isPercent).toBe(true);
+    const ty = extractClaimNumbers("đạt 8,56 tỷ");
+    expect(ty).toHaveLength(1);
+    expect(ty[0].scaled).toBeCloseTo(8.56e9, 4);
+    const pp = extractClaimNumbers("tăng 3,2 điểm %");
+    expect(pp).toHaveLength(1);
+    expect(pp[0].isPercentagePoint).toBe(true);
+    expect(pp[0].bare).toBeCloseTo(3.2, 10);
+  });
+
+  it("verifies the Lazada September claim against channel x revenue rows", () => {
+    const buffer: ClaimBuffer = {
+      columns: ["channel_name", "net_revenue_vnd"],
+      rows: [
+        { channel_name: "Lazada", net_revenue_vnd: "1981547000" },
+        { channel_name: "Shopee", net_revenue_vnd: "1750220000" },
+      ],
+    };
+    const out = verifyNumericClaims(
+      [
+        {
+          claim: "Lazada dẫn đầu doanh thu thuần tháng 9/2026 với 1,981,547,000 VND.",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Lazada", value: 1981547000 }],
+        },
+      ],
+      buffer,
+    );
+    expect(out.stripped).toEqual([]);
+    expect(out.verified).toHaveLength(1);
   });
 });
 
