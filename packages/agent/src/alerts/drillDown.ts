@@ -85,10 +85,20 @@ function magnitudeScale(unit: string | undefined): number {
   return 1;
 }
 
+interface ExtractedNumber {
+  value: number;
+  scaled: boolean;
+}
+
+interface ScaledEvidence {
+  raw: number;
+  candidate: number;
+}
+
 function extractDatesAndNumbers(
   text: string,
   inferDirectionFromProse: boolean,
-): { dates: string[]; numbers: number[] } {
+): { dates: string[]; numbers: ExtractedNumber[] } {
   const dates: string[] = [];
   // Keep ISO dates as standalone date tokens so YYYY/MM/DD digits cannot pass as numeric evidence.
   const stripped = text.replace(ISO_DATE_RE, (m) => {
@@ -96,7 +106,7 @@ function extractDatesAndNumbers(
     return " ".repeat(m.length);
   });
 
-  const numbers: number[] = [];
+  const numbers: ExtractedNumber[] = [];
   const numRe =
     /(?<![\d.,])([+-]?\d(?:[\d.,]*\d)?)(%?)(?:\s*(nghìn|ngàn|triệu|tỷ|tỉ)(?![\p{L}\d]))?/giu;
   let match: RegExpExecArray | null;
@@ -117,33 +127,39 @@ function extractDatesAndNumbers(
         value = Math.abs(value);
       }
     }
-    numbers.push(value);
+    numbers.push({ value, scaled: scale > 1 });
   }
   return { dates, numbers };
 }
 
 function collectAllowedEvidence(sources: unknown[]): {
   dates: Set<string>;
-  numbers: number[];
+  exactNumbers: number[];
+  scaledNumbers: ScaledEvidence[];
 } {
   const dates = new Set<string>();
-  const numbers: number[] = [];
+  const exactNumbers: number[] = [];
+  const scaledNumbers: ScaledEvidence[] = [];
   const pushVal = (n: number): void => {
     if (!Number.isFinite(n)) return;
-    numbers.push(n, Number(n.toFixed(1)), Number(n.toFixed(2)), Math.round(n));
+    exactNumbers.push(n, Number(n.toFixed(1)), Number(n.toFixed(2)), Math.round(n));
     if (Math.abs(n) > 0 && Math.abs(n) <= 1) {
       const pct = n * 100;
-      numbers.push(pct, Number(pct.toFixed(1)), Number(pct.toFixed(2)), Math.round(pct));
+      exactNumbers.push(pct, Number(pct.toFixed(1)), Number(pct.toFixed(2)), Math.round(pct));
     }
     if (Math.abs(n) >= 1_000) {
       for (const scale of [1e3, 1e6, 1e9]) {
         if (Math.abs(n) >= scale * 0.1) {
           const scaled = n / scale;
-          numbers.push(
-            Math.round(scaled) * scale,
-            Number(scaled.toFixed(1)) * scale,
-            Number(scaled.toFixed(2)) * scale,
-          );
+          for (const digits of [1, 2]) {
+            const candidate = Number(scaled.toFixed(digits)) * scale;
+            if (
+              Math.abs(candidate - n) <= 0.01 * Math.max(1, Math.abs(n)) &&
+              (n === 0 || Math.sign(candidate) === Math.sign(n))
+            ) {
+              scaledNumbers.push({ raw: n, candidate });
+            }
+          }
         }
       }
     }
@@ -154,7 +170,7 @@ function collectAllowedEvidence(sources: unknown[]): {
     } else if (typeof node === "string") {
       const extracted = extractDatesAndNumbers(node, false);
       for (const d of extracted.dates) dates.add(d);
-      for (const n of extracted.numbers) pushVal(n);
+      for (const entry of extracted.numbers) pushVal(entry.value);
     } else if (Array.isArray(node)) {
       for (const item of node) visit(item);
     } else if (node !== null && typeof node === "object") {
@@ -162,7 +178,7 @@ function collectAllowedEvidence(sources: unknown[]): {
     }
   };
   for (const src of sources) visit(src);
-  return { dates, numbers };
+  return { dates, exactNumbers, scaledNumbers };
 }
 
 export function isNarrativeNumericallyGrounded(
@@ -174,9 +190,16 @@ export function isNarrativeNumericallyGrounded(
   const allowed = collectAllowedEvidence(evidenceSources);
   return (
     claimed.dates.every((d) => allowed.dates.has(d)) &&
-    claimed.numbers.every((c) =>
-      allowed.numbers.some((a) => Math.abs(c - a) <= 1e-6 * Math.max(1, Math.abs(a))),
-    )
+    claimed.numbers.every((c) => {
+      if (!c.scaled) {
+        return allowed.exactNumbers.some((a) => Math.abs(c.value - a) <= 1e-6);
+      }
+      return allowed.scaledNumbers.some(
+        ({ raw, candidate }) =>
+          Math.abs(c.value - raw) <= 0.01 * Math.max(1, Math.abs(raw)) &&
+          Math.abs(c.value - candidate) <= 1e-6 * Math.max(1, Math.abs(candidate)),
+      );
+    })
   );
 }
 

@@ -562,6 +562,59 @@ describe("1–2 Dim Drill-Down Analyzer (UC-10 §5, F10.3)", () => {
       ).toBe(false);
     });
 
+    it("enforces <= 1% rounding error on scaled values and 1e-6 on exact cell values", () => {
+      const smallAndMidEvidence = ["2026-09-25", 18_500_000, 150_000, 39_827_000];
+
+      expect(
+        isNarrativeNumericallyGrounded(
+          "Ngày 2026-09-25, doanh thu đạt 18,5 triệu và 39,83 triệu (39,8 triệu), phần phụ 0,15 triệu (150 nghìn).",
+          smallAndMidEvidence,
+        ),
+      ).toBe(true);
+
+      expect(
+        isNarrativeNumericallyGrounded(
+          "Ngày 2026-09-25, doanh thu đạt 19 triệu.",
+          smallAndMidEvidence,
+        ),
+      ).toBe(false);
+
+      expect(
+        isNarrativeNumericallyGrounded(
+          "Ngày 2026-09-25, doanh thu đạt 40 triệu.",
+          smallAndMidEvidence,
+        ),
+      ).toBe(false);
+
+      expect(
+        isNarrativeNumericallyGrounded(
+          "Ngày 2026-09-25, doanh thu đạt 18.600.000.",
+          smallAndMidEvidence,
+        ),
+      ).toBe(false);
+
+      expect(
+        isNarrativeNumericallyGrounded(
+          "Ngày 2026-09-25, doanh thu đạt 0 triệu.",
+          smallAndMidEvidence,
+        ),
+      ).toBe(false);
+
+      expect(
+        isNarrativeNumericallyGrounded(
+          "Ngày 2026-09-25, doanh thu đạt 0.",
+          smallAndMidEvidence,
+        ),
+      ).toBe(false);
+
+      expect(
+        isNarrativeNumericallyGrounded(
+          "Ngày 2026-09-25, doanh thu đạt 0,2 triệu.",
+          smallAndMidEvidence,
+        ),
+      ).toBe(false);
+    });
+
     it("encloses DB-derived drilldownSegment strictly inside <untrusted_data>", async () => {
       let capturedUserContent = "";
       const fakeModel = {
