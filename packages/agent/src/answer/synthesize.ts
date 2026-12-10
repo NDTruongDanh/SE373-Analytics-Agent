@@ -41,6 +41,7 @@ import type {
   RootRuntime,
   SynthesizeFn,
 } from "../state.js";
+import { cappedLimit } from "../subgraphs/uc03/limitCap.js";
 
 export const ANSWER_PREVIEW_ROWS = 5;
 
@@ -110,6 +111,10 @@ function formatCellValue(value: unknown, column?: string): string {
 
 function previewCaveat(state: AgentState, shown: number): string {
   if (shown === 0) return "";
+  const cap = cappedLimit(state.sql, state.rowCount);
+  if (cap !== null) {
+    return `Đang hiển thị ${shown} trong ${cap} dòng đầu theo giới hạn LIMIT ${cap} của truy vấn; có thể còn dữ liệu khác.`;
+  }
   if (state.resultTruncated || state.rowCount === null) {
     return `Đây là ${shown} dòng xem trước; tổng số dòng ngoài phần này chưa xác định.`;
   }
@@ -152,9 +157,12 @@ function formatPreviewSummary(state: AgentState): string {
       .map((key) => `${labelMap[key] ?? displayColumnLabel(key)}: ${formatCellValue(row[key], key)}`)
       .join(", ")}`;
   });
-  const intro = state.rowCount !== null && !state.resultTruncated
-    ? `Tìm thấy ${state.rowCount} dòng kết quả:`
-    : "Kết quả xem trước:";
+  const cap = cappedLimit(state.sql, state.rowCount);
+  const intro = cap !== null
+    ? `Tìm thấy ${cap} dòng đầu theo giới hạn LIMIT ${cap} của truy vấn; có thể còn dữ liệu khác:`
+    : state.rowCount !== null && !state.resultTruncated
+      ? `Tìm thấy ${state.rowCount} dòng kết quả:`
+      : "Kết quả xem trước:";
   return [intro, `${formattedRows.join("; ")}.`, previewCaveat(state, shown.length)]
     .filter(Boolean)
     .join(" ");

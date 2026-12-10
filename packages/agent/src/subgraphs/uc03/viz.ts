@@ -55,6 +55,7 @@ import {
   type StrippedClaim,
 } from "../../validators/claimValidator.js";
 import { serializeOpenuiLang } from "./serialize.js";
+import { cappedLimit, limitCapCaveat } from "./limitCap.js";
 import { buildSpecForChart } from "./specBuilders.js";
 import {
   VizDraftValidationError,
@@ -262,7 +263,7 @@ function resolveModel(
 }
 
 function hasTruncationCaveat(caveats: readonly string[]): boolean {
-  return caveats.some((c) => /(truncat|bị cắt|partial result)/i.test(c));
+  return caveats.some((c) => /(truncat|bị cắt|partial result|giới hạn LIMIT|only the first \d+ rows per)/i.test(c));
 }
 
 function tableFallbackReport(
@@ -390,6 +391,12 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
         transient?.truncated ??
         state.resultTruncated,
     );
+    const limitCap = cappedLimit(state.sql, state.rowCount);
+    const limitCapCaveats =
+      state.status === "ok" && limitCap !== null
+        ? [limitCapCaveat(limitCap, true)]
+        : [];
+    const effectiveTruncated = truncated || limitCapCaveats.length > 0;
 
     const selection = selectChartType(buffer, state.status);
     rt.emit({
@@ -399,7 +406,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
       payload: {
         chartType: selection.chartType,
         columns: buffer.columns,
-        truncated,
+        truncated: effectiveTruncated,
       },
     });
 
@@ -409,9 +416,10 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
     const baseCaveats = [
       ...(state.status === "no_data"
         ? ["Không tìm thấy dòng dữ liệu phù hợp với điều kiện đã hỏi; không vẽ biểu đồ."]
-        : truncated
+        : effectiveTruncated && limitCapCaveats.length === 0
           ? [TRUNCATION_CAVEAT]
           : []),
+      ...limitCapCaveats,
       ...stateCaveats,
     ];
 
@@ -468,7 +476,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
           chartReasonHint: selection.reason,
           columns: buffer.columns.length > 0 ? buffer.columns : state.columns,
           preview: previewRows,
-          truncated,
+          truncated: effectiveTruncated,
         };
         const promptText = buildInsightPrompt(promptInput);
         let rateLimitedFallback = false;
@@ -504,7 +512,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
           let activeDraft = outcome.draft;
           let checked = verifyNumericClaims(activeDraft.insights, buffer, {
             eventIds,
-            truncated,
+            truncated: effectiveTruncated,
           });
 
           if (checked.stripped.length > 0) {
@@ -538,7 +546,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
               activeDraft = regen.draft;
               checked = verifyNumericClaims(activeDraft.insights, buffer, {
                 eventIds,
-                truncated,
+                truncated: effectiveTruncated,
               });
               rt.emit({
                 node: UC03_VIZ_NODE,
