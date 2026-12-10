@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { MemorySaver, START, END, StateGraph } from "@langchain/langgraph";
 import type { AnalysisPlan, PlanStep } from "@shared/contracts";
+import { AgentStateSchema, type AgentState, type RootRuntime } from "../src/state.js";
+import { RCA_ROUTE } from "../src/constants.js";
+import { makeThreadId, resumeDecision } from "../src/hitl.js";
 import {
+  buildPeriodSqlBounds,
   createPlan,
+  createRcaRuntime,
   executeAnalysis,
+  extractExplicitScopeMentions,
   getDisjointLeafNodes,
   parseRcaIntent,
   synthesizeReport,
+  verifySqlDateFilter,
   verifyWaterfallAttribution,
   validateBaseline,
   validateRcaPlanEdit,
@@ -289,5 +297,320 @@ describe("RCA verification regressions", () => {
     expect(answer.finalReportMarkdown).toContain("Phân tích chưa đầy đủ");
     expect(answer.finalReportMarkdown).toContain("các nhánh ứng viên hiện tại chưa đủ");
     expect(answer.finalReportMarkdown).not.toContain("Tất cả các nhánh ứng viên");
+  });
+
+  it("normalizes UTC ISO period bounds to +07:00 so verifySqlDateFilter accepts generated SQL", async () => {
+    const period = { start: "2026-08-01T00:00:00Z", end: "2026-08-31T23:59:59Z" };
+    const bounds = buildPeriodSqlBounds(period, "timestamptz");
+    expect(bounds).toEqual({
+      startBound: "2026-08-01T00:00:00+07:00",
+      endExclusiveBound: "2026-09-01T00:00:00+07:00",
+    });
+    const sql = `SELECT SUM(i.price_vnd) AS val FROM public.order_items i JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '${bounds.startBound}' AND o.purchase_date < '${bounds.endExclusiveBound}'`;
+    expect(await verifySqlDateFilter(sql, period, ["purchase_date"], "orders", { columnType: "timestamptz" })).toBe(true);
+  });
+
+  it("canonicalizes ratio metricType/formulaComponents from intentModel and syncs legacy formula factors on resume", async () => {
+    const aovRuntime = createRcaRuntime({
+      intentModel: {
+        withStructuredOutput: () => ({
+          invoke: async () => ({
+            metricName: "aov",
+            metricType: "additive",
+            direction: "decrease",
+            isExplicitDirection: true,
+            currentPeriod: { start: "2026-09-21", end: "2026-09-27" },
+            baselinePeriod: { start: "2026-09-14", end: "2026-09-20" },
+            candidateTables: ["orders", "order_items"],
+          }),
+        }),
+      } as never,
+      fetchBaseline: async (_m, metricType, period) => {
+        expect(metricType).toBe("ratio");
+        return period.start === "2026-09-14" ? 600_000 : 400_000;
+      },
+    });
+    const aovOut = await aovRuntime.entry(
+      { question: "Tại sao AOV tuần 39/2026 giảm so với tuần 38/2026?", route: RCA_ROUTE, toolsCalled: [] } as unknown as AgentState,
+      { emit: () => "s1", config: { configurable: {} } } as unknown as RootRuntime,
+    );
+    expect(aovOut.analysisPlan?.metricType).toBe("ratio");
+    expect(aovOut.analysisPlan?.formulaComponents).toEqual({
+      numerator: "delivered_revenue",
+      denominator: "delivered_orders",
+      formula: "delivered_revenue / delivered_orders",
+    });
+
+    const rrRuntime = createRcaRuntime({
+      intentModel: {
+        withStructuredOutput: () => ({
+          invoke: async () => ({
+            metricName: "return_rate",
+            metricType: "additive",
+            direction: "increase",
+            isExplicitDirection: true,
+            currentPeriod: { start: "2026-09-01", end: "2026-09-30" },
+            baselinePeriod: { start: "2026-08-01", end: "2026-08-31" },
+            candidateTables: ["orders"],
+          }),
+        }),
+      } as never,
+      fetchBaseline: async (_m, metricType, period) => {
+        expect(metricType).toBe("ratio");
+        return period.start === "2026-08-01" ? 0.05 : 0.12;
+      },
+    });
+    const rrOut = await rrRuntime.entry(
+      { question: "Vì sao tỷ lệ hoàn đơn tháng 9/2026 tăng so với tháng 8/2026?", route: RCA_ROUTE, toolsCalled: [] } as unknown as AgentState,
+      { emit: () => "s2", config: { configurable: {} } } as unknown as RootRuntime,
+    );
+    expect(rrOut.analysisPlan?.metricType).toBe("ratio");
+    expect(rrOut.analysisPlan?.formulaComponents).toEqual({
+      numerator: "returned_orders",
+      denominator: "total_orders",
+      formula: "returned_orders / total_orders",
+    });
+
+    const checkpointer = new MemorySaver();
+    const resumeRuntime = createRcaRuntime({
+      candidateChannels: [],
+      fetchBaseline: async (_m, _t, period) => (period.start === "2026-09-14" ? 500_000 : 200_000),
+      fetchStepMetrics: async (s) => {
+        if (s.dimensionOrFactor === "delivered_revenue") return { baselineVal: 2_500_000, currentVal: 1_000_000 };
+        if (s.dimensionOrFactor === "delivered_orders") return { baselineVal: 5, currentVal: 5 };
+        return { baselineVal: 500_000, currentVal: 200_000 };
+      },
+      shiftShareSegments: [
+        { id: "step_region_north", name: "Miền Bắc", n0: 1_000_000, d0: 2, n1: 400_000, d1: 2 },
+        { id: "step_region_central", name: "Miền Trung", n0: 1_000_000, d0: 2, n1: 400_000, d1: 2 },
+        { id: "step_region_south", name: "Miền Nam", n0: 500_000, d0: 1, n1: 200_000, d1: 1 },
+      ],
+    });
+    const testGraph = new StateGraph(AgentStateSchema)
+      .addNode("rca", resumeRuntime.entry)
+      .addEdge(START, "rca")
+      .addEdge("rca", END)
+      .compile({ checkpointer });
+    const threadId = makeThreadId("uc05", "legacy_factor_sync");
+    await testGraph.invoke(
+      { question: "Tại sao AOV tuần 39/2026 giảm so với tuần 38/2026?", route: RCA_ROUTE } as unknown as AgentState,
+      { configurable: { thread_id: threadId } },
+    );
+    const tuple = await checkpointer.getTuple({ configurable: { thread_id: threadId } });
+    const interruptWrite = tuple?.pendingWrites?.find((w) => w[1] === "__interrupt__")?.[2] as {
+      value: { plan: AnalysisPlan; currentPlan: AnalysisPlan };
+    };
+    const legacyPlan = structuredClone(interruptWrite.value.plan);
+    const numStep = legacyPlan.steps.find((s) => s.stepId === "step_factor_numerator")!;
+    numStep.dimensionOrFactor = "sum(net_revenue)";
+    numStep.dimensionPath = ["formula", "sum(net_revenue)"];
+    await checkpointer.putWrites(
+      tuple!.config,
+      [["__interrupt__", { id: "legacy_patch", value: { action: "review_analysis_plan", plan: legacyPlan, currentPlan: legacyPlan } }]],
+      "legacy_patch",
+    );
+    const resumed = (await testGraph.invoke(
+      resumeDecision({ action: "APPROVE" }),
+      { configurable: { thread_id: threadId } },
+    )) as AgentState;
+    expect(resumed.status).toBe("ok");
+    expect(resumed.rootCauseAnswer?.mathVerified).toBe(true);
+    expect(resumed.analysisPlan?.steps.find((s) => s.stepId === "step_factor_numerator")?.dimensionOrFactor).toBe("delivered_revenue");
+  });
+
+  it("clears MAX_QUERIES_REACHED when Shift-Share verifies a skipped root segment and surfaces budgetExceeded on cohort queries", async () => {
+    const question = "Tại sao AOV tuần 39/2026 giảm so với tuần 38/2026?";
+    const intent = parseRcaIntent(question);
+    const basePlan = createPlan(question, intent, {
+      isValidBaseline: true,
+      baselineVal: 500_000,
+      currentVal: 200_000,
+      absDelta: -300_000,
+      pctDelta: -60,
+      queriesExecuted: 2,
+    })!;
+    const executed = await executeAnalysis(
+      structuredClone(basePlan),
+      intent,
+      {
+        maxQueriesLimit: 8,
+        candidateChannels: [],
+        fetchStepMetrics: async (s) => {
+          if (s.dimensionOrFactor === "delivered_revenue") return { baselineVal: 2_500_000, currentVal: 1_000_000 };
+          if (s.dimensionOrFactor === "delivered_orders") return { baselineVal: 5, currentVal: 5 };
+          if (s.stepId === "step_region_north") return { baselineVal: 500_000, currentVal: 200_000 };
+          return { baselineVal: 500_000, currentVal: 450_000 };
+        },
+        shiftShareSegments: [
+          { id: "step_region_north", name: "Miền Bắc", n0: 1_000_000, d0: 2, n1: 400_000, d1: 2 },
+          { id: "step_region_central", name: "Miền Trung", n0: 1_000_000, d0: 2, n1: 400_000, d1: 2 },
+          { id: "step_region_south", name: "Miền Nam", n0: 500_000, d0: 1, n1: 200_000, d1: 1 },
+        ],
+      },
+      { runId: "shift-share-clear", userId: "test" },
+    );
+    expect(executed.segmentAttributionStatus).toBe("verified");
+    expect(executed.unexploredBranches.some((b) => b.reason === "MAX_QUERIES_REACHED")).toBe(false);
+    expect(synthesizeReport(executed).finalReportMarkdown).not.toContain("Phân tích chưa đầy đủ");
+
+    const budgetRuntime = createRcaRuntime({
+      skipHitlReview: true,
+      candidateChannels: [],
+      fetchBaseline: async (_m, _t, period) => (period.start === "2026-09-14" ? 500_000 : 200_000),
+      executor: {
+        run: async (input) => {
+          if (input.initialSql?.includes("AS segment_name")) {
+            return {
+              status: "error",
+              budgetExceeded: true,
+              tripReason: "max_llm_calls",
+              reason: "Budget exceeded",
+              error: { code: "TIMEOUT", message: "Budget exceeded", retryable: false, repairable: false },
+              partials: { tablesDescribed: [], lastSql: input.initialSql ?? null, verifiedSql: null, rowsFetched: 0, rowCount: null },
+              sql: input.initialSql ?? null,
+              attempts: 1,
+            };
+          }
+          if (input.initialSql?.includes("COUNT(DISTINCT o.order_id)::float AS val")) {
+            return { status: "ok", sql: input.initialSql, tablesUsed: ["orders"], columns: ["val"], rows: [{ val: 5 }], maskedColumns: [], attempts: 1 };
+          }
+          const val = input.initialSql?.includes("2026-09-14") ? 2_500_000 : 1_000_000;
+          return { status: "ok", sql: input.initialSql ?? "", tablesUsed: ["orders"], columns: ["val"], rows: [{ val }], maskedColumns: [], attempts: 1 };
+        },
+      },
+    });
+    const budgetOut = await budgetRuntime.entry(
+      { question, route: RCA_ROUTE, toolsCalled: [] } as unknown as AgentState,
+      { emit: () => "s_budget", config: { configurable: {} } } as unknown as RootRuntime,
+    );
+    expect(budgetOut.status).toBe("error");
+    expect(budgetOut.budgetExceeded).toBe(true);
+  });
+
+  it("extracts Vietnamese scoped filters cleanly without truncating 'Thiết bị' or digits and handles catalog lookup errors", async () => {
+    expect(
+      extractExplicitScopeMentions(
+        "Vì sao doanh thu ngành Điện gia dụng trên Lazada ở miền Nam tháng 09/2026 giảm so với tháng 08/2026?",
+      ),
+    ).toEqual({
+      canonical: { region: "Miền Nam", channel: "Lazada" },
+      unresolved: [{ dimension: "category", rawValue: "Điện gia dụng" }],
+    });
+
+    expect(
+      extractExplicitScopeMentions(
+        "Vì sao doanh thu ngành Laptop & Thiết bị IT khu vực mien nam bị giảm tháng 09/2026?",
+      ),
+    ).toEqual({
+      canonical: { region: "Miền Nam" },
+      unresolved: [{ dimension: "category", rawValue: "Laptop & Thiết bị IT" }],
+    });
+
+    expect(
+      extractExplicitScopeMentions(
+        "Vì sao doanh thu sản phẩm Nồi chiên 5L kênh Shopee 9/2026 giảm so với 8/2026?",
+      ),
+    ).toEqual({
+      canonical: { channel: "Shopee" },
+      unresolved: [{ dimension: "product", rawValue: "Nồi chiên 5L" }],
+    });
+
+    const failingLookupRuntime = createRcaRuntime({
+      mcpCaller: {
+        call: async () => {
+          throw new Error("MCP catalog lookup timeout");
+        },
+      },
+    });
+    const errOut = await failingLookupRuntime.entry(
+      { question: "Vì sao doanh thu ngành Điện gia dụng tháng 09/2026 giảm so với tháng 08/2026?", route: RCA_ROUTE, toolsCalled: [] } as unknown as AgentState,
+      { emit: () => "s_err", config: { configurable: {} } } as unknown as RootRuntime,
+    );
+    expect(errOut.status).toBe("error");
+    expect(errOut.answerText).toContain("MCP catalog lookup timeout");
+  });
+
+  it("rescues Lazada (~29.4% of Miền Trung) when quota runs out before final sibling and avoids double-counting residual", async () => {
+    const question = "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?";
+    const intent = parseRcaIntent(question);
+    const s1Plan = createPlan(
+      question,
+      intent,
+      {
+        isValidBaseline: true,
+        baselineVal: 9_670_000_000,
+        currentVal: 8_560_000_000,
+        absDelta: -1_110_000_000,
+        pctDelta: -11.48,
+        queriesExecuted: 2,
+      },
+      [
+        { id: "step_region_north", name: "Miền Bắc" },
+        { id: "step_region_central", name: "Miền Trung" },
+        { id: "step_region_south", name: "Miền Nam" },
+      ],
+    )!;
+
+    const executed = await executeAnalysis(
+      s1Plan,
+      intent,
+      {
+        maxQueriesLimit: 16,
+        candidateChannels: ["Shopee", "TikTok Shop", "Website", "Lazada", "Cửa hàng"],
+        candidateCategories: ["Đồ gia dụng", "Điện gia dụng"],
+        fetchStepMetrics: async (s) => {
+          if (s.stepId === "step_region_central") return { baselineVal: 2_000_000_000, currentVal: 946_000_000 };
+          if (s.stepId === "step_region_north") return { baselineVal: 4_000_000_000, currentVal: 3_972_000_000 };
+          if (s.stepId === "step_region_south") return { baselineVal: 3_670_000_000, currentVal: 3_642_000_000 };
+          if (s.parentId === "step_region_central" && s.dimensionValue === "Lazada") {
+            return { baselineVal: 600_000_000, currentVal: 290_000_000 };
+          }
+          if (s.parentId === "step_region_central" && s.dimensionValue === "Shopee") {
+            return { baselineVal: 500_000_000, currentVal: 320_000_000 };
+          }
+          if (s.parentId === "step_region_central" && s.dimensionValue === "TikTok Shop") {
+            return { baselineVal: 500_000_000, currentVal: 320_000_000 };
+          }
+          if (s.parentId === "step_region_central" && s.dimensionValue === "Website") {
+            return { baselineVal: 400_000_000, currentVal: 228_000_000 };
+          }
+          return { baselineVal: 100_000_000, currentVal: 100_000_000 };
+        },
+      },
+      { runId: "s1-quota-rescue", userId: "test" },
+    );
+
+    const lazada = executed.steps.find((s) => s.parentId === "step_region_central" && s.dimensionValue === "Lazada");
+    expect(lazada?.status).toBe("done");
+    expect(executed.steps.some((s) => s.status === "todo")).toBe(false);
+
+    const answer = synthesizeReport(executed);
+    expect(answer.primaryCauses.some((c) => c.dimensionValue === "Lazada")).toBe(true);
+
+    const centralParent = step("step_central", -1_054_000_000, { dimensionValue: "Miền Trung", dimensionPath: ["Miền Trung"] });
+    const skippedLazada = step("step_lazada", -310_000_000, {
+      parentId: "step_central",
+      dimensionOrFactor: "channel",
+      dimensionValue: "Lazada",
+      dimensionPath: ["Miền Trung", "Lazada"],
+      depth: 1,
+      status: "skipped",
+    });
+    const skippedNorth = step("step_north", -56_000_000, {
+      dimensionValue: "Miền Bắc",
+      dimensionPath: ["Miền Bắc"],
+      status: "skipped",
+    });
+    const cleanResidualAnswer = synthesizeReport(
+      plan([centralParent, skippedLazada, skippedNorth], {
+        baselineVal: 9_670_000_000,
+        currentVal: 8_560_000_000,
+        absDelta: -1_110_000_000,
+        pctDelta: -11.48,
+        residualOtherAbs: 366_000_000,
+      }),
+    );
+    expect(cleanResidualAnswer.mathVerified).toBe(true);
+    expect(cleanResidualAnswer.residualOtherAbs).toBe(56_000_000);
   });
 });

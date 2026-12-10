@@ -361,7 +361,7 @@ export function buildPeriodSqlBounds(
   if (columnType === "timestamptz") {
     const { startIso, endExclusiveIso } = bangkokDayBounds(startDate, endDate);
     return {
-      startBound: /^\d{4}-\d{2}-\d{2}$/.test(period.start) ? startIso : period.start,
+      startBound: startIso,
       endExclusiveBound: endExclusiveIso,
     };
   }
@@ -1375,7 +1375,7 @@ export interface ExplicitScopeMentions {
 
 function trimEntityClause(raw: string): string {
   return raw
-    .split(/(?:^|\s+)(?:tháng|tuần|quý|năm|tăng|giảm|sụt|tụt|biến động|khác|so với|vs|trong|từ|đến|vào|lúc|tại|ở|kênh|miền|vùng|ngành|danh mục|sản phẩm)(?=\s|$|[,?.!])|[,?.!]/i)[0]
+    .split(/(?:^|\s+)(?:tháng|tuần|quý|năm|tăng|giảm|sụt|tụt|biến\s+động|bị\s+(?:tăng|giảm|sụt|tụt|biến\s+động)|khác|so\s+với|vs|trong|từ|đến|vào|lúc|tại|ở|trên|của|khu\s+vực|kênh|miền|vùng|ngành|danh\s+mục|sản\s+phẩm|mặt\s+hàng|\d{1,2}\/\d{4})(?=\s|$|[,?.!])|[,?.!]/i)[0]
     ?.trim() ?? "";
 }
 
@@ -1392,14 +1392,14 @@ export function extractExplicitScopeMentions(question: string): ExplicitScopeMen
   const unresolved: Array<{ dimension: "region" | "channel" | "category" | "product"; rawValue: string }> = [];
 
   const qLower = question.toLowerCase();
-  if (/(?:miền\s+bắc)/i.test(qLower)) {
+  if (/(?:mi[ềe]n\s+b[ắa]c)/i.test(qLower)) {
     canonical.region = "Miền Bắc";
-  } else if (/(?:miền\s+trung)/i.test(qLower)) {
+  } else if (/(?:mi[ềe]n\s+trung)/i.test(qLower)) {
     canonical.region = "Miền Trung";
-  } else if (/(?:miền\s+nam)/i.test(qLower)) {
+  } else if (/(?:mi[ềe]n\s+nam)/i.test(qLower)) {
     canonical.region = "Miền Nam";
   } else {
-    const regionPhrase = /(?:khu vực|vùng)\s+([^\d,?.!]+)/i.exec(question);
+    const regionPhrase = /(?:khu vực|vùng)\s+([^,?.!]+)/i.exec(question);
     if (regionPhrase?.[1]) {
       const candidate = trimEntityClause(regionPhrase[1]);
       if (candidate) {
@@ -1410,7 +1410,7 @@ export function extractExplicitScopeMentions(question: string): ExplicitScopeMen
     }
   }
 
-  const channelPhrase = /kênh(?:\s+bán(?:\s+hàng)?)?\s+([^\d,?.!]+)/i.exec(question);
+  const channelPhrase = /kênh(?:\s+bán(?:\s+hàng)?)?\s+([^,?.!]+)/i.exec(question);
   if (channelPhrase?.[1]) {
     const candidate = trimEntityClause(channelPhrase[1]);
     if (candidate) {
@@ -1430,7 +1430,7 @@ export function extractExplicitScopeMentions(question: string): ExplicitScopeMen
     canonical.channel = "Cửa hàng";
   }
 
-  const categoryPhrase = /(?:ngành\s+hàng|ngành|danh\s+mục)\s+([^\d,?.!]+)/i.exec(question);
+  const categoryPhrase = /(?:ngành\s+hàng|ngành|danh\s+mục)\s+([^,?.!]+)/i.exec(question);
   if (categoryPhrase?.[1]) {
     const candidate = trimEntityClause(categoryPhrase[1]);
     if (candidate) {
@@ -1438,7 +1438,7 @@ export function extractExplicitScopeMentions(question: string): ExplicitScopeMen
     }
   }
 
-  const productPhrase = /(?:sản\s+phẩm|mặt\s+hàng)\s+([^\d,?.!]+)/i.exec(question);
+  const productPhrase = /(?:sản\s+phẩm|mặt\s+hàng)\s+([^,?.!]+)/i.exec(question);
   if (productPhrase?.[1]) {
     const candidate = trimEntityClause(productPhrase[1]);
     if (candidate && !/^(nào|gì|cụ thể|chủ lực|chính|đó|này|nào đó)$/i.test(candidate)) {
@@ -2022,6 +2022,52 @@ export async function validateBaseline(
     actualToolsCalled,
     resolvedDirection,
   };
+}
+
+function canonicalFormulaForMetric(metricName: string): FormulaComponents | undefined {
+  if (metricName === "aov") {
+    return {
+      numerator: "delivered_revenue",
+      denominator: "delivered_orders",
+      formula: "delivered_revenue / delivered_orders",
+    };
+  }
+  if (metricName === "return_rate") {
+    return {
+      numerator: "returned_orders",
+      denominator: "total_orders",
+      formula: "returned_orders / total_orders",
+    };
+  }
+  return undefined;
+}
+
+export function canonicalizeMetricIntent(
+  intent: Pick<RcaIntent, "metricName" | "metricType" | "formulaComponents">,
+): void {
+  const formula = canonicalFormulaForMetric(intent.metricName);
+  if (formula) {
+    intent.metricType = "ratio";
+    intent.formulaComponents = formula;
+  } else if (intent.metricName === "net_revenue") {
+    intent.metricType = "additive";
+  }
+}
+
+export function syncPlanFormulaFactorNames(plan: AnalysisPlan): void {
+  const canonical = canonicalFormulaForMetric(plan.metricName);
+  if (!canonical) return;
+  plan.formulaComponents = canonical;
+  for (const step of plan.steps) {
+    if (step.axis !== "formula") continue;
+    if (step.stepId === "step_factor_numerator" && step.dimensionOrFactor !== canonical.numerator) {
+      step.dimensionOrFactor = canonical.numerator;
+      step.dimensionPath = ["formula", canonical.numerator];
+    } else if (step.stepId === "step_factor_denominator" && step.dimensionOrFactor !== canonical.denominator) {
+      step.dimensionOrFactor = canonical.denominator;
+      step.dimensionPath = ["formula", canonical.denominator];
+    }
+  }
 }
 
 export function createPlan(
@@ -2637,7 +2683,9 @@ export async function executeAnalysis(
 
   const rescuedParentGroups = new Set<string>();
 
-  const markAllRemainingSkipped = (reason: "MAX_QUERIES_REACHED" | "MAX_DEPTH_REACHED") => {
+  const markAllRemainingSkipped = (reason: "MAX_QUERIES_REACHED" | "MAX_DEPTH_REACHED"): Array<string | null> => {
+    const affectedParents: Array<string | null> = [];
+    const seenParents = new Set<string | null>();
     for (const s of plan.steps) {
       if (s.status === "todo") {
         s.status = "skipped";
@@ -2648,8 +2696,13 @@ export async function executeAnalysis(
           parentId: s.parentId,
           reason,
         });
+        if (s.axis === "dimension" && !seenParents.has(s.parentId)) {
+          seenParents.add(s.parentId);
+          affectedParents.push(s.parentId);
+        }
       }
     }
+    return affectedParents;
   };
 
   const discoverProducts = async (step: PlanStep, filters: Record<string, string>): Promise<PlanStep[]> => {
@@ -2789,7 +2842,7 @@ export async function executeAnalysis(
     }
   };
 
-  const tryRescueSiblingGroup = (parentId: string | null) => {
+  const tryRescueSiblingGroup = (parentId: string | null, allowExpand = true) => {
     const groupKey = parentId ?? "__root__";
     if (rescuedParentGroups.has(groupKey)) return;
 
@@ -2854,7 +2907,9 @@ export async function executeAnalysis(
       if (idx !== -1) {
         plan.unexploredBranches.splice(idx, 1);
       }
-      expandChildSteps(r);
+      if (allowExpand) {
+        expandChildSteps(r);
+      }
     }
   };
 
@@ -2872,7 +2927,10 @@ export async function executeAnalysis(
       },
     });
     if (plan.totalQueriesCount >= drillQueryLimit) {
-      markAllRemainingSkipped("MAX_QUERIES_REACHED");
+      const affectedParents = markAllRemainingSkipped("MAX_QUERIES_REACHED");
+      for (const pid of affectedParents) {
+        tryRescueSiblingGroup(pid, false);
+      }
       break;
     }
 
@@ -2913,7 +2971,10 @@ export async function executeAnalysis(
       try {
         if (plan.totalQueriesCount + 2 > drillQueryLimit) {
           step.status = "todo";
-          markAllRemainingSkipped("MAX_QUERIES_REACHED");
+          const affectedParents = markAllRemainingSkipped("MAX_QUERIES_REACHED");
+          for (const pid of affectedParents) {
+            tryRescueSiblingGroup(pid, false);
+          }
         } else {
           const products = await discoverProducts(step, combinedFilters);
           plan.steps.splice(plan.steps.indexOf(step), 1, ...products);
@@ -2951,7 +3012,12 @@ export async function executeAnalysis(
           parentId: step.parentId,
           reason: "MAX_QUERIES_REACHED",
         });
-        markAllRemainingSkipped("MAX_QUERIES_REACHED");
+        const affectedParents = markAllRemainingSkipped("MAX_QUERIES_REACHED");
+        const parentsToRescue = new Set<string | null>(affectedParents);
+        if (step.axis === "dimension") parentsToRescue.add(step.parentId);
+        for (const pid of parentsToRescue) {
+          tryRescueSiblingGroup(pid, false);
+        }
         break;
       }
 
@@ -3060,7 +3126,12 @@ export async function executeAnalysis(
               parentId: step.parentId,
               reason: "MAX_QUERIES_REACHED",
             });
-            markAllRemainingSkipped("MAX_QUERIES_REACHED");
+            const affectedParents = markAllRemainingSkipped("MAX_QUERIES_REACHED");
+            const parentsToRescue = new Set<string | null>(affectedParents);
+            if (step.axis === "dimension") parentsToRescue.add(step.parentId);
+            for (const pid of parentsToRescue) {
+              tryRescueSiblingGroup(pid, false);
+            }
             break;
           }
 
@@ -3359,17 +3430,16 @@ export async function executeAnalysis(
             matchStep.status = "done";
             delete matchStep.errorMessage;
             if (wasSkipped) plan.residualOtherAbs = Math.max(0, plan.residualOtherAbs - prevAbsDelta);
-            const ubIdx = plan.unexploredBranches.findIndex(
+            plan.unexploredBranches = plan.unexploredBranches.filter(
               (b) =>
-                b.axis === "dimension" &&
-                b.parentId === matchStep.parentId &&
-                b.dimensionOrFactor === matchStep.dimensionOrFactor &&
-                b.dimensionValue === matchStep.dimensionValue &&
-                b.reason === "PRUNED_BELOW_THRESHOLD",
+                !(
+                  b.axis === "dimension" &&
+                  b.parentId === matchStep.parentId &&
+                  b.dimensionOrFactor === matchStep.dimensionOrFactor &&
+                  b.dimensionValue === matchStep.dimensionValue &&
+                  (b.reason === "PRUNED_BELOW_THRESHOLD" || b.reason === "MAX_QUERIES_REACHED")
+                ),
             );
-            if (ubIdx !== -1) {
-              plan.unexploredBranches.splice(ubIdx, 1);
-            }
           }
         } else {
           const baseId = `step_${partDim}_${slugify(seg.name) || "other"}`;
@@ -3444,6 +3514,17 @@ export async function executeAnalysis(
         });
         plan.totalQueriesCount += typeof baseSegRes.attempts === "number" ? baseSegRes.attempts : 1;
 
+        if (baseSegRes.status === "error" && "budgetExceeded" in baseSegRes && baseSegRes.budgetExceeded) {
+          throw new RcaBudgetExceededError(baseSegRes.tripReason, {
+            completed: plan.steps
+              .filter((candidate) => candidate.status === "done")
+              .map((candidate) => `Completed ${candidate.dimensionOrFactor}${candidate.dimensionValue ? `: ${candidate.dimensionValue}` : ""}`),
+            remaining: ["Verify Shift-Share partition cohorts"],
+            verifiedSql: baseSegRes.partials.verifiedSql,
+            verifiedFigures: { baselineVal: plan.baselineVal, currentVal: plan.currentVal },
+          });
+        }
+
         deps.setActivePeriod?.(plan.currentPeriod);
         const currSegRes = await deps.executor.run({
           question: `Query current partition cohort (${partDim}) for ${plan.metricName}.\n\nReference SQL: ${currSegSql}`,
@@ -3454,6 +3535,17 @@ export async function executeAnalysis(
           maxAttempts: 1,
         });
         plan.totalQueriesCount += typeof currSegRes.attempts === "number" ? currSegRes.attempts : 1;
+
+        if (currSegRes.status === "error" && "budgetExceeded" in currSegRes && currSegRes.budgetExceeded) {
+          throw new RcaBudgetExceededError(currSegRes.tripReason, {
+            completed: plan.steps
+              .filter((candidate) => candidate.status === "done")
+              .map((candidate) => `Completed ${candidate.dimensionOrFactor}${candidate.dimensionValue ? `: ${candidate.dimensionValue}` : ""}`),
+            remaining: ["Verify Shift-Share partition cohorts"],
+            verifiedSql: currSegRes.partials.verifiedSql ?? baseSegRes.sql ?? undefined,
+            verifiedFigures: { baselineVal: plan.baselineVal, currentVal: plan.currentVal },
+          });
+        }
 
         if (baseSegRes.status === "ok" && currSegRes.status === "ok" &&
           !baseSegRes.truncated && !currSegRes.truncated) {
@@ -4498,6 +4590,26 @@ export function synthesizeReport(plan: AnalysisPlan): RootCauseAnswer {
     primaryCauses = primaryCauses.map((cause) => cause.axis === "formula" ? { ...cause, sql: evidence } : cause);
   }
 
+  const dimLeafIds = new Set(dimLeaves.map((s) => s.stepId));
+  const stepsByIdForResidual = new Map(plan.steps.map((s) => [s.stepId, s]));
+  const hasSkippedUnderDoneLeaf = plan.steps.some((s) => {
+    if (s.status !== "skipped" || s.axis !== "dimension") return false;
+    let parentId = s.parentId;
+    const visited = new Set<string>();
+    while (parentId && !visited.has(parentId)) {
+      visited.add(parentId);
+      if (dimLeafIds.has(parentId)) return true;
+      parentId = stepsByIdForResidual.get(parentId)?.parentId ?? null;
+    }
+    return false;
+  });
+  const reportedResidualOtherAbs =
+    useFormulaOnlyForUnverifiedRatio || useVerifiedRootShiftShare
+      ? 0
+      : hasSkippedUnderDoneLeaf
+        ? Math.abs(mathResult.deltaExplained - dimLeaves.reduce((sum, s) => sum + s.delta, 0))
+        : plan.residualOtherAbs;
+
   const partialAnswer = {
     question: plan.question,
     metricName: plan.metricName,
@@ -4512,7 +4624,7 @@ export function synthesizeReport(plan: AnalysisPlan): RootCauseAnswer {
     mathVerified: finalMathVerified,
     mathDiffRatio: mathResult.mathDiffRatio,
     primaryCauses,
-    residualOtherAbs: plan.residualOtherAbs,
+    residualOtherAbs: reportedResidualOtherAbs,
     unexploredBranches: plan.unexploredBranches,
     totalQueriesCount: plan.totalQueriesCount,
   };
@@ -4897,6 +5009,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
             state.catalogTables,
           ),
         };
+        canonicalizeMetricIntent(intent);
         const successfulUsage = unaccountedUsage(out);
         const realTokens = successfulUsage.inputTokens + successfulUsage.outputTokens;
         recordLlmCall(
@@ -5146,11 +5259,13 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
     }
 
     if (plan) {
+      syncPlanFormulaFactorNames(plan);
       effectiveIntent.metricName = plan.metricName;
       effectiveIntent.metricType = plan.metricType;
       effectiveIntent.baselinePeriod = plan.baselinePeriod;
       effectiveIntent.currentPeriod = plan.currentPeriod;
       effectiveIntent.scopedFilters = plan.scopedFilters;
+      canonicalizeMetricIntent(effectiveIntent);
     }
 
     // Fail closed if resuming a thread without a recoverable analysis plan.
@@ -5163,12 +5278,30 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
 
     if (!plan) {
       const initialAsOf = deps.asOf ?? (deps.now?.() ?? new Date()).toISOString();
-      const scopeResolution = await resolveScopedFilters(
-        effectiveIntent,
-        state.question,
-        rawMcp,
-        effectiveDeps.resolveScopedFilterValue,
-      );
+      let scopeResolution: Awaited<ReturnType<typeof resolveScopedFilters>>;
+      try {
+        scopeResolution = await resolveScopedFilters(
+          effectiveIntent,
+          state.question,
+          rawMcp,
+          effectiveDeps.resolveScopedFilterValue,
+        );
+      } catch (err) {
+        if (err instanceof RcaBudgetExceededError) {
+          return budgetTripUpdate(err, plan);
+        }
+        const budgetCheck = checkBudget(runBudget);
+        const tripReason =
+          budgetTripReasonFromError(err) ??
+          (budgetCheck.tripped ? budgetCheck.reason : undefined);
+        if (tripReason) {
+          return budgetTripUpdate(new RcaBudgetExceededError(tripReason), plan);
+        }
+        return withBudget({
+          status: "error",
+          answerText: err instanceof Error ? err.message : String(err),
+        });
+      }
       if (!scopeResolution.ok) {
         return withBudget({
           status: "needs_clarification",
@@ -5177,13 +5310,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
         });
       }
       effectiveIntent.scopedFilters = scopeResolution.scopedFilters;
-      if (effectiveIntent.metricName === "aov") {
-        effectiveIntent.formulaComponents = {
-          numerator: "delivered_revenue",
-          denominator: "delivered_orders",
-          formula: "delivered_revenue / delivered_orders",
-        };
-      }
+      canonicalizeMetricIntent(effectiveIntent);
 
       try {
         baseline = await validateBaseline(
