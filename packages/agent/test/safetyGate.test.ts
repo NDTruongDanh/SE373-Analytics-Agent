@@ -161,17 +161,40 @@ describe("LocalQuerySafetyGate", () => {
     expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
   });
 
-  it("returns needs_clarification for an unfiltered large-table scan", async () => {
+  it("denies an unfiltered large-table detail dump instead of clarifying", async () => {
     const result = await gate(
       "SELECT id, status FROM orders",
       largeCatalog,
     );
     expect(result).toMatchObject({
-      verdict: "needs_clarification",
-      table: "orders",
+      verdict: "deny",
+      error: { code: "FORBIDDEN_STATEMENT" },
     });
-    if (result.verdict !== "needs_clarification") return;
-    expect(result.reason).toContain("orders");
+    if (result.verdict !== "deny") return;
+    expect(result.error.repairable).toBe(false);
+    expect(result.error.message).toContain("orders");
+  });
+
+  it("denies a detail dump with LIMIT when the time filter is missing", async () => {
+    const result = await gate(
+      "SELECT id, price FROM order_items LIMIT 200",
+      largeCatalog,
+    );
+    expect(result.verdict).toBe("deny");
+    if (result.verdict !== "deny") return;
+    expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
+    expect(result.error.repairable).toBe(false);
+  });
+
+  it("denies a conditioned join dump over large tables without a time bound", async () => {
+    const result = await gate(
+      "SELECT oi.price, c.region FROM order_items oi JOIN orders o ON o.id = oi.order_id JOIN customers c ON c.id = o.customer_id LIMIT 200",
+      largeCatalog,
+    );
+    expect(result.verdict).toBe("deny");
+    if (result.verdict !== "deny") return;
+    expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
+    expect(result.error.repairable).toBe(false);
   });
 
   it("requires the indexed purchase_date filter, not an arbitrary WHERE clause", async () => {
@@ -179,7 +202,9 @@ describe("LocalQuerySafetyGate", () => {
       "SELECT id, status FROM orders WHERE status = 'ok'",
       largeCatalog,
     );
-    expect(result.verdict).toBe("needs_clarification");
+    expect(result.verdict).toBe("deny");
+    if (result.verdict !== "deny") return;
+    expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
   });
 
   it("passes a large-table scan bounded by purchase_date", async () => {
@@ -232,12 +257,22 @@ describe("LocalQuerySafetyGate", () => {
     expect(result.verdict).toBe("pass");
   });
 
-  it("does not accept a range on an alias that mixes purchase_date with other columns", async () => {
+  it("denies a detail scan over a mixed purchase_date alias", async () => {
     const result = await gate(
       "WITH t AS (SELECT COALESCE(purchase_date, delivered_date) AS d, COUNT(*) AS n FROM orders GROUP BY 1) SELECT t.d, t.n FROM t WHERE t.d >= '2026-01-01'",
       largeCatalog,
     );
-    expect(result.verdict).toBe("needs_clarification");
+    expect(result.verdict).toBe("deny");
+    if (result.verdict !== "deny") return;
+    expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
+  });
+
+  it("still asks for a time range when the outer SELECT aggregates over a detail CTE", async () => {
+    const result = await gate(
+      "WITH d AS (SELECT id FROM orders) SELECT COUNT(*) AS n FROM d",
+      largeCatalog,
+    );
+    expect(result).toMatchObject({ verdict: "needs_clarification", table: "orders" });
   });
 
   it("denies a flat orders x order_items x payments SUM as repairable fan-out (#129)", async () => {
@@ -276,12 +311,12 @@ describe("LocalQuerySafetyGate", () => {
     expect(result.verdict).toBe("pass");
   });
 
-  it("does not treat a scalar function as an aggregate bypass", async () => {
+  it("does not treat a scalar function as a time-bound detail scan", async () => {
     const result = await gate(
       "SELECT LOWER(status) FROM orders",
       largeCatalog,
     );
-    expect(result.verdict).toBe("needs_clarification");
+    expect(result.verdict).toBe("deny");
   });
 
   it("does not let an aggregate CTE bypass an outer detail scan", async () => {
@@ -289,7 +324,7 @@ describe("LocalQuerySafetyGate", () => {
       "WITH customer_count AS (SELECT COUNT(*) AS n FROM customers) SELECT LOWER(status) FROM orders",
       largeCatalog,
     );
-    expect(result.verdict).toBe("needs_clarification");
+    expect(result.verdict).toBe("deny");
   });
 
   it("does not treat a string literal as a purchase_date range", async () => {
@@ -297,7 +332,7 @@ describe("LocalQuerySafetyGate", () => {
       "SELECT id FROM orders WHERE status = 'purchase_date'",
       largeCatalog,
     );
-    expect(result.verdict).toBe("needs_clarification");
+    expect(result.verdict).toBe("deny");
   });
 
   it("does not treat IS NOT NULL as a purchase_date range", async () => {
@@ -305,7 +340,7 @@ describe("LocalQuerySafetyGate", () => {
       "SELECT id FROM orders WHERE purchase_date IS NOT NULL",
       largeCatalog,
     );
-    expect(result.verdict).toBe("needs_clarification");
+    expect(result.verdict).toBe("deny");
   });
 
   it("does not accept a purchase_date predicate hidden behind OR", async () => {
@@ -313,7 +348,7 @@ describe("LocalQuerySafetyGate", () => {
       "SELECT id FROM orders WHERE status = 'ok' OR purchase_date > '1900-01-01'",
       largeCatalog,
     );
-    expect(result.verdict).toBe("needs_clarification");
+    expect(result.verdict).toBe("deny");
   });
 
   it("allows order_items only when its parent orders time filter is present", async () => {
