@@ -793,5 +793,125 @@ describe("Pure-Code Contamination-Resistant Statistical Anomaly Detector", () =>
       expect(result.isSameWeekday).toBe(true);
       expect(result.baselineSampleSize).toBe(8);
     });
+
+    it("segments away pre-gap regime points across a >=7-day data gap", () => {
+      const history: TimeSeriesPoint[] = [];
+      for (let i = 1; i <= 25; i++) {
+        history.push({
+          date: `2026-07-${String(i).padStart(2, "0")}`,
+          value: 2_000_000_000,
+          supportCount: 2500,
+        });
+      }
+      for (let i = 1; i <= 8; i++) {
+        history.push({
+          date: `2026-09-${String(i).padStart(2, "0")}`,
+          value: 300_000_000 + (i % 2 === 0 ? 10_000_000 : -10_000_000),
+          supportCount: 500,
+        });
+      }
+
+      const spikeRes = detectAnomaly({
+        history,
+        current: { date: "2026-09-09", value: 650_000_000, supportCount: 800 },
+        metricId: "metric:net_revenue",
+        minSupport: 15,
+      });
+      expect(spikeRes.status).toBe("ok");
+      expect(spikeRes.expectedValue).toBeLessThan(400_000_000);
+      expect(spikeRes.direction).toBe("spike");
+      expect(spikeRes.severity).toBe("critical");
+      expect(spikeRes.usesSmallSampleT).toBe(true);
+    });
+
+    it("clips ongoing multi-day anomaly days via Tukey IQR fences so later days stay detectable", () => {
+      const history: TimeSeriesPoint[] = [];
+      for (let i = 1; i <= 24; i++) {
+        const dt = `2026-09-${String(i).padStart(2, "0")}`;
+        const isDropDay = i >= 21;
+        history.push({
+          date: dt,
+          value: isDropDay ? 380_000 : 560_000 + ((i % 3) - 1) * 15_000,
+          supportCount: 400,
+        });
+      }
+
+      const dropRes = detectAnomaly({
+        history,
+        current: { date: "2026-09-25", value: 385_000, supportCount: 400 },
+        metricId: "metric:aov",
+        minSupport: 15,
+      });
+      expect(dropRes.status).toBe("ok");
+      expect(dropRes.expectedValue).toBeGreaterThan(520_000);
+      expect(dropRes.direction).toBe("drop");
+      expect(dropRes.severity).toBe("critical");
+    });
+
+    it("guards against MAD=0 collapse in small same-weekday samples using weekday-detrended dispersion", () => {
+      const history: TimeSeriesPoint[] = [];
+      const start = new Date("2026-04-10T00:00:00.000Z");
+      for (let i = 0; i < 63; i++) {
+        const d = new Date(start);
+        d.setUTCDate(d.getUTCDate() + i);
+        const iso = d.toISOString().slice(0, 10);
+        const dow = d.getUTCDay();
+        const isRecentThursday = dow === 4 && i >= 20;
+        const val = isRecentThursday ? 20 : 20 + ((i % 5) - 2) * 5;
+        history.push({ date: iso, value: val, supportCount: val });
+      }
+      const targetDate = "2026-06-12";
+      const res = detectAnomaly({
+        history,
+        current: { date: targetDate, value: 30, supportCount: 30 },
+        metricId: "metric:order_count",
+        minSupport: 15,
+      });
+      expect(res.sigmaEff).toBeGreaterThan(0.05 * res.expectedValue);
+      expect(Math.abs(res.zScore)).toBeLessThan(3.0);
+    });
+
+    it("applies 1.0 VND EPS floor for metric:aov", () => {
+      const history: TimeSeriesPoint[] = Array.from({ length: 28 }, (_, i) => ({
+        date: `2026-09-${String(i + 1).padStart(2, "0")}`,
+        value: 0.0001,
+        supportCount: 20,
+      }));
+      const res = detectAnomaly({
+        history,
+        current: { date: "2026-09-29", value: 0.0001, supportCount: 20 },
+        metricId: "metric:aov",
+      });
+      expect(res.sigmaEff).toBeGreaterThanOrEqual(1.0);
+    });
+
+    it("preserves same-weekday baseline across a >=7-day gap when ratio metric has no level shift", () => {
+      const history: TimeSeriesPoint[] = [];
+      for (let d = 15; d <= 31; d++) {
+        const iso = `2026-07-${String(d).padStart(2, "0")}`;
+        history.push({ date: iso, value: 580_000 + (d % 3) * 10_000, supportCount: 2500 });
+      }
+      for (let d = 1; d <= 12; d++) {
+        const iso = `2026-08-${String(d).padStart(2, "0")}`;
+        history.push({ date: iso, value: 580_000 + (d % 3) * 10_000, supportCount: 2500 });
+      }
+      for (let d = 1; d <= 24; d++) {
+        const iso = `2026-09-${String(d).padStart(2, "0")}`;
+        const val = d >= 21 ? 405_000 : 580_000 + (d % 3) * 10_000;
+        history.push({ date: iso, value: val, supportCount: 500 });
+      }
+
+      const res = detectAnomaly({
+        history,
+        current: { date: "2026-09-25", value: 405_000, supportCount: 500 },
+        metricId: "metric:aov",
+        minSupport: 15,
+      });
+      expect(res.status).toBe("ok");
+      expect(res.isSameWeekday).toBe(true);
+      expect(res.baselineSampleSize).toBeGreaterThanOrEqual(4);
+      expect(res.direction).toBe("drop");
+      expect(res.severity).toBe("critical");
+    });
   });
 });

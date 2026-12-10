@@ -322,6 +322,7 @@ async function main(): Promise<void> {
         payload: {
           subscriptionId: slice.subscriptionId,
           metric: slice.metricId,
+          ...(slice.sliceValue ? { sliceValue: slice.sliceValue } : {}),
           status: slice.status,
           isAnomaly: slice.isAnomaly,
           severity: slice.severity,
@@ -386,8 +387,11 @@ async function main(): Promise<void> {
       console.log("\n---------------- Slices ----------------");
       for (const slice of result.sliceResults) {
         const icon = slice.isAnomaly ? "⚠️" : "✓";
+        const label = slice.sliceValue
+          ? `${slice.subscriptionId}:${slice.sliceValue}`
+          : slice.subscriptionId;
         console.log(
-          `${icon} [${slice.subscriptionId}] ${slice.metricId} -> ${slice.status} (Severity: ${slice.severity})`,
+          `${icon} [${label}] ${slice.metricId} -> ${slice.status} (Severity: ${slice.severity})`,
         );
         if (slice.alert) {
           console.log(`   Metric:        ${slice.alert.metric}`);

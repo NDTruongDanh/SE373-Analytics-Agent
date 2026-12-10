@@ -40,6 +40,21 @@ describe("UC-10 Alert and Subscription Contract Schemas", () => {
         const parsed = SubscriptionSchema.parse(validSubscription);
         expect(parsed.id).toBe("return-rate-daily");
         expect(parsed.minSupport).toBe(15);
+        expect(parsed.sliceDimension).toBeUndefined();
+    });
+
+    it("parses optional sliceDimension in camelCase and snake_case", () => {
+        const camel = SubscriptionSchema.parse({
+            ...validSubscription,
+            sliceDimension: "regions.province",
+        });
+        expect(camel.sliceDimension).toBe("regions.province");
+
+        const snake = SubscriptionSchema.parse({
+            ...validSubscription,
+            slice_dimension: "channels.channel_name",
+        });
+        expect(snake.sliceDimension).toBe("channels.channel_name");
     });
 
     it("validates SubscriptionsConfigSchema wrapper", () => {

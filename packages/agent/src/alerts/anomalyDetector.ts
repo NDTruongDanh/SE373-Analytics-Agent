@@ -52,6 +52,7 @@ export interface AnomalyDetectorOutput {
   isPublicHoliday?: boolean;
   isMegaSale?: boolean;
   absoluteBreached?: boolean;
+  usesSmallSampleT?: boolean;
   supportCount?: number;
   minSupport?: number;
 }
@@ -64,7 +65,8 @@ export function getMetricEpsFloor(metricId?: string): number {
     lower.includes("price") ||
     lower.includes("amount") ||
     lower.includes("vnd") ||
-    lower.includes("gmv")
+    lower.includes("gmv") ||
+    lower.includes("aov")
   ) {
     return 1.0;
   }
@@ -204,6 +206,122 @@ export function getUTCDayOfWeek(date: string): number {
   return d.getUTCDay();
 }
 
+function daysBetweenDates(earlier: string, later: string): number | undefined {
+  const a = new Date(`${earlier}T00:00:00.000Z`);
+  const b = new Date(`${later}T00:00:00.000Z`);
+  if (
+    Number.isNaN(a.getTime()) ||
+    Number.isNaN(b.getTime()) ||
+    a.toISOString().slice(0, 10) !== earlier ||
+    b.toISOString().slice(0, 10) !== later
+  ) {
+    return undefined;
+  }
+  return Math.round((b.getTime() - a.getTime()) / 86_400_000);
+}
+
+function segmentContiguousRegime(
+  history: TimeSeriesPoint[],
+  currentDate: string,
+  currentSupportCount: number | undefined,
+  minOrders: number,
+  calConfig: CalendarConfig,
+): {
+  effectiveHistory: TimeSeriesPoint[];
+  regimeSegmented: boolean;
+  fullValidNonExcludedCount: number;
+} {
+  const sorted = [...history]
+    .filter((pt) => pt.date < currentDate)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const gapSupportFloor =
+    currentSupportCount !== undefined
+      ? Math.min(minOrders, Math.max(1, Math.floor(currentSupportCount * 0.25)))
+      : minOrders;
+
+  const validSupportHistory = sorted.filter(
+    (pt) => pt.supportCount === undefined || pt.supportCount >= gapSupportFloor,
+  );
+  const fullValidNonExcludedCount = validSupportHistory.filter(
+    (pt) => !isExcludedFromBaseline(pt.date, calConfig),
+  ).length;
+
+  let nextDate = currentDate;
+  let cutoffIdx = 0;
+  let foundGap = false;
+  for (let i = validSupportHistory.length - 1; i >= 0; i--) {
+    const pt = validSupportHistory[i]!;
+    const gapDays = daysBetweenDates(pt.date, nextDate);
+    if (gapDays !== undefined && gapDays >= 7) {
+      cutoffIdx = i + 1;
+      foundGap = true;
+      break;
+    }
+    nextDate = pt.date;
+  }
+
+  if (!foundGap) {
+    return {
+      effectiveHistory: history,
+      regimeSegmented: false,
+      fullValidNonExcludedCount,
+    };
+  }
+
+  const preGap = validSupportHistory.slice(0, cutoffIdx);
+  const postGap = validSupportHistory.slice(cutoffIdx);
+  let hasLevelShift = preGap.length === 0;
+  if (preGap.length > 0 && postGap.length > 0) {
+    const preMed = median(preGap.map((pt) => pt.value));
+    const postMed = median(postGap.map((pt) => pt.value));
+    if ((preMed === 0) !== (postMed === 0)) {
+      hasLevelShift = true;
+    } else if (preMed !== 0 || postMed !== 0) {
+      const hi = Math.max(Math.abs(preMed), Math.abs(postMed));
+      const lo = Math.min(Math.abs(preMed), Math.abs(postMed));
+      hasLevelShift = hi / Math.max(lo, 1e-9) >= 1.5;
+    }
+  }
+
+  const regimeSegmented = postGap.length > 0 && hasLevelShift;
+  return {
+    effectiveHistory: regimeSegmented ? postGap : history,
+    regimeSegmented,
+    fullValidNonExcludedCount,
+  };
+}
+
+function computeWeekdayDetrendedSigma(
+  points: TimeSeriesPoint[],
+  calConfig: CalendarConfig,
+  trimRatio: number,
+): number {
+  const clean = points
+    .filter((pt) => !isExcludedFromBaseline(pt.date, calConfig))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-28);
+  if (clean.length < 14) return 0;
+
+  const byWeekday = new Map<number, number[]>();
+  for (const pt of clean) {
+    const dow = getUTCDayOfWeek(pt.date);
+    const list = byWeekday.get(dow);
+    if (list) list.push(pt.value);
+    else byWeekday.set(dow, [pt.value]);
+  }
+
+  const residuals: number[] = [];
+  for (const vals of byWeekday.values()) {
+    if (vals.length < 2) continue;
+    const med = median(vals);
+    for (const v of vals) {
+      residuals.push(v - med);
+    }
+  }
+  return residuals.length >= 6 ? trimmedStd(residuals, trimRatio) : 0;
+}
+
 export function isAbsoluteThresholdBreached(
   currentValue: number,
   threshold?: AbsoluteThreshold,
@@ -274,10 +392,19 @@ export function detectAnomaly(input: AnomalyDetectorInput): AnomalyDetectorOutpu
     absoluteThreshold,
   );
 
+  const { effectiveHistory, regimeSegmented, fullValidNonExcludedCount } =
+    segmentContiguousRegime(
+      history,
+      current.date,
+      current.supportCount,
+      minOrders,
+      calConfig,
+    );
+
   const currentWeekday = getUTCDayOfWeek(current.date);
   const weekAgoDate = dateDaysBefore(current.date, 7);
 
-  const sameWeekdayCandidates = history
+  const sameWeekdayCandidates = effectiveHistory
     .filter((pt) => {
       if (getUTCDayOfWeek(pt.date) !== currentWeekday) return false;
       if (weekAgoDate !== undefined && pt.date === weekAgoDate) return false;
@@ -297,35 +424,57 @@ export function detectAnomaly(input: AnomalyDetectorInput): AnomalyDetectorOutpu
       baselinePoints =
         sameWeekdayCandidates.length > 0
           ? sameWeekdayCandidates
-          : history.filter((pt) => !isExcludedFromBaseline(pt.date, calConfig));
+          : effectiveHistory.filter((pt) => !isExcludedFromBaseline(pt.date, calConfig));
     } else {
       baselinePoints = sameWeekdayCandidates;
       isUsingSameWeekday = true;
     }
   } else if (sameWeekday === false) {
-    baselinePoints = history.filter((pt) => {
+    baselinePoints = effectiveHistory.filter((pt) => {
       if (weekAgoDate !== undefined && pt.date === weekAgoDate) return false;
       if (isExcludedFromBaseline(pt.date, calConfig)) return false;
       return true;
     });
     isUsingSameWeekday = false;
-    insufficientHistory = baselinePoints.length < 14;
+    insufficientHistory =
+      regimeSegmented && fullValidNonExcludedCount >= 14
+        ? baselinePoints.length < 4
+        : baselinePoints.length < 14;
   } else {
     if (sameWeekdayCandidates.length >= 4) {
       baselinePoints = sameWeekdayCandidates;
       isUsingSameWeekday = true;
       insufficientHistory = false;
     } else {
-      baselinePoints = history.filter(
+      baselinePoints = effectiveHistory.filter(
         (pt) => !isExcludedFromBaseline(pt.date, calConfig),
       );
       isUsingSameWeekday = false;
-      insufficientHistory = baselinePoints.length < 14;
+      insufficientHistory =
+        regimeSegmented && fullValidNonExcludedCount >= 14
+          ? baselinePoints.length < 4
+          : baselinePoints.length < 14;
     }
   }
 
-  const n = baselinePoints.length;
-  const baselineValues = baselinePoints.map((pt) => pt.value);
+  let baselineValues = baselinePoints.map((pt) => pt.value);
+  if (baselineValues.length >= 8) {
+    const sortedVals = [...baselineValues].sort((a, b) => a - b);
+    const q1 = sortedVals[Math.floor((sortedVals.length - 1) * 0.25)]!;
+    const q3 = sortedVals[Math.floor((sortedVals.length - 1) * 0.75)]!;
+    const iqr = q3 - q1;
+    const med = median(sortedVals);
+    const fence = Math.max(
+      1.5 * iqr,
+      3 * calculateEffectiveSigma(0, med, metricEps),
+    );
+    const cleaned = baselineValues.filter((v) => v >= q1 - fence && v <= q3 + fence);
+    if (cleaned.length >= 6 && cleaned.length < baselineValues.length) {
+      baselineValues = cleaned;
+    }
+  }
+
+  const n = baselineValues.length;
 
   let mu: number;
   let sigmaRaw: number;
@@ -342,12 +491,26 @@ export function detectAnomaly(input: AnomalyDetectorInput): AnomalyDetectorOutpu
     sigmaRaw = 1.4826 * mad;
   }
 
+  if (isUsingSameWeekday) {
+    const detrendedSigma = computeWeekdayDetrendedSigma(
+      effectiveHistory,
+      calConfig,
+      trimRatio,
+    );
+    if (detrendedSigma > 0) {
+      sigmaRaw = Math.max(sigmaRaw, 0.5 * detrendedSigma);
+    }
+  }
+
   const sigmaEff = calculateEffectiveSigma(sigmaRaw, mu, metricEps);
   const sep = calculateSEP({ sigmaEff, n, estimatorType });
+  const usesSmallSampleT =
+    (isUsingSameWeekday || regimeSegmented) && n >= 4 && n <= 8;
 
-  const zScore = isUsingSameWeekday
-    ? (sep > 0 ? (current.value - mu) / sep : 0)
-    : (sigmaEff > 0 ? (current.value - mu) / sigmaEff : 0);
+  const zScore =
+    isUsingSameWeekday || (regimeSegmented && n >= 4 && n <= 8)
+      ? (sep > 0 ? (current.value - mu) / sep : 0)
+      : (sigmaEff > 0 ? (current.value - mu) / sigmaEff : 0);
 
   let wowPercent: number | null = null;
   if (weekAgoDate !== undefined) {
@@ -457,6 +620,7 @@ export function detectAnomaly(input: AnomalyDetectorInput): AnomalyDetectorOutpu
     isPublicHoliday: isCurrentPublicHoliday,
     isMegaSale: isCurrentMegaSale,
     absoluteBreached,
+    usesSmallSampleT,
     supportCount: current.supportCount,
     minSupport: minOrders,
   };

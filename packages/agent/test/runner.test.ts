@@ -4,12 +4,14 @@ import type { AnomalyAlert, Subscription } from "@shared/contracts";
 import { DEFAULT_ANOMALY_CATALOG } from "../src/alerts/catalog.js";
 import { localQuerySafetyGate } from "../src/queryExecutor/safetyGate.js";
 import {
+  buildActiveSlicesQuery,
   buildTimeSeriesQuery,
   calculateEmpiricalPValue,
   calculateFdrSignificance,
   normalTwoTailedPValue,
   runAnomalyRunner,
   scheduleAnomalyCron,
+  seriesCandidateTables,
   studentTTwoTailedPValue,
 } from "../src/alerts/runner.js";
 import {
@@ -825,6 +827,255 @@ describe("Anomaly Detection & Governed Alert Runner (UC-10, F10.1–F10.5)", () 
       expect(slice.isFdrSignificant).toBe(false);
       expect(slice.isHeuristicAlert).toBe(false);
       expect(slice.isUncalibrated).toBe(true);
+    });
+
+    it("builds safety-gate compliant SQL for metric:aov and sliced time-series/active-slices queries", async () => {
+      const aovSql = buildTimeSeriesQuery({
+        metricId: "metric:aov",
+        startDate: "2026-07-15",
+        endDate: "2026-09-25",
+      });
+      expect(aovSql).toContain("AVG(order_agg.metric_amount)");
+      expect(aovSql).toContain("orders.status = 'delivered'");
+
+      const activeSlicesSql = buildActiveSlicesQuery({
+        metricId: "metric:order_count",
+        targetDate: "2026-09-16",
+        sliceDimension: "regions.province",
+        minSupport: 15,
+      });
+      expect(activeSlicesSql).toContain("regions.province AS slice_value");
+      expect(activeSlicesSql).toContain("HAVING COUNT(*) >= 15");
+
+      const slicedRevSql = buildTimeSeriesQuery({
+        metricId: "metric:net_revenue",
+        startDate: "2026-07-15",
+        endDate: "2026-09-09",
+        recipientRole: "operations_south",
+        sliceDimension: "regions.province",
+        sliceValues: ["TP.HCM", "Đà Nẵng"],
+      });
+      expect(slicedRevSql).toContain("regions.province IN ('TP.HCM', 'Đà Nẵng')");
+      expect(slicedRevSql).toContain("customers.region_group = 'Nam'");
+      expect(slicedRevSql.match(/JOIN customers/g)?.length).toBe(1);
+
+      expect(seriesCandidateTables("metric:aov", undefined)).toEqual(["orders", "order_items"]);
+      expect(seriesCandidateTables("metric:order_count", undefined, "regions.province")).toEqual([
+        "orders",
+        "regions",
+        "customers",
+      ]);
+
+      for (const sql of [aovSql, activeSlicesSql, slicedRevSql]) {
+        const guard = await sqlGuard(sql, DEFAULT_ANOMALY_CATALOG);
+        expect(guard.ok, `sqlGuard failed for ${sql}`).toBe(true);
+        if (guard.ok) {
+          expect(localQuerySafetyGate(sql, guard, DEFAULT_ANOMALY_CATALOG).verdict).toBe("pass");
+        }
+      }
+    });
+
+    it("batches sliceDimension subscriptions, isolates slice alerts, and preserves evaluatedSubscriptions", async () => {
+      const slicedSub: Subscription = {
+        id: "orders-by-province",
+        metricId: "metric:order_count",
+        primaryDimension: "orders.purchase_date",
+        sliceDimension: "regions.province",
+        suggestedSecondaryDimensions: ["regions.province", "channels.channel_name"],
+        recipientId: "sales_director",
+        recipientRole: "sales_lead",
+        channel: "webhook",
+        digestPreference: "digest",
+        minSupport: 15,
+      };
+
+      const activeProvinces = Array.from({ length: 16 }, (_, idx) => `Tỉnh-${idx + 1}`);
+      activeProvinces[0] = "Hà Nội";
+      let batchCalls = 0;
+
+      const slicedExecutor: AlertQueryExecutor = {
+        run: async (input) => {
+          const sql = input.initialSql ?? "";
+          if (sql.includes("HAVING") && sql.includes("slice_value")) {
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: input.candidateTables,
+              columns: ["slice_value", "support_count"],
+              rows: activeProvinces.map((prov) => ({
+                slice_value: prov,
+                support_count: prov === "Hà Nội" ? 250 : 40,
+              })),
+              maskedColumns: [],
+              attempts: 1,
+            };
+          }
+          if (sql.includes("AS slice_value")) {
+            batchCalls += 1;
+            const rows: Record<string, unknown>[] = [];
+            for (const prov of activeProvinces) {
+              if (!sql.includes(`'${prov}'`)) continue;
+              for (let off = 28; off >= 0; off--) {
+                const d = new Date("2026-09-16T00:00:00.000Z");
+                d.setUTCDate(d.getUTCDate() - off);
+                const iso = d.toISOString().slice(0, 10);
+                const val = prov === "Hà Nội" && off === 0 ? 250 : 40 + (off % 3);
+                rows.push({ slice_value: prov, date: iso, support_count: val, value: val });
+              }
+            }
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: input.candidateTables,
+              columns: ["slice_value", "date", "support_count", "value"],
+              rows,
+              maskedColumns: [],
+              attempts: 1,
+            };
+          }
+          return {
+            status: "ok",
+            sql,
+            tablesUsed: input.candidateTables,
+            columns: ["province", "channel_name", "total_orders"],
+            rows: [{ province: "Hà Nội", channel_name: "Shopee", total_orders: 180 }],
+            maskedColumns: [],
+            attempts: 1,
+          };
+        },
+      };
+
+      const res = await runAnomalyRunner({
+        subscriptions: [slicedSub],
+        targetDate: "2026-09-16",
+        manual: true,
+        queryExecutor: slicedExecutor,
+        queryPrincipal: QUERY_PRINCIPAL,
+        historyStore: new InMemoryAlertHistoryStore(),
+        digestQueue: new InMemoryDigestQueue(),
+        dispatcherOptions: { transport: async () => ({ ok: true, status: 200 }) },
+      });
+
+      expect(batchCalls).toBe(2);
+      expect(res.evaluatedSubscriptions).toBe(1);
+      expect(res.anomaliesDetected).toBe(1);
+      expect(res.alertsSent).toBe(1);
+      expect(res.sliceResults[0]?.sliceValue).toBe("Hà Nội");
+      expect(res.sliceResults[0]?.alert?.drilldownSegment).toContain("regions.province = 'Hà Nội'");
+    });
+
+    it("isolates national BH-FDR from sliced BY-FDR so many slices do not suppress national warnings", async () => {
+      const nationalSub: Subscription = {
+        id: "aov-national",
+        metricId: "metric:aov",
+        primaryDimension: "orders.purchase_date",
+        suggestedSecondaryDimensions: ["channels.channel_name"],
+        recipientId: "finance_lead",
+        recipientRole: "finance",
+        channel: "webhook",
+        digestPreference: "digest",
+        minSupport: 15,
+      };
+      const slicedSub: Subscription = {
+        id: "orders-by-province",
+        metricId: "metric:order_count",
+        primaryDimension: "orders.purchase_date",
+        sliceDimension: "regions.province",
+        suggestedSecondaryDimensions: ["regions.province"],
+        recipientId: "sales_director",
+        recipientRole: "sales_lead",
+        channel: "webhook",
+        digestPreference: "digest",
+        minSupport: 15,
+      };
+
+      const activeProvinces = Array.from({ length: 30 }, (_, idx) => `Prov-${idx + 1}`);
+      const executor: AlertQueryExecutor = {
+        run: async (input) => {
+          const sql = input.initialSql ?? "";
+          if (sql.includes("HAVING") && sql.includes("slice_value")) {
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: input.candidateTables,
+              columns: ["slice_value", "support_count"],
+              rows: activeProvinces.map((p) => ({ slice_value: p, support_count: 50 })),
+              maskedColumns: [],
+              attempts: 1,
+            };
+          }
+          if (sql.includes("AS slice_value")) {
+            const rows: Record<string, unknown>[] = [];
+            for (const p of activeProvinces) {
+              if (!sql.includes(`'${p}'`)) continue;
+              for (let off = 28; off >= 0; off--) {
+                const d = new Date("2026-09-25T00:00:00.000Z");
+                d.setUTCDate(d.getUTCDate() - off);
+                const iso = d.toISOString().slice(0, 10);
+                // Prov-1 gets borderline z ~ 2.3 (p ~ 0.021) which fails BY (0.05/30/4.0 = 0.0004)
+                const val = p === "Prov-1" && off === 0 ? 123 : (off % 2 === 0 ? 90 : 110);
+                rows.push({ slice_value: p, date: iso, support_count: 50, value: val });
+              }
+            }
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: input.candidateTables,
+              columns: ["slice_value", "date", "support_count", "value"],
+              rows,
+              maskedColumns: [],
+              attempts: 1,
+            };
+          }
+          if (sql.includes("AVG(order_agg.metric_amount)")) {
+            const rows: Record<string, unknown>[] = [];
+            for (let off = 28; off >= 0; off--) {
+              const d = new Date("2026-09-25T00:00:00.000Z");
+              d.setUTCDate(d.getUTCDate() - off);
+              const iso = d.toISOString().slice(0, 10);
+              const val = off === 0 ? 123 : off === 7 ? 95 : (off % 2 === 0 ? 90 : 110);
+              rows.push({ date: iso, support_count: 500, value: val });
+            }
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: input.candidateTables,
+              columns: ["date", "support_count", "value"],
+              rows,
+              maskedColumns: [],
+              attempts: 1,
+            };
+          }
+          return {
+            status: "ok",
+            sql,
+            tablesUsed: input.candidateTables,
+            columns: ["channel_name", "aov", "total_orders"],
+            rows: [{ channel_name: "Shopee", aov: 125, total_orders: 500 }],
+            maskedColumns: [],
+            attempts: 1,
+          };
+        },
+      };
+
+      const res = await runAnomalyRunner({
+        subscriptions: [nationalSub, slicedSub],
+        targetDate: "2026-09-25",
+        manual: true,
+        queryExecutor: executor,
+        queryPrincipal: QUERY_PRINCIPAL,
+        historyStore: new InMemoryAlertHistoryStore(),
+        digestQueue: new InMemoryDigestQueue(),
+        dispatcherOptions: { transport: async () => ({ ok: true, status: 200 }) },
+      });
+
+      const nationalResult = res.sliceResults.find((s) => s.subscriptionId === "aov-national");
+      const prov1Result = res.sliceResults.find(
+        (s) => s.subscriptionId === "orders-by-province" && s.sliceValue === "Prov-1",
+      );
+      expect(nationalResult?.isAnomaly).toBe(true);
+      expect(nationalResult?.severity).toBe("warning");
+      expect(prov1Result).toBeUndefined();
     });
   });
 });
