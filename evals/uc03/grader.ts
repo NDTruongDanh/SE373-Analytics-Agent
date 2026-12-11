@@ -178,7 +178,7 @@ function spanCostUsd(spans: EmittedSpan[]): number {
 
 function hasFallbackCaveat(caveats: string[]): boolean {
   return caveats.some((c) =>
-    /no model key|rate-limited|Draft validation failed|budget exceeded/i.test(c),
+    /no model key|rate-limited|Draft validation failed|budget exceeded|tạm thời quá tải|Không thể xác minh biểu đồ|Không thể định dạng|Không thể tạo biểu đồ|Chưa cấu hình mô hình/i.test(c),
   );
 }
 

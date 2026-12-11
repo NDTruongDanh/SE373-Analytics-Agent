@@ -2,9 +2,16 @@ import {
   InsightReportSchema,
   type ChartType,
   type InsightReport,
+  type OpenuiChartSpec,
   type SseThoughtSummaryData,
 } from "@shared/contracts";
-import { isVietnamese } from "../../answer/grounding.js";
+import {
+  buildColumnLabelMap,
+  buildVietnameseChartTitle,
+  displayCellLabel,
+  displayColumnLabel,
+  looksTechnicalIdentifier,
+} from "../../presentation/vietnameseLabels.js";
 import {
   createChatModel,
   createSemanticCacheContext,
@@ -36,6 +43,8 @@ import {
   validateChart,
 } from "../../validators/renderChart.js";
 import {
+  analyzeColumns,
+  effectiveCategoricalColumns,
   selectChartType,
   type SelectorBuffer,
 } from "../../validators/chartSelector.js";
@@ -59,10 +68,138 @@ import {
 export const UC03_VIZ_NODE = "viz";
 
 export const TRUNCATION_CAVEAT =
-  "Query results were truncated; totals or shares cannot be inferred from the partial result set.";
+  "Kết quả truy vấn đã bị cắt bớt giới hạn dòng; không thể suy diễn tổng toàn bộ hay tỷ trọng từ tập dữ liệu xem trước.";
 
 export const NARRATIVE_DOWNGRADE_CAVEAT =
   "Toàn bộ nhận định đã bị ẩn để tránh báo cáo một chiều sau khi loại nhận định tiêu cực hoặc cảnh báo duy nhất.";
+
+const CHART_TYPE_VI_NAMES: Record<ChartType, string> = {
+  line: "biểu đồ đường",
+  bar: "biểu đồ cột",
+  pie: "biểu đồ tròn",
+  scatter: "biểu đồ phân tán",
+  table: "bảng dữ liệu",
+  none: "tóm tắt số liệu",
+};
+
+function humanizeAxisLabel(
+  raw: string | undefined,
+  fallbackCol: string | undefined,
+  bufferColumns: readonly string[],
+): string | undefined {
+  const trimmed = raw?.trim();
+  if (trimmed) {
+    const matched = bufferColumns.find((col) => col.toLowerCase() === trimmed.toLowerCase());
+    if (matched) return displayColumnLabel(matched).slice(0, 128);
+    if (looksTechnicalIdentifier(trimmed)) return displayColumnLabel(trimmed).slice(0, 128);
+    return trimmed.slice(0, 128);
+  }
+  return fallbackCol ? displayColumnLabel(fallbackCol).slice(0, 128) : undefined;
+}
+
+export function humanizeChartSpec(
+  spec: OpenuiChartSpec,
+  buffer: SelectorBuffer,
+): OpenuiChartSpec {
+  const roles = analyzeColumns(buffer);
+  const categoricalCols = effectiveCategoricalColumns(roles, buffer);
+  const labelMap = buildColumnLabelMap(buffer.columns);
+
+  switch (spec.chart) {
+    case "LineChart":
+    case "BarChart": {
+      const xCol = spec.chart === "LineChart" ? roles.timeColumns[0] : categoricalCols[0];
+      const numCols = roles.numericColumns;
+      const labels = spec.labels.map(
+        (label) => displayCellLabel(label, xCol).slice(0, 256) || label,
+      );
+      const series = spec.series.map((s, idx) => {
+        const trimmed = s.category.trim();
+        const matchedCol = buffer.columns.find((col) => col.toLowerCase() === trimmed.toLowerCase());
+        const category = matchedCol
+          ? (labelMap[matchedCol] ?? displayColumnLabel(matchedCol))
+          : looksTechnicalIdentifier(trimmed)
+            ? displayColumnLabel(trimmed)
+            : s.category;
+        return {
+          ...s,
+          category: (category || (numCols[idx] ? displayColumnLabel(numCols[idx]!) : s.category)).slice(0, 128),
+        };
+      });
+      const xLabel = humanizeAxisLabel(spec.xLabel, xCol, buffer.columns);
+      const fallbackYCol = numCols.length === 1 ? numCols[0] : undefined;
+      const yLabel =
+        humanizeAxisLabel(spec.yLabel, fallbackYCol, buffer.columns) ??
+        (series.length === 1 ? series[0]!.category.slice(0, 128) : undefined);
+      return {
+        ...spec,
+        labels,
+        series,
+        ...(xLabel ? { xLabel } : {}),
+        ...(yLabel ? { yLabel } : {}),
+      };
+    }
+    case "PieChart": {
+      const catCol = categoricalCols[0];
+      return {
+        ...spec,
+        labels: spec.labels.map(
+          (label) => displayCellLabel(label, catCol).slice(0, 256) || label,
+        ),
+      };
+    }
+    case "ScatterChart": {
+      const [xCol, yCol] = roles.numericColumns;
+      const xLabel = humanizeAxisLabel(spec.xLabel, xCol, buffer.columns);
+      const yLabel = humanizeAxisLabel(spec.yLabel, yCol, buffer.columns);
+      const datasets = spec.datasets.map((ds) => {
+        const trimmed = ds.name.trim();
+        const matched = buffer.columns.find((col) => col.toLowerCase() === trimmed.toLowerCase());
+        let name = ds.name;
+        if (matched) {
+          name = labelMap[matched] ?? displayColumnLabel(matched);
+        } else if (looksTechnicalIdentifier(trimmed)) {
+          name = xLabel && yLabel ? `${yLabel} theo ${xLabel}` : displayColumnLabel(trimmed);
+        }
+        return { ...ds, name: name.slice(0, 128) };
+      });
+      return {
+        ...spec,
+        datasets,
+        ...(xLabel ? { xLabel } : {}),
+        ...(yLabel ? { yLabel } : {}),
+      };
+    }
+    case "Table": {
+      const columns = spec.columns.map((col) => {
+        const trimmed = col.label.trim();
+        const matched = buffer.columns.find(
+          (bufCol) =>
+            bufCol.toLowerCase() === trimmed.toLowerCase() ||
+            (labelMap[bufCol] ?? "").toLowerCase() === trimmed.toLowerCase(),
+        );
+        const label = matched
+          ? (labelMap[matched] ?? displayColumnLabel(matched))
+          : looksTechnicalIdentifier(trimmed)
+            ? displayColumnLabel(trimmed)
+            : col.label;
+        const cellCol = matched ?? trimmed;
+        return {
+          ...col,
+          label: label.slice(0, 128),
+          data: col.data.map((cell) =>
+            typeof cell === "string"
+              ? displayCellLabel(cell, cellCol).slice(0, 1000) || cell
+              : cell,
+          ),
+        };
+      });
+      return { ...spec, columns };
+    }
+    case "None":
+      return spec;
+  }
+}
 
 export const VIZ_CANCELLED_BY_USER_CODE = "VIZ_CANCELLED_BY_USER";
 
@@ -86,6 +223,7 @@ export interface Uc03VizSpec {
   kind: "insight_report";
   report: InsightReport;
   openuiLang: string;
+  chartTitle?: string;
   stripped: StrippedClaim[];
   repairs: number;
   deterministic: boolean;
@@ -189,7 +327,7 @@ function fallbackReport(
     chartReason:
       effective === chartType
         ? reason
-        : `${reason} Fell back to ${effective}: the buffer backs no ${chartType} chart.`,
+        : `${reason} Đã chuyển sang ${CHART_TYPE_VI_NAMES[effective]} vì dữ liệu hiện tại chưa phù hợp để vẽ ${CHART_TYPE_VI_NAMES[chartType]}.`,
     insights: [],
     caveats: resolveCaveats(effective),
   });
@@ -270,7 +408,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
     const stateCaveats = state.caveats ?? [];
     const baseCaveats = [
       ...(state.status === "no_data"
-        ? ["No rows matched the filters; no chart is drawn."]
+        ? ["Không tìm thấy dòng dữ liệu phù hợp với điều kiện đã hỏi; không vẽ biểu đồ."]
         : truncated
           ? [TRUNCATION_CAVEAT]
           : []),
@@ -293,22 +431,17 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
     if (model === null || state.status === "no_data") {
       const caveats =
         model === null && state.status === "ok" && !hasRcaReportWithoutRows
-          ? [...baseCaveats, "Insight synthesis skipped: no model key configured."]
+          ? [...baseCaveats, "Chưa cấu hình mô hình tổng hợp nhận định; đang hiển thị biểu đồ từ dữ liệu thực tế."]
           : baseCaveats;
       report = fallbackReport(buffer, selection.chartType, selection.reason, caveats);
     } else if (rt.vizSignal?.aborted) {
       cancelledByUser = true;
-      const vi = isVietnamese(state.question);
       report = tableFallbackReport(
         buffer,
-        vi
-          ? "Hiển thị dữ liệu thô dạng bảng theo yêu cầu của bạn."
-          : "Showing raw query data as a table per your request.",
+        "Hiển thị dữ liệu thô dạng bảng theo yêu cầu của bạn.",
         [
           ...baseCaveats,
-          vi
-            ? "Đã dừng tạo biểu đồ; hiển thị bảng dữ liệu thô."
-            : "Chart generation stopped; showing the raw data table instead.",
+          "Đã dừng tạo biểu đồ; hiển thị bảng dữ liệu thô.",
         ],
       );
     } else {
@@ -453,10 +586,14 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
             }
           }
           if (finalInsights.length === 0 && stripped.length === 0) {
-            caveats.push("No verifiable claims could be grounded in the query results.");
+            caveats.push("Chưa có nhận định nào đủ căn cứ số liệu để hiển thị.");
           }
+          const humanizedCandidate = humanizeChartSpec(activeDraft.chartSpec, buffer);
+          const revalidated = validateChart(activeDraft.chartType, humanizedCandidate, buffer);
+          const finalChartSpec = revalidated.ok ? revalidated.spec : activeDraft.chartSpec;
           report = InsightReportSchema.parse({
             ...activeDraft,
+            chartSpec: finalChartSpec,
             insights: finalInsights,
             caveats,
           });
@@ -467,17 +604,12 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
             repairs = attemptedRepairs;
             promptTokens = 0;
             completionTokens = 0;
-            const vi = isVietnamese(state.question);
             report = tableFallbackReport(
               buffer,
-              vi
-                ? "Hiển thị dữ liệu thô dạng bảng theo yêu cầu của bạn."
-                : "Showing raw query data as a table per your request.",
+              "Hiển thị dữ liệu thô dạng bảng theo yêu cầu của bạn.",
               [
                 ...baseCaveats,
-                vi
-                  ? "Đã dừng tạo biểu đồ; hiển thị bảng dữ liệu thô."
-                  : "Chart generation stopped; showing the raw data table instead.",
+                "Đã dừng tạo biểu đồ; hiển thị bảng dữ liệu thô.",
               ],
             );
           } else {
@@ -496,7 +628,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
               completionTokens = 0;
               report = tableFallbackReport(buffer, selection.reason, [
                 ...baseCaveats,
-                "Insight synthesis skipped: model rate-limited; showing the result table instead.",
+                "Hệ thống mô hình tạm thời quá tải; đang hiển thị bảng dữ liệu kết quả.",
               ]);
             } else {
               const cls = classifyModelError(error);
@@ -506,29 +638,29 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
                 report = tableFallbackReport(buffer, selection.reason, [
                   ...baseCaveats,
                   cls.reason === "timeout"
-                    ? "Insight synthesis timed out; showing the result table instead."
-                    : "Insight synthesis was aborted; showing the result table instead.",
+                    ? "Quá trình tạo nhận định vượt quá thời gian chờ; đang hiển thị bảng dữ liệu kết quả."
+                    : "Quá trình tạo nhận định đã bị hủy; đang hiển thị bảng dữ liệu kết quả.",
                 ]);
               } else if (classifyModelReaskFailure(error)?.formatFailure === true) {
                 repairs = attemptedRepairs;
                 promptTokens = estimateTokens(promptText, "fallback");
                 report = tableFallbackReport(buffer, selection.reason, [
                   ...baseCaveats,
-                  "Draft validation failed after one format re-ask; showing the result table instead.",
+                  "Không thể định dạng báo cáo nhận định sau khi thử lại; đang hiển thị bảng dữ liệu kết quả.",
                 ]);
               } else if (error instanceof VizDraftValidationError) {
                 repairs = error.repairs;
                 promptTokens = estimateTokens(promptText, "fallback");
                 report = tableFallbackReport(buffer, selection.reason, [
                   ...baseCaveats,
-                  `Draft validation failed after ${error.repairs} chart repairs; showing the result table instead.`,
+                  `Không thể xác minh biểu đồ sau ${error.repairs} lần chỉnh sửa; đang hiển thị bảng dữ liệu kết quả.`,
                 ]);
               } else {
                 repairs = attemptedRepairs;
                 promptTokens = estimateTokens(promptText, "fallback");
                 report = tableFallbackReport(buffer, selection.reason, [
                   ...baseCaveats,
-                  "Insight synthesis failed unexpectedly; showing the result table instead.",
+                  "Không thể tạo nhận định do gặp sự cố bất ngờ; đang hiển thị bảng dữ liệu kết quả.",
                 ]);
               }
             }
@@ -573,8 +705,13 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
       });
     }
 
+    const chartTitle = buildVietnameseChartTitle(
+      state.question,
+      report.chartSpec,
+      buffer.columns,
+    );
     const openuiLang = serializeOpenuiLang({
-      title: state.question.slice(0, 200) || "Query results",
+      title: chartTitle,
       spec: report.chartSpec,
       notes: report.insights.slice(0, 2).map((insight) => insight.claim),
     });
@@ -598,6 +735,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
       kind: "insight_report",
       report,
       openuiLang,
+      chartTitle,
       stripped,
       repairs,
       deterministic: model === null,
