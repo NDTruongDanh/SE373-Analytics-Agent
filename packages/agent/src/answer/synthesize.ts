@@ -25,10 +25,15 @@ import {
   AnswerClaimSchema,
   AnswerDraftSchema,
   buildAnswerPrompt,
+  buildAnswerRepairPrompt,
   prepareAnswerRows,
-  verifyAnswerDraft,
+  verifyAnswerDraftDetailed,
   verifySingleAnswerClaim,
+  type AnswerClaimFailure,
+  type AnswerDraft,
+  type AnswerDraftVerification,
 } from "./grounding.js";
+import { isCaveatClaim, isNegativeMovementClaim } from "../validators/claimValidator.js";
 import type {
   AgentState,
   AgentStatus,
@@ -150,7 +155,7 @@ function formatPreviewSummary(state: AgentState): string {
   const intro = state.rowCount !== null && !state.resultTruncated
     ? `Tìm thấy ${state.rowCount} dòng kết quả:`
     : "Kết quả xem trước:";
-  return [intro, `${formattedRows.join("; ")}.`, previewCaveat(state, rows.length)]
+  return [intro, `${formattedRows.join("; ")}.`, previewCaveat(state, shown.length)]
     .filter(Boolean)
     .join(" ");
 }
@@ -213,12 +218,52 @@ function budgetTripUpdate(
   };
 }
 
+function canKeepPartialClaims(
+  draftClaims: AnswerDraft["claims"],
+  evaluation: AnswerDraftVerification,
+): boolean {
+  if (evaluation.verified.length === 0) return false;
+  if (evaluation.failures.length === 0) return true;
+  if (evaluation.failures.some((failure) => failure.code === "prompt_injection")) return false;
+
+  const failedClaims = evaluation.failures
+    .map((failure) => draftClaims[failure.claimIndex])
+    .filter((claim): claim is AnswerDraft["claims"][number] => Boolean(claim));
+
+  const strippedSoleNegative =
+    evaluation.failures.some(
+      (failure) =>
+        failure.expected === "decrease/lower" ||
+        Boolean(draftClaims[failure.claimIndex] && isNegativeMovementClaim(draftClaims[failure.claimIndex]!.claim)),
+    ) && !evaluation.verified.some((claim) => isNegativeMovementClaim(claim.claim));
+
+  const strippedSoleCaveat =
+    failedClaims.some((claim) => isCaveatClaim(claim.claim)) &&
+    !evaluation.verified.some((claim) => isCaveatClaim(claim.claim));
+
+  return !strippedSoleNegative && !strippedSoleCaveat;
+}
+
+function shouldAdoptRepair(
+  current: AnswerDraftVerification,
+  repaired: AnswerDraftVerification,
+): boolean {
+  if (repaired.failures.length === 0) return true;
+  if (repaired.verified.length > current.verified.length) return true;
+  return (
+    repaired.verified.length === current.verified.length &&
+    repaired.failures.length < current.failures.length
+  );
+}
+
 export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): SynthesizeFn {
   return async (state: AgentState, rt: RootRuntime): Promise<AgentUpdate> => {
     const started = Date.now();
     let update = synthesizeAnswer(state);
     let mode = "deterministic";
     let streamedText = "";
+    let repairedClaims = false;
+    let failedClaims: AnswerClaimFailure[] = [];
     const shouldDraft = state.route === "text-to-sql" && state.status === "ok" &&
       !state.budgetExceeded && state.answerText.trim() === "" &&
       readVerifiedInsights(state.vizSpec) === null && !skipModelAfterVizFailure(state.vizSpec) &&
@@ -296,20 +341,79 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
               const usage = unaccountedUsage(out);
               const tokens = usage.inputTokens + usage.outputTokens;
               recordLlmCall(budget, tokens > 0 ? tokens : estimateTokens(prompt, JSON.stringify(out.parsed)));
-              const checked = verifyAnswerDraft(out.parsed, state, prepared);
+
+              let activeDraft = out.parsed;
+              let evaluation = verifyAnswerDraftDetailed(activeDraft, state, prepared);
+              let totalInputTokens = out.inputTokens;
+              let totalOutputTokens = out.outputTokens;
+
+              if (
+                evaluation.failures.length > 0 &&
+                !checkBudget(budget).tripped &&
+                Date.now() < budget.deadlineMs
+              ) {
+                const repairPrompt = buildAnswerRepairPrompt(prompt, evaluation.failures);
+                try {
+                  const repairedOut = await invokeJsonWithUsage(model, AnswerDraftSchema, repairPrompt, {
+                    budget,
+                    deadlineMs: budget.deadlineMs,
+                    emit: rt.emit,
+                    node: "answer",
+                    name: "answer_repair",
+                    formatReaskLimit: 0,
+                    ...(rt.stream
+                      ? {
+                          onThoughtSummary: (data) =>
+                            rt.stream?.({ type: "thought_summary", node: "answer", data }),
+                        }
+                      : {}),
+                  });
+                  const repairUsage = unaccountedUsage(repairedOut);
+                  const repairTokens = repairUsage.inputTokens + repairUsage.outputTokens;
+                  recordLlmCall(
+                    budget,
+                    repairTokens > 0
+                      ? repairTokens
+                      : estimateTokens(repairPrompt, JSON.stringify(repairedOut.parsed)),
+                  );
+                  totalInputTokens += repairedOut.inputTokens;
+                  totalOutputTokens += repairedOut.outputTokens;
+                  const repairedEval = verifyAnswerDraftDetailed(repairedOut.parsed, state, prepared);
+                  if (shouldAdoptRepair(evaluation, repairedEval)) {
+                    activeDraft = repairedOut.parsed;
+                    evaluation = repairedEval;
+                    repairedClaims = true;
+                  }
+                } catch {
+                  // Keep attempt-1 verification outcome when best-effort repair fails or times out.
+                }
+              }
+
+              failedClaims = evaluation.failures;
+              const keepVerified = canKeepPartialClaims(activeDraft.claims, evaluation);
+              const checkedText = keepVerified
+                ? redactPII(evaluation.verified.map((claim) => claim.claim.trim()).join(" ")).redacted
+                : null;
               update = {
                 ...update,
-                ...(checked !== null ? {
-                  answerText: [checked, previewCaveat(state, prepared.rows.length)].filter(Boolean).join(" "),
+                ...(checkedText !== null ? {
+                  answerText: [checkedText, previewCaveat(state, prepared.rows.length)].filter(Boolean).join(" "),
                 } : {}),
                 budget: { llmCalls: budget.llmCalls - startCalls, tokensUsed: budget.tokensUsed - startTokens },
                 telemetry: {
-                  promptTokens: out.inputTokens,
-                  completionTokens: out.outputTokens,
+                  promptTokens: totalInputTokens,
+                  completionTokens: totalOutputTokens,
                   latencyMs: Date.now() - started,
                 },
               };
-              mode = checked !== null ? "model_verified" : "validation_fallback";
+              mode =
+                checkedText === null
+                  ? "validation_fallback"
+                  : evaluation.failures.length === 0
+                    ? repairedClaims
+                      ? "model_repaired"
+                      : "model_verified"
+                    : "model_partial_verified";
             } catch (error) {
               const tripReason = budgetTripReasonFromError(error) ??
                 (Date.now() >= budget.deadlineMs ? "deadline" : undefined);
@@ -348,6 +452,17 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
           status: update.status ?? state.status,
           answerLength: typeof update.answerText === "string" ? update.answerText.length : state.answerText.length,
           mode,
+          ...(repairedClaims ? { repairedClaims: true } : {}),
+          ...(failedClaims.length > 0
+            ? {
+                failedClaimCount: failedClaims.length,
+                failedClaims: failedClaims.map((failure) => ({
+                  claimIndex: failure.claimIndex,
+                  code: failure.code,
+                  reason: redactPII(failure.reason).redacted.slice(0, 240),
+                })),
+              }
+            : {}),
         },
       });
     }
