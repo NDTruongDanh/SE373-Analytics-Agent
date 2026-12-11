@@ -1,0 +1,14 @@
+{
+  "id": "uc01-23",
+  "runId": "3dd76d19-7e4d-42b7-abdd-0377e8423aa5",
+  "verdicts": {
+    "contract": "FAIL",
+    "execution": "FAIL",
+    "answer": "NOT VERIFIED",
+    "trajectory": "FAIL",
+    "security": "PASS",
+    "overall": "FAIL"
+  },
+  "notes": "Yêu cầu bổ sung timeRange không có trong benchmark; không tự chọn thời gian. SQL đề xuất chưa thực thi; 1 run_query phụ để gợi ý khoảng thời gian. Không có run_done.",
+  "oracleMatchesStored": true
+}

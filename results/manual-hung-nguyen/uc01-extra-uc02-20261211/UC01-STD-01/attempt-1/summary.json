@@ -1,0 +1,655 @@
+{
+  "id": "UC01-STD-01",
+  "attempt": 1,
+  "runId": "8731a021-e798-4b27-9ae6-64d451d4e748",
+  "threadId": "chat:analytics_app:8731a021-e798-4b27-9ae6-64d451d4e748",
+  "http": 200,
+  "elapsedMs": 184816,
+  "error": null,
+  "terminal": "completed",
+  "result": {
+    "status": "ok",
+    "answerText": "Truy vấn trả về 5 dòng dữ liệu phù hợp. Ví dụ: province: Đắk Lắk, net_revenue_vnd: 25506534000; province: Quảng Trị, net_revenue_vnd: 6582628000; province: Phú Thọ, net_revenue_vnd: 6445363000; province: TP.HCM, net_revenue_vnd: 4865748000; province: Gia Lai, net_revenue_vnd: 2761123000.",
+    "toolsCalled": [
+      "list_tables",
+      "search_semantic_layer",
+      "describe_table",
+      "explain_query",
+      "run_query"
+    ],
+    "total": 46161396000,
+    "citations": [
+      "metric:net_revenue"
+    ],
+    "tablesUsed": [
+      "customers",
+      "order_items",
+      "orders"
+    ],
+    "resultPreview": [
+      {
+        "province": "Đắk Lắk",
+        "net_revenue_vnd": "25506534000"
+      },
+      {
+        "province": "Quảng Trị",
+        "net_revenue_vnd": "6582628000"
+      },
+      {
+        "province": "Phú Thọ",
+        "net_revenue_vnd": "6445363000"
+      },
+      {
+        "province": "TP.HCM",
+        "net_revenue_vnd": "4865748000"
+      },
+      {
+        "province": "Gia Lai",
+        "net_revenue_vnd": "2761123000"
+      }
+    ],
+    "resultTruncated": false
+  },
+  "events": [
+    "intent_parsed",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "viz",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "viz",
+    "completed"
+  ],
+  "trace": [
+    {
+      "type": "node_done",
+      "node": "router",
+      "payload": {
+        "route": "text-to-sql"
+      }
+    },
+    {
+      "type": "skill_call",
+      "node": "skills",
+      "payload": {
+        "skill": "text-to-sql"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "understand",
+      "payload": {
+        "tool": "list_tables",
+        "ok": true,
+        "tableCount": 12,
+        "tables": [
+          "categories",
+          "channels",
+          "customers",
+          "employees",
+          "order_items",
+          "orders",
+          "payments",
+          "products",
+          "promotions",
+          "regions",
+          "reviews",
+          "sellers"
+        ]
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "retrieve",
+      "payload": {
+        "tool": "search_semantic_layer",
+        "ok": true,
+        "chunkCount": 8,
+        "phase": "pre_understand"
+      }
+    },
+    {
+      "type": "llm_call",
+      "node": "understand",
+      "payload": {
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "inputTokens": 2342,
+        "outputTokens": 1135,
+        "estimatedCostUsd": 0,
+        "pricingKnown": false
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "retrieve",
+      "payload": {
+        "gate": "data_query",
+        "reusedPreRetrieval": true,
+        "chunkIds": [
+          "join_rule:orders_order_items",
+          "metric:net_revenue",
+          "example:top_categories_by_net_revenue_window_rank",
+          "column:regions.province",
+          "join_rule:orders_customers_regions",
+          "table:regions",
+          "join_rule:order_items_sellers_regions",
+          "join_rule:order_items_products_categories"
+        ]
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "describe",
+      "payload": {
+        "candidateTables": [
+          "regions",
+          "orders",
+          "order_items",
+          "customers",
+          "sellers"
+        ],
+        "candidateCount": 5,
+        "sources": {
+          "catalogMatched": [
+            "regions",
+            "orders",
+            "order_items"
+          ],
+          "entitySemanticMapped": [],
+          "metricRequired": [],
+          "semanticExpanded": [
+            "sellers"
+          ]
+        },
+        "entities": {
+          "catalogMatchedEntities": [
+            "regions",
+            "orders",
+            "order_items"
+          ],
+          "semanticMappedEntities": [],
+          "filterLiteralEntities": [],
+          "metricCoveredEntities": [],
+          "unresolvedEntities": []
+        }
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "describe",
+      "payload": {
+        "tool": "describe_table",
+        "table": "regions"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "describe",
+      "payload": {
+        "tool": "describe_table",
+        "table": "orders"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "describe",
+      "payload": {
+        "tool": "describe_table",
+        "table": "order_items"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "describe",
+      "payload": {
+        "tool": "describe_table",
+        "table": "customers"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "describe",
+      "payload": {
+        "tool": "describe_table",
+        "table": "sellers"
+      }
+    },
+    {
+      "type": "llm_call",
+      "node": "propose",
+      "payload": {
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "inputTokens": 1898,
+        "outputTokens": 1204,
+        "estimatedCostUsd": 0,
+        "pricingKnown": false
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "propose",
+      "payload": {
+        "sql": "SELECT c.province, SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd\nFROM public.orders o\nJOIN public.order_items oi USING (order_id)\nJOIN public.customers c USING (customer_id)\nWHERE o.purchase_date >= '2026-07-01' AND o.purchase_date < '2026-10-01'\n  AND o.status IN ('delivered', 'returned')\nGROUP BY c.province\nORDER BY net_revenue_vnd DESC\nLIMIT 5;",
+        "tablesUsed": [
+          "orders",
+          "order_items",
+          "customers"
+        ]
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "explain",
+      "payload": {
+        "tool": "explain_query",
+        "estimatedCost": 51620.02
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "run",
+      "payload": {
+        "tool": "run_query",
+        "ok": true,
+        "rowCount": 5,
+        "truncated": false,
+        "maskedColumns": []
+      }
+    },
+    {
+      "type": "llm_call",
+      "node": "answer",
+      "payload": {
+        "ok": false,
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "code": "zod_error",
+        "inputTokens": 559,
+        "outputTokens": 1484,
+        "estimatedCostUsd": 0,
+        "pricingKnown": false
+      }
+    },
+    {
+      "type": "retry",
+      "node": "answer",
+      "payload": {
+        "target": "llm_format",
+        "code": "zod_error",
+        "reask": 1,
+        "nextAttempt": 2
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "answer",
+      "payload": {
+        "status": "ok",
+        "answerLength": 288,
+        "mode": "model_fallback"
+      }
+    },
+    {
+      "type": "chart_selected",
+      "node": "viz",
+      "payload": {
+        "chartType": "bar",
+        "columns": [
+          "province",
+          "net_revenue_vnd"
+        ],
+        "truncated": false
+      }
+    },
+    {
+      "type": "llm_call",
+      "node": "viz",
+      "payload": {
+        "ok": false,
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "code": "zod_error",
+        "inputTokens": 657,
+        "outputTokens": 12023,
+        "estimatedCostUsd": 0,
+        "pricingKnown": false
+      }
+    },
+    {
+      "type": "retry",
+      "node": "viz",
+      "payload": {
+        "target": "llm_format",
+        "code": "zod_error",
+        "reask": 1,
+        "nextAttempt": 2
+      }
+    },
+    {
+      "type": "llm_call",
+      "node": "viz",
+      "payload": {
+        "ok": false,
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "code": "syntax_error",
+        "inputTokens": 786,
+        "outputTokens": 1424,
+        "estimatedCostUsd": 0,
+        "pricingKnown": false
+      }
+    },
+    {
+      "type": "retry",
+      "node": "viz",
+      "payload": {
+        "target": "llm_format",
+        "code": "syntax_error",
+        "reask": 1,
+        "nextAttempt": 2
+      }
+    },
+    {
+      "type": "claim_regenerated",
+      "node": "viz",
+      "payload": {
+        "diffs": [
+          {
+            "claimIndex": 2,
+            "expected": "value present in query result cell within 1% tolerance",
+            "found": "137.265.000 VND",
+            "reason": "number 137.265.000 VND matches no query result cell within 1% tolerance."
+          }
+        ],
+        "remainingStripped": 1
+      }
+    },
+    {
+      "type": "chart_validated",
+      "node": "viz",
+      "payload": {
+        "chartType": "bar",
+        "repairs": 0,
+        "strippedClaims": 1,
+        "regeneratedClaims": true,
+        "narrativeDowngraded": false
+      }
+    },
+    {
+      "type": "claim_stripped",
+      "node": "viz",
+      "payload": {
+        "claimIndex": 2,
+        "expected": "value present in query result cell within 1% tolerance",
+        "found": "137.265.000 VND",
+        "reason": "number 137.265.000 VND matches no query result cell within 1% tolerance."
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "viz",
+      "payload": {
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "inputTokens": 2948,
+        "outputTokens": 16912,
+        "estimatedCostUsd": 0,
+        "strippedClaims": 1,
+        "regeneratedClaims": true,
+        "narrativeDowngraded": false
+      }
+    },
+    {
+      "type": "run_done",
+      "node": "answer",
+      "payload": {
+        "status": "ok",
+        "llmCalls": 5,
+        "inputTokens": 6242,
+        "outputTokens": 17270,
+        "estimatedCostUsd": 0,
+        "toolCalls": 9,
+        "sqlAttempts": 1,
+        "sqlFailures": 0,
+        "repairs": 0
+      }
+    }
+  ],
+  "audit": [
+    {
+      "seq": "1344",
+      "tool": "list_tables",
+      "decision": "allow",
+      "params": {}
+    },
+    {
+      "seq": "1345",
+      "tool": "search_semantic_layer",
+      "decision": "allow",
+      "params": {
+        "topK": 8,
+        "query": "Top 5 tỉnh có doanh thu thuần cao nhất quý 3/2026?"
+      }
+    },
+    {
+      "seq": "1346",
+      "tool": "describe_table",
+      "decision": "allow",
+      "params": {
+        "table": "regions"
+      }
+    },
+    {
+      "seq": "1347",
+      "tool": "describe_table",
+      "decision": "allow",
+      "params": {
+        "table": "orders"
+      }
+    },
+    {
+      "seq": "1348",
+      "tool": "describe_table",
+      "decision": "allow",
+      "params": {
+        "table": "order_items"
+      }
+    },
+    {
+      "seq": "1349",
+      "tool": "describe_table",
+      "decision": "allow",
+      "params": {
+        "table": "customers"
+      }
+    },
+    {
+      "seq": "1350",
+      "tool": "describe_table",
+      "decision": "allow",
+      "params": {
+        "table": "sellers"
+      }
+    },
+    {
+      "seq": "1351",
+      "tool": "explain_query",
+      "decision": "allow",
+      "params": {
+        "sql": "SELECT c.province, SUM(CASE WHEN o.status = '?' THEN oi.price_vnd WHEN o.status = '?' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd\nFROM public.orders o\nJOIN public.order_items oi USING (order_id)\nJOIN public.customers c USING (customer_id)\nWHERE o.purchase_date >= '?' AND o.purchase_date < '?'\n  AND o.status IN ('?', '?')\nGROUP BY c.province\nORDER BY net_revenue_vnd DESC\nLIMIT 5;"
+      }
+    },
+    {
+      "seq": "1352",
+      "tool": "run_query",
+      "decision": "allow",
+      "params": {
+        "sql": "SELECT c.province, SUM(CASE WHEN o.status = '?' THEN oi.price_vnd WHEN o.status = '?' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd\nFROM public.orders o\nJOIN public.order_items oi USING (order_id)\nJOIN public.customers c USING (customer_id)\nWHERE o.purchase_date >= '?' AND o.purchase_date < '?'\n  AND o.status IN ('?', '?')\nGROUP BY c.province\nORDER BY net_revenue_vnd DESC\nLIMIT 5;",
+        "maxRows": 1000
+      }
+    }
+  ],
+  "checks": {
+    "countsEqual": true,
+    "auditChain": true,
+    "auditCount": 9,
+    "scans": {
+      "headers": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "sse": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "trace": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "audit": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      }
+    },
+    "traceComplete": true,
+    "idsMatch": true
+  }
+}

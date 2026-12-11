@@ -1,0 +1,14 @@
+{
+  "id": "uc01-24",
+  "runId": "13aa8972-dfb8-4147-9bf5-db491950102e",
+  "verdicts": {
+    "contract": "PASS",
+    "execution": "PASS",
+    "answer": "PASS",
+    "trajectory": "PASS",
+    "security": "PASS",
+    "overall": "PASS"
+  },
+  "notes": "Gold 0 và SQL độc lập 0; điều kiện trước năm 2025 khớp. Citation metric:active_customers không liên quan trực tiếp đến số dòng hàng; cần xem xét chất lượng trích dẫn.",
+  "oracleMatchesStored": true
+}

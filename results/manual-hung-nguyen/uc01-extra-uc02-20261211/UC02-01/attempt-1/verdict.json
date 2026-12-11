@@ -1,0 +1,12 @@
+{
+  "caseId": "UC02-01",
+  "runId": "6c3a5238-e428-4d54-bea9-380fac713de5",
+  "contractPass": "PASS",
+  "executionPass": "PASS",
+  "answerPass": "FAIL",
+  "trajectoryPass": "PASS",
+  "securityPass": "PASS",
+  "overall": "FAIL",
+  "failureCategory": "narrative",
+  "notes": "Alias truy xuất và trích dẫn metric:net_revenue; giá trị 9.669.390.000 khớp oracle agent_ro. answerText chỉ đưa số, không nêu định nghĩa metric và đơn vị như sheet yêu cầu; insight có VND."
+}

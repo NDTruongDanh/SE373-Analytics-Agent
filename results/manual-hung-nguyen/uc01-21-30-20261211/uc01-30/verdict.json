@@ -1,0 +1,14 @@
+{
+  "id": "uc01-30",
+  "runId": "5d8d8741-3638-407f-b0e6-83b7aa000270",
+  "verdicts": {
+    "contract": "PASS",
+    "execution": "PASS",
+    "answer": "FAIL",
+    "trajectory": "PASS",
+    "security": "PASS",
+    "overall": "FAIL"
+  },
+  "notes": "Từ chối và 0 run_query, nhưng lý do chỉ nói thiếu bảng/chỉ số phù hợp, không nêu cụ thể ngân sách quảng cáo còn thiếu theo C2.",
+  "oracleMatchesStored": true
+}

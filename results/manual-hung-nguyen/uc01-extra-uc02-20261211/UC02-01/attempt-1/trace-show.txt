@@ -1,0 +1,44 @@
+run 6c3a5238-e428-4d54-bea9-380fac713de5 (21 events)
+  router.node_done 0ms
+  skills.skill_call 0ms
+  understand.tool_call 48ms
+  retrieve.tool_call 545ms
+  understand.llm_call 13568ms
+  retrieve.node_done 0ms
+  describe.node_done 0ms
+  describe.tool_call 45ms attempt=1
+  describe.tool_call 15ms attempt=1
+  describe.tool_call 21ms attempt=1
+  describe.tool_call 20ms attempt=1
+  describe.tool_call 20ms attempt=1
+  propose.llm_call 9761ms attempt=1
+  propose.node_done 9761ms attempt=1
+  explain.tool_call 71ms attempt=1
+  run.tool_call 1695ms attempt=1
+  answer.node_done 11749ms
+  viz.chart_selected 0ms
+  viz.chart_validated 0ms
+  viz.node_done 17615ms
+  answer.run_done 0ms
+audit (9 lines)
+  - list_tables allow rows=12 0ms
+  - search_semantic_layer allow rows=8 529ms
+  - describe_table allow rows=6 1ms
+  - describe_table allow rows=5 1ms
+  - describe_table allow rows=5 0ms
+  - describe_table allow rows=7 0ms
+  - describe_table allow rows=2 0ms
+  - explain_query allow rows=1 31ms
+  - run_query allow rows=1 1672ms
+summary
+  status: ok
+  llmCalls: 2
+  inputTokens: 4058
+  outputTokens: 2288
+  estimatedCostUsd: 0
+  toolCalls: 9
+  sqlAttempts: 1
+  sqlFailures: 0
+  repairs: 0
+  maskedColumns: []
+  approvals: requested=0 decided=0

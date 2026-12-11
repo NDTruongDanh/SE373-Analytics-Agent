@@ -1,0 +1,75 @@
+event: intent_parsed
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"intent_parsed","data":{"phase":"starting"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-2","title":"Identify Intent & Required Output Structure:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-2","title":"Identify Intent & Required Output Structure:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-3","title":"Deconstruct the Question:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-3","title":"Deconstruct the Question:","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-4","title":"Now, I need to map this to the available tables: categories, channels, customers, employees, orderitems, orders,…","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-4","title":"Now, I need to map this to the available tables: categories, channels, customers, employees, orderitems, orders,…","index":4,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-5","title":"Is there an \"advertising budget\" table or column?","index":5,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-5","title":"Is there an \"advertising budget\" table or column?","index":5,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-6","title":"Let's look at the semantic references for clues: - No specific mention of \"advertising budget\".","index":6,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-6","title":"Let's look at the semantic references for clues: - No specific mention of \"advertising budget\".","index":6,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-7","title":"Given the constraints: - I need to return a JSON with the specified keys.","index":7,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-7","title":"Given the constraints: - I need to return a JSON with the specified keys.","index":7,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-8","title":"- dimensions: possibly none, or maybe \"channel\" if advertising budget is per channel, but the question doesn't specify.","index":8,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-8","title":"- dimensions: possibly none, or maybe \"channel\" if advertising budget is per channel, but the question doesn't specify.","index":8,"phase":"done"}}
+
+event: answer_delta
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"answer","event":"answer_delta","data":{"delta":"Không tìm thấy bảng hoặc chỉ số phù hợp trong "}}
+
+event: answer_delta
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"answer","event":"answer_delta","data":{"delta":"dữ liệu hiện có để trả lời câu hỏi. Các bảng "}}
+
+event: answer_delta
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"answer","event":"answer_delta","data":{"delta":"hiện có: categories, channels, customers, "}}
+
+event: answer_delta
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"answer","event":"answer_delta","data":{"delta":"employees, order_items, orders, payments, "}}
+
+event: answer_delta
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"answer","event":"answer_delta","data":{"delta":"products."}}
+
+event: completed
+data: {"runId":"5d8d8741-3638-407f-b0e6-83b7aa000270","threadId":"chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270","node":"answer","event":"completed","data":{"status":"cannot_answer","answerText":"Không tìm thấy bảng hoặc chỉ số phù hợp trong dữ liệu hiện có để trả lời câu hỏi. Các bảng hiện có: categories, channels, customers, employees, order_items, orders, payments, products.","toolsCalled":["list_tables","search_semantic_layer"],"total":0}}
+

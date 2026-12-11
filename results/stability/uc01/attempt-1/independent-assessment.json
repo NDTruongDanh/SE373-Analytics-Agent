@@ -1,0 +1,100 @@
+{
+  "attempt": 1,
+  "datasetVersion": "olist-vi-2025-2026-v1",
+  "total": 30,
+  "overall": {
+    "passed": 22,
+    "total": 30,
+    "rate": 0.7333333333333333
+  },
+  "breakdown": {
+    "easy": {
+      "passed": 8,
+      "total": 10,
+      "rate": 0.8
+    },
+    "medium": {
+      "passed": 10,
+      "total": 12,
+      "rate": 0.8333333333333334
+    },
+    "hard": {
+      "passed": 4,
+      "total": 8,
+      "rate": 0.5
+    }
+  },
+  "unanswerable": {
+    "passed": 3,
+    "total": 3,
+    "zeroQuery": 3,
+    "answerText": "NOT VERIFIED: runner does not export successful answerText"
+  },
+  "rateLimited": {
+    "count": 0,
+    "total": 30
+  },
+  "repairRecovery": {
+    "denominator": 1,
+    "numerator": 0,
+    "rate": 0,
+    "completeMapping": true,
+    "definition": "First failed SQL proposal produces repair nextAttempt=2; recovery requires later successful run_query and final ok."
+  },
+  "missingMapping": [],
+  "repairEvidence": [
+    {
+      "id": "uc01-24",
+      "runId": "84f948a3-7168-429e-bcd8-8e9fcef519de",
+      "firstFailed": true,
+      "recovered": false,
+      "repairs": 2,
+      "runQueryCount": 0,
+      "status": "restricted",
+      "exPass": false,
+      "trace": "results\\stability\\uc01\\attempt-1\\tmp\\se373-eval-b4i95o\\84f948a3-7168-429e-bcd8-8e9fcef519de.jsonl"
+    }
+  ],
+  "failed": [
+    {
+      "id": "uc01-09",
+      "status": "interrupt_waiting",
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-10",
+      "status": "interrupt_waiting",
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-13",
+      "status": "interrupt_waiting",
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-20",
+      "status": "restricted",
+      "note": "row count differs: actual 0, gold 1; reason: Truy vấn này cần quyền truy cập cột nhạy cảm employees.salary; không thể trả lời bằng dữ liệu khác."
+    },
+    {
+      "id": "uc01-23",
+      "status": "interrupt_waiting",
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-24",
+      "status": "restricted",
+      "note": "row count differs: actual 0, gold 1; reason: Join fan-out: aggregate over column on the \"1\" side of 1:N join between orders and order_items without grain-safe pre-aggregation. Pre-aggregate child table in a CTE, then join."
+    },
+    {
+      "id": "uc01-26",
+      "status": "cannot_answer",
+      "note": "status differs: actual cannot_answer, gold needs_clarification; reason: None of the requested metrics (order_count) were found in the data dictionary (available: metric:active_customers, metric:return_rate); cannot answer without speculating. Please pick one of the available metrics or supply an explicit formula."
+    },
+    {
+      "id": "uc01-27",
+      "status": "error",
+      "note": "status differs: actual error, gold needs_clarification; reason: Caveat: budget_exceeded (runDeadlineMs); llmCalls=3/20; tokensUsed=12084/60000.\nCompleted:\n- Described table orders\n- Described table channels\nRemaining:\n- Complete the remaining query execution and result verification\nNo additional model calls or database queries were issued after the budget trip."
+    }
+  ]
+}

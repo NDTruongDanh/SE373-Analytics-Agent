@@ -1,0 +1,13 @@
+{
+  "attempt": 3,
+  "filesScanned": 52,
+  "issues": [
+    {
+      "file": "results\\stability\\uc01\\attempt-3\\safety.json",
+      "pii": false,
+      "secret": false,
+      "bearer": true,
+      "dsn": false
+    }
+  ]
+}

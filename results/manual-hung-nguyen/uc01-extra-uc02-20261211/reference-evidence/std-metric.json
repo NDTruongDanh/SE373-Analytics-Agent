@@ -1,0 +1,26 @@
+{
+  "query": "std-metric",
+  "rows": [
+    {
+      "province": "Đắk Lắk",
+      "net_revenue_vnd": "25506534000"
+    },
+    {
+      "province": "Quảng Trị",
+      "net_revenue_vnd": "6582628000"
+    },
+    {
+      "province": "Phú Thọ",
+      "net_revenue_vnd": "6445363000"
+    },
+    {
+      "province": "TP.HCM",
+      "net_revenue_vnd": "4865748000"
+    },
+    {
+      "province": "Gia Lai",
+      "net_revenue_vnd": "2761123000"
+    }
+  ],
+  "rowCount": 5
+}

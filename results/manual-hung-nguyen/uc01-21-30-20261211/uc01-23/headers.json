@@ -1,0 +1,15 @@
+{
+  "status": 200,
+  "headers": {
+    "cache-control": "no-cache",
+    "connection": "keep-alive",
+    "content-security-policy": "default-src 'self'; img-src 'self' data:; connect-src 'self'",
+    "content-type": "text/event-stream",
+    "date": "Fri, 11 Dec 2026 14:15:59 GMT",
+    "transfer-encoding": "chunked",
+    "x-powered-by": "Express",
+    "x-run-id": "3dd76d19-7e4d-42b7-abdd-0377e8423aa5"
+  },
+  "elapsedMs": 23206,
+  "error": null
+}

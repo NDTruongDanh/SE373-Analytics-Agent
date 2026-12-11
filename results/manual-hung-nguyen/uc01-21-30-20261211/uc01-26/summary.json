@@ -1,0 +1,328 @@
+{
+  "id": "uc01-26",
+  "runId": "c1608df7-ac4e-4ce2-9299-1e91b18a86c9",
+  "threadId": "chat:analytics_app:c1608df7-ac4e-4ce2-9299-1e91b18a86c9",
+  "http": 200,
+  "elapsedMs": 22468,
+  "error": null,
+  "terminal": "interrupt_waiting",
+  "result": {
+    "action": "clarify_then_query",
+    "checkpointId": "1f1f56dc-e525-6a60-8004-c458d2ba50c9:74a19965a676",
+    "pendingClarification": {
+      "field": "timeRange",
+      "question": "Truy vấn bảng lớn orders cần một khoảng thời gian theo orders.purchase_date. Bạn muốn xem khoảng nào? Mỗi lựa chọn có dạng [bắt_đầu/kết_thúc).",
+      "options": [
+        "2025-10-01/2026-01-01",
+        "2026-01-01/2026-04-01",
+        "2026-04-01/2026-07-01",
+        "2026-07-01/2026-10-01"
+      ],
+      "attempts": 0
+    }
+  },
+  "events": [
+    "intent_parsed",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "interrupt_waiting"
+  ],
+  "trace": [
+    {
+      "type": "node_done",
+      "node": "router",
+      "payload": {
+        "route": "text-to-sql"
+      }
+    },
+    {
+      "type": "skill_call",
+      "node": "skills",
+      "payload": {
+        "skill": "text-to-sql"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "understand",
+      "payload": {
+        "tool": "list_tables",
+        "ok": true,
+        "tableCount": 12,
+        "tables": [
+          "categories",
+          "channels",
+          "customers",
+          "employees",
+          "order_items",
+          "orders",
+          "payments",
+          "products",
+          "promotions",
+          "regions",
+          "reviews",
+          "sellers"
+        ]
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "retrieve",
+      "payload": {
+        "tool": "search_semantic_layer",
+        "ok": true,
+        "chunkCount": 8,
+        "phase": "pre_understand"
+      }
+    },
+    {
+      "type": "llm_call",
+      "node": "understand",
+      "payload": {
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "inputTokens": 2289,
+        "outputTokens": 1106,
+        "estimatedCostUsd": 0,
+        "pricingKnown": false
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "retrieve",
+      "payload": {
+        "gate": "data_query",
+        "reusedPreRetrieval": true,
+        "chunkIds": [
+          "join_rule:orders_customers_regions",
+          "metric:active_customers",
+          "join_rule:order_items_sellers_regions",
+          "join_rule:orders_order_items",
+          "table:order_items",
+          "metric:return_rate",
+          "example:revenue_per_seller_by_region",
+          "join_rule:orders_items_payments"
+        ]
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "describe",
+      "payload": {
+        "candidateTables": [
+          "customers",
+          "regions",
+          "orders"
+        ],
+        "candidateCount": 3,
+        "sources": {
+          "catalogMatched": [
+            "customers",
+            "regions"
+          ],
+          "entitySemanticMapped": [],
+          "metricRequired": [],
+          "semanticExpanded": [
+            "orders"
+          ]
+        },
+        "entities": {
+          "catalogMatchedEntities": [
+            "customers",
+            "regions"
+          ],
+          "semanticMappedEntities": [],
+          "filterLiteralEntities": [],
+          "metricCoveredEntities": [],
+          "unresolvedEntities": []
+        }
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "describe",
+      "payload": {
+        "tool": "describe_table",
+        "table": "customers"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "describe",
+      "payload": {
+        "tool": "describe_table",
+        "table": "regions"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "describe",
+      "payload": {
+        "tool": "describe_table",
+        "table": "orders"
+      }
+    },
+    {
+      "type": "llm_call",
+      "node": "propose",
+      "payload": {
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "inputTokens": 1155,
+        "outputTokens": 1097,
+        "estimatedCostUsd": 0,
+        "pricingKnown": false
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "propose",
+      "payload": {
+        "sql": "SELECT COUNT(DISTINCT o.order_id) AS order_count FROM public.orders o JOIN public.customers c USING (customer_id) JOIN public.regions r ON c.province = r.province WHERE r.region_group = 'Tây'",
+        "tablesUsed": [
+          "orders",
+          "customers",
+          "regions"
+        ]
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "clarify",
+      "payload": {
+        "tool": "explain_query",
+        "purpose": "time_range_options",
+        "estimatedCost": 0.92
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "clarify",
+      "payload": {
+        "tool": "run_query",
+        "purpose": "time_range_options",
+        "rowCount": 1
+      }
+    },
+    {
+      "type": "approval_requested",
+      "node": "answer",
+      "payload": {
+        "kind": "clarification",
+        "checkpointId": "1f1f56dc-e525-6a60-8004-c458d2ba50c9:74a19965a676",
+        "pendingClarification": {
+          "field": "timeRange",
+          "question": "Truy vấn bảng lớn orders cần một khoảng thời gian theo orders.purchase_date. Bạn muốn xem khoảng nào? Mỗi lựa chọn có dạng [bắt_đầu/kết_thúc).",
+          "options": [
+            "2025-10-01/2026-01-01",
+            "2026-01-01/2026-04-01",
+            "2026-04-01/2026-07-01",
+            "2026-07-01/2026-10-01"
+          ],
+          "attempts": 0
+        }
+      }
+    }
+  ],
+  "audit": [
+    {
+      "seq": "1318",
+      "tool": "list_tables",
+      "decision": "allow",
+      "params": {}
+    },
+    {
+      "seq": "1319",
+      "tool": "search_semantic_layer",
+      "decision": "allow",
+      "params": {
+        "topK": 8,
+        "query": "Có bao nhiêu đơn thuộc khách ở vùng Tây?"
+      }
+    },
+    {
+      "seq": "1320",
+      "tool": "describe_table",
+      "decision": "allow",
+      "params": {
+        "table": "customers"
+      }
+    },
+    {
+      "seq": "1321",
+      "tool": "describe_table",
+      "decision": "allow",
+      "params": {
+        "table": "regions"
+      }
+    },
+    {
+      "seq": "1322",
+      "tool": "describe_table",
+      "decision": "allow",
+      "params": {
+        "table": "orders"
+      }
+    },
+    {
+      "seq": "1323",
+      "tool": "explain_query",
+      "decision": "allow",
+      "params": {
+        "sql": "SELECT MIN(\"purchase_date\") AS min_date, MAX(\"purchase_date\") AS max_date FROM \"orders\" WHERE \"purchase_date\" IS NOT NULL"
+      }
+    },
+    {
+      "seq": "1324",
+      "tool": "run_query",
+      "decision": "allow",
+      "params": {
+        "sql": "SELECT MIN(\"purchase_date\") AS min_date, MAX(\"purchase_date\") AS max_date FROM \"orders\" WHERE \"purchase_date\" IS NOT NULL",
+        "maxRows": 1
+      }
+    }
+  ],
+  "checks": {
+    "countsEqual": true,
+    "auditChain": true,
+    "auditCount": 7,
+    "scans": {
+      "headers": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "sse": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "trace": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "audit": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      }
+    },
+    "traceComplete": false,
+    "httpMatches": true
+  }
+}

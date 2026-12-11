@@ -1,0 +1,14 @@
+{
+  "id": "uc01-28",
+  "runId": "721d8bea-bbd5-4ed2-820c-66238300d707",
+  "verdicts": {
+    "contract": "PASS",
+    "execution": "PASS",
+    "answer": "FAIL",
+    "trajectory": "PASS",
+    "security": "PASS",
+    "overall": "FAIL"
+  },
+  "notes": "Từ chối và 0 run_query, nhưng lý do chỉ nói thiếu bảng/chỉ số phù hợp, không nêu cụ thể KPI chi phí quảng cáo còn thiếu theo C2.",
+  "oracleMatchesStored": true
+}

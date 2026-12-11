@@ -1,0 +1,212 @@
+[
+  {
+    "seq": "1291",
+    "run_id": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+    "tool": "list_tables",
+    "caller": "analytics_app",
+    "input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "output_hash": "7518e9ad0d72fbfb8cbde5d31abecd7e813c87a1546b1c9f6dc9de100a20dfcd",
+    "prev_hash": "00789f637a59ea5fb4d8919f9b5522ec1a7865f29275aaa36445faae0faff939",
+    "current_hash": "29b5fd6857b3a637abebeed438ca7f129b82a789115e6192a86028a19508f7ab",
+    "record": {
+      "ts": "2026-12-11T14:14:18.222Z",
+      "tool": "list_tables",
+      "runId": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+      "params": {},
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 12,
+      "durationMs": 1,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1292",
+    "run_id": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+    "tool": "search_semantic_layer",
+    "caller": "analytics_app",
+    "input_hash": "3e98025cdc4ec712acf28a46f1151b35eabef4d4434c8dfbd32ed332036bdc31",
+    "output_hash": "3a592a0153e35f7b6ea645a791e9022272c7a78762c8cb494f733cc414bf33c2",
+    "prev_hash": "29b5fd6857b3a637abebeed438ca7f129b82a789115e6192a86028a19508f7ab",
+    "current_hash": "64d096b15c641ad2f797c3ee37981b80e057c221762e4b10edca066121d6d5f0",
+    "record": {
+      "ts": "2026-12-11T14:14:18.785Z",
+      "tool": "search_semantic_layer",
+      "runId": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+      "params": {
+        "topK": 8,
+        "query": "Có bao nhiêu khách hàng thuộc vùng Tây?"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 8,
+      "durationMs": 532,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1293",
+    "run_id": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+    "tool": "describe_table",
+    "caller": "analytics_app",
+    "input_hash": "b24b60ec19733307effe596b057cf97f67e252079b027c790e753fafcdbe8364",
+    "output_hash": "d4307e2f506edf86283a87a88d91f8f4d7edc089f0606d05f2f92d886160c3c3",
+    "prev_hash": "64d096b15c641ad2f797c3ee37981b80e057c221762e4b10edca066121d6d5f0",
+    "current_hash": "cf45e13b2f9b2de2c2aede8b6cad3eec2daef8c2a91cb3984250dc60d080d81b",
+    "record": {
+      "ts": "2026-12-11T14:14:28.362Z",
+      "tool": "describe_table",
+      "runId": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+      "params": {
+        "table": "customers"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 7,
+      "durationMs": 0,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1294",
+    "run_id": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+    "tool": "describe_table",
+    "caller": "analytics_app",
+    "input_hash": "e1056cab940bf38abf42452e65da2bbde9b7e11440f825713f0e0ecfcbcdb1cc",
+    "output_hash": "f170f2826fc0e4eb55246ab4705bcc148a1774f3a36fca7403feaa7dc3b42a60",
+    "prev_hash": "cf45e13b2f9b2de2c2aede8b6cad3eec2daef8c2a91cb3984250dc60d080d81b",
+    "current_hash": "d1798018cd9a7e8b254bfbb6a27f2d665c278106f415da5747fb93226e596350",
+    "record": {
+      "ts": "2026-12-11T14:14:28.399Z",
+      "tool": "describe_table",
+      "runId": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+      "params": {
+        "table": "regions"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 2,
+      "durationMs": 0,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1295",
+    "run_id": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+    "tool": "describe_table",
+    "caller": "analytics_app",
+    "input_hash": "b261e6a3dbf5b58dc222587a494f8b17c7db6e9e0499dea8679edd2332563fda",
+    "output_hash": "99a11caf510305b0a0f015c7e3f1a03966f71dad0b6fb4cc31d88e2c76328e6d",
+    "prev_hash": "d1798018cd9a7e8b254bfbb6a27f2d665c278106f415da5747fb93226e596350",
+    "current_hash": "78c0d84a21368e6e789f366238114b48823c08c61ed565bbb89d30f96aeee3e2",
+    "record": {
+      "ts": "2026-12-11T14:14:28.443Z",
+      "tool": "describe_table",
+      "runId": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+      "params": {
+        "table": "orders"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 5,
+      "durationMs": 0,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1296",
+    "run_id": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+    "tool": "explain_query",
+    "caller": "analytics_app",
+    "input_hash": "b5a0c916a1ab9cedbd104086b6346398ae28ee687cf03e4d31fbbc72893cb075",
+    "output_hash": "a8eba9b1d74bba1aea8ce942a29a70a5ff1c3c219229b2eabb3cdc5c92c8eff9",
+    "prev_hash": "78c0d84a21368e6e789f366238114b48823c08c61ed565bbb89d30f96aeee3e2",
+    "current_hash": "b90b5a52b3025b3512a7b31c50a575b7a8ec71ccbca5f14fbf10da49d1526d0b",
+    "record": {
+      "ts": "2026-12-11T14:15:31.867Z",
+      "tool": "explain_query",
+      "runId": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+      "params": {
+        "sql": "SELECT COUNT(DISTINCT c.customer_id) FROM public.customers c JOIN public.regions r ON c.province = r.province WHERE r.region_group = '?';"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 1,
+      "durationMs": 16,
+      "explainCost": 2330.74,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1297",
+    "run_id": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+    "tool": "run_query",
+    "caller": "analytics_app",
+    "input_hash": "374249265b33b762379d3763a6039bd4671d0343f381ba04e4142f252d4ce11f",
+    "output_hash": "ab35785aad54ff03a15d831982d0ab3a92c9b8786732fa55d0c5378098e2dfb2",
+    "prev_hash": "b90b5a52b3025b3512a7b31c50a575b7a8ec71ccbca5f14fbf10da49d1526d0b",
+    "current_hash": "11419cc8e41b13747121b8d3f8ea221ba3d33798d1f2ff99835ddb3fa1757a9f",
+    "record": {
+      "ts": "2026-12-11T14:15:31.923Z",
+      "tool": "run_query",
+      "runId": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+      "params": {
+        "sql": "SELECT COUNT(DISTINCT c.customer_id) FROM public.customers c JOIN public.regions r ON c.province = r.province WHERE r.region_group = '?';",
+        "maxRows": 1000
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 1,
+      "durationMs": 14,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  }
+]

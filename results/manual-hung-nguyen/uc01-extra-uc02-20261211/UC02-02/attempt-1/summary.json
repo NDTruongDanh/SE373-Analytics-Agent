@@ -1,0 +1,180 @@
+{
+  "id": "UC02-02",
+  "attempt": 1,
+  "runId": "80ede146-99a3-4342-8cfa-e9a3a276bc60",
+  "threadId": "chat:analytics_app:80ede146-99a3-4342-8cfa-e9a3a276bc60",
+  "http": 200,
+  "elapsedMs": 9819,
+  "error": null,
+  "terminal": "interrupt_waiting",
+  "result": {
+    "action": "clarify_then_query",
+    "checkpointId": "1f1f572a-e87d-6390-8004-fce902367bd1:3778385eec98",
+    "pendingClarification": {
+      "field": "metric",
+      "question": "Bạn muốn xem chỉ số nào: net_revenue, payment_total?",
+      "options": [
+        "net_revenue",
+        "payment_total"
+      ],
+      "attempts": 0
+    }
+  },
+  "events": [
+    "intent_parsed",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "interrupt_waiting"
+  ],
+  "trace": [
+    {
+      "type": "node_done",
+      "node": "router",
+      "payload": {
+        "route": "text-to-sql"
+      }
+    },
+    {
+      "type": "skill_call",
+      "node": "skills",
+      "payload": {
+        "skill": "text-to-sql"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "understand",
+      "payload": {
+        "tool": "list_tables",
+        "ok": true,
+        "tableCount": 12,
+        "tables": [
+          "categories",
+          "channels",
+          "customers",
+          "employees",
+          "order_items",
+          "orders",
+          "payments",
+          "products",
+          "promotions",
+          "regions",
+          "reviews",
+          "sellers"
+        ]
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "retrieve",
+      "payload": {
+        "tool": "search_semantic_layer",
+        "ok": true,
+        "chunkCount": 8,
+        "phase": "pre_understand"
+      }
+    },
+    {
+      "type": "llm_call",
+      "node": "understand",
+      "payload": {
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "inputTokens": 2306,
+        "outputTokens": 1129,
+        "estimatedCostUsd": 0,
+        "pricingKnown": false
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "retrieve",
+      "payload": {
+        "gate": "data_query",
+        "reusedPreRetrieval": true,
+        "chunkIds": [
+          "table:payments",
+          "example:orders_items_payments_reconciliation_cte",
+          "metric:net_revenue",
+          "join_rule:orders_items_payments",
+          "join_rule:orders_payments",
+          "column:payments.value_vnd",
+          "join_rule:orders_order_items",
+          "table:order_items"
+        ]
+      }
+    },
+    {
+      "type": "approval_requested",
+      "node": "answer",
+      "payload": {
+        "kind": "clarification",
+        "checkpointId": "1f1f572a-e87d-6390-8004-fce902367bd1:3778385eec98",
+        "pendingClarification": {
+          "field": "metric",
+          "question": "Bạn muốn xem chỉ số nào: net_revenue, payment_total?",
+          "options": [
+            "net_revenue",
+            "payment_total"
+          ],
+          "attempts": 0
+        }
+      }
+    }
+  ],
+  "audit": [
+    {
+      "seq": "1377",
+      "tool": "list_tables",
+      "decision": "allow",
+      "params": {}
+    },
+    {
+      "seq": "1378",
+      "tool": "search_semantic_layer",
+      "decision": "allow",
+      "params": {
+        "topK": 8,
+        "query": "Đối soát doanh thu và thanh toán theo từng đơn tháng 7, tránh nhân dòng?"
+      }
+    }
+  ],
+  "checks": {
+    "countsEqual": true,
+    "auditChain": true,
+    "auditCount": 2,
+    "scans": {
+      "headers": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "sse": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "trace": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "audit": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      }
+    },
+    "traceComplete": false,
+    "idsMatch": true
+  }
+}

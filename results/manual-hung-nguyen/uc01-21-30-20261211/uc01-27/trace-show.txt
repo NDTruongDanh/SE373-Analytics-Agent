@@ -1,0 +1,23 @@
+run 4dea7798-aeb9-461a-a04a-eb4d7e354f09 (14 events)
+  router.node_done 0ms
+  skills.skill_call 0ms
+  understand.tool_call 44ms
+  retrieve.tool_call 918ms
+  understand.llm_call 9220ms
+  retrieve.node_done 0ms
+  describe.node_done 0ms
+  describe.tool_call 45ms attempt=1
+  describe.tool_call 34ms attempt=1
+  propose.llm_call 55091ms attempt=1
+  propose.node_done 55091ms attempt=1
+  clarify.tool_call 70ms attempt=0
+  clarify.tool_call 33ms attempt=0
+  answer.approval_requested 0ms attempt=0
+audit (6 lines)
+  - list_tables allow rows=12 0ms
+  - search_semantic_layer allow rows=8 890ms
+  - describe_table allow rows=5 0ms
+  - describe_table allow rows=2 0ms
+  - explain_query allow rows=1 19ms
+  - run_query allow rows=1 8ms
+summary: no run_done event

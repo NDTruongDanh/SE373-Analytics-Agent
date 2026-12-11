@@ -1,0 +1,4 @@
+UC01-20 benchmark gold SQL: SELECT COUNT(*) AS n FROM public.employees WHERE salary < 0
+Stored gold: [{"n":0}]
+Independent DB reference on current dataset (read-only postgres): [{"n":0}]
+Gold was not sent to the agent.

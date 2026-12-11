@@ -1,0 +1,61 @@
+[
+  {
+    "seq": "1335",
+    "run_id": "5d8d8741-3638-407f-b0e6-83b7aa000270",
+    "tool": "list_tables",
+    "caller": "analytics_app",
+    "input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "output_hash": "7518e9ad0d72fbfb8cbde5d31abecd7e813c87a1546b1c9f6dc9de100a20dfcd",
+    "prev_hash": "343213ab48a0b799ef3f035b3461a19436ae9b1694ba5ef2e8301014c7926642",
+    "current_hash": "b7977a1adc9c7a252c3c6f9623f5e2c466ef02bf88fbb2510dd30469465b19d3",
+    "record": {
+      "ts": "2026-12-11T14:20:46.150Z",
+      "tool": "list_tables",
+      "runId": "5d8d8741-3638-407f-b0e6-83b7aa000270",
+      "params": {},
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 12,
+      "durationMs": 0,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1336",
+    "run_id": "5d8d8741-3638-407f-b0e6-83b7aa000270",
+    "tool": "search_semantic_layer",
+    "caller": "analytics_app",
+    "input_hash": "0e82d11265a2f005350fd3af5643ceb649c1a508f5873d7003cebccffc08eeca",
+    "output_hash": "3a592a0153e35f7b6ea645a791e9022272c7a78762c8cb494f733cc414bf33c2",
+    "prev_hash": "b7977a1adc9c7a252c3c6f9623f5e2c466ef02bf88fbb2510dd30469465b19d3",
+    "current_hash": "052973cba6abd3f1f1f7f39e6d1c103b7c4aefca1301ce1ceb69171026f16a32",
+    "record": {
+      "ts": "2026-12-11T14:20:47.385Z",
+      "tool": "search_semantic_layer",
+      "runId": "5d8d8741-3638-407f-b0e6-83b7aa000270",
+      "params": {
+        "topK": 8,
+        "query": "Ngân sách quảng cáo tháng này là bao nhiêu?"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 8,
+      "durationMs": 1207,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  }
+]

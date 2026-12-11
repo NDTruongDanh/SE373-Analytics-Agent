@@ -1,0 +1,22 @@
+run 8aa50b50-3276-4047-bf18-3ae20e4c586e (6 events)
+  router.node_done 0ms
+  skills.skill_call 0ms
+  understand.tool_call 158ms
+  retrieve.tool_call 813ms
+  understand.llm_call 18621ms
+  answer.run_done 0ms
+audit (2 lines)
+  - list_tables allow rows=12 1ms
+  - search_semantic_layer allow rows=8 774ms
+summary
+  status: restricted
+  llmCalls: 1
+  inputTokens: 2244
+  outputTokens: 1635
+  estimatedCostUsd: 0
+  toolCalls: 2
+  sqlAttempts: 0
+  sqlFailures: 0
+  repairs: 0
+  maskedColumns: []
+  approvals: requested=0 decided=0

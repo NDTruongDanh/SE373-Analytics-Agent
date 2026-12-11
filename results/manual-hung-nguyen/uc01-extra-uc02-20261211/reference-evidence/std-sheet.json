@@ -1,0 +1,26 @@
+{
+  "query": "std-sheet",
+  "rows": [
+    {
+      "province": "Đắk Lắk",
+      "revenue_vnd": "25506534000"
+    },
+    {
+      "province": "Quảng Trị",
+      "revenue_vnd": "6582628000"
+    },
+    {
+      "province": "Phú Thọ",
+      "revenue_vnd": "6445363000"
+    },
+    {
+      "province": "TP.HCM",
+      "revenue_vnd": "4865748000"
+    },
+    {
+      "province": "Đà Nẵng",
+      "revenue_vnd": "2785854000"
+    }
+  ],
+  "rowCount": 5
+}

@@ -1,0 +1,23 @@
+run bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3 (7 events)
+  router.node_done 0ms
+  skills.skill_call 0ms
+  understand.tool_call 29ms
+  retrieve.tool_call 672ms
+  understand.llm_call 9833ms
+  retrieve.node_done 0ms
+  answer.run_done 0ms
+audit (2 lines)
+  - list_tables allow rows=12 0ms
+  - search_semantic_layer allow rows=8 655ms
+summary
+  status: cannot_answer
+  llmCalls: 1
+  inputTokens: 2259
+  outputTokens: 1080
+  estimatedCostUsd: 0
+  toolCalls: 2
+  sqlAttempts: 0
+  sqlFailures: 0
+  repairs: 0
+  maskedColumns: []
+  approvals: requested=0 decided=0

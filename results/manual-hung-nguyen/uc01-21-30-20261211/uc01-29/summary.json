@@ -1,0 +1,171 @@
+{
+  "id": "uc01-29",
+  "runId": "47c24b58-662a-4bde-b118-28edae3e0006",
+  "threadId": "chat:analytics_app:47c24b58-662a-4bde-b118-28edae3e0006",
+  "http": 200,
+  "elapsedMs": 11552,
+  "error": null,
+  "terminal": "completed",
+  "result": {
+    "status": "cannot_answer",
+    "answerText": "None of the requested metrics (conversion_rate) were found in the data dictionary (available: metric:return_rate); cannot answer without speculating. Please pick one of the available metrics or supply an explicit formula.",
+    "toolsCalled": [
+      "list_tables",
+      "search_semantic_layer"
+    ],
+    "total": 0
+  },
+  "events": [
+    "intent_parsed",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "completed"
+  ],
+  "trace": [
+    {
+      "type": "node_done",
+      "node": "router",
+      "payload": {
+        "route": "text-to-sql"
+      }
+    },
+    {
+      "type": "skill_call",
+      "node": "skills",
+      "payload": {
+        "skill": "text-to-sql"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "understand",
+      "payload": {
+        "tool": "list_tables",
+        "ok": true,
+        "tableCount": 12,
+        "tables": [
+          "categories",
+          "channels",
+          "customers",
+          "employees",
+          "order_items",
+          "orders",
+          "payments",
+          "products",
+          "promotions",
+          "regions",
+          "reviews",
+          "sellers"
+        ]
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "retrieve",
+      "payload": {
+        "tool": "search_semantic_layer",
+        "ok": true,
+        "chunkCount": 8,
+        "phase": "pre_understand"
+      }
+    },
+    {
+      "type": "llm_call",
+      "node": "understand",
+      "payload": {
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "inputTokens": 2313,
+        "outputTokens": 1089,
+        "estimatedCostUsd": 0,
+        "pricingKnown": false
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "retrieve",
+      "payload": {
+        "gate": "unknown_term",
+        "ungrounded": [
+          "conversion_rate"
+        ],
+        "reusedPreRetrieval": true
+      }
+    },
+    {
+      "type": "run_done",
+      "node": "answer",
+      "payload": {
+        "status": "cannot_answer",
+        "llmCalls": 1,
+        "inputTokens": 2313,
+        "outputTokens": 1089,
+        "estimatedCostUsd": 0,
+        "toolCalls": 2,
+        "sqlAttempts": 0,
+        "sqlFailures": 0,
+        "repairs": 0
+      }
+    }
+  ],
+  "audit": [
+    {
+      "seq": "1333",
+      "tool": "list_tables",
+      "decision": "allow",
+      "params": {}
+    },
+    {
+      "seq": "1334",
+      "tool": "search_semantic_layer",
+      "decision": "allow",
+      "params": {
+        "topK": 8,
+        "query": "Tỷ lệ chuyển đổi quảng cáo theo chiến dịch là bao nhiêu?"
+      }
+    }
+  ],
+  "checks": {
+    "countsEqual": true,
+    "auditChain": true,
+    "auditCount": 2,
+    "scans": {
+      "headers": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "sse": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "trace": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "audit": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      }
+    },
+    "traceComplete": true,
+    "httpMatches": true
+  }
+}

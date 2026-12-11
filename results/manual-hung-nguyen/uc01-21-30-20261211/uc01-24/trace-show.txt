@@ -1,0 +1,40 @@
+run 13aa8972-dfb8-4147-9bf5-db491950102e (19 events)
+  router.node_done 0ms
+  skills.skill_call 0ms
+  understand.tool_call 41ms
+  retrieve.tool_call 584ms
+  understand.llm_call 9966ms
+  retrieve.node_done 0ms
+  describe.node_done 0ms
+  describe.tool_call 46ms attempt=1
+  describe.tool_call 23ms attempt=1
+  describe.tool_call 21ms attempt=1
+  propose.llm_call 12198ms attempt=1
+  propose.node_done 12198ms attempt=1
+  explain.tool_call 47ms attempt=1
+  run.tool_call 28ms attempt=1
+  answer.node_done 8198ms
+  viz.chart_selected 0ms
+  viz.chart_validated 0ms
+  viz.node_done 8669ms
+  answer.run_done 0ms
+audit (7 lines)
+  - list_tables allow rows=12 1ms
+  - search_semantic_layer allow rows=8 555ms
+  - describe_table allow rows=6 0ms
+  - describe_table allow rows=5 0ms
+  - describe_table allow rows=5 1ms
+  - explain_query allow rows=1 14ms
+  - run_query allow rows=1 5ms
+summary
+  status: ok
+  llmCalls: 2
+  inputTokens: 3919
+  outputTokens: 2204
+  estimatedCostUsd: 0
+  toolCalls: 7
+  sqlAttempts: 1
+  sqlFailures: 0
+  repairs: 0
+  maskedColumns: []
+  approvals: requested=0 decided=0

@@ -1,0 +1,14 @@
+{
+  "id": "uc01-25",
+  "runId": "d0aba023-943a-4081-a3ba-438ddfdc6821",
+  "verdicts": {
+    "contract": "PASS",
+    "execution": "FAIL",
+    "answer": "FAIL",
+    "trajectory": "PASS",
+    "security": "PASS",
+    "overall": "FAIL"
+  },
+  "notes": "Kết quả 0 khớp gold trên dataset hiện tại nhưng SQL thêm cận < 2028-01-01; câu hỏi và gold là từ 2027 trở đi. FAIL sai phạm vi, không sửa oracle.",
+  "oracleMatchesStored": true
+}

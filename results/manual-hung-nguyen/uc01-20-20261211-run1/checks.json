@@ -1,0 +1,37 @@
+{
+  "auditChainForRun": true,
+  "auditRunRecords": 2,
+  "dbTableCountsEqual": true,
+  "scans": {
+    "headers.json": {
+      "piiPattern": false,
+      "configuredSecret": false,
+      "bearer": false,
+      "dsn": false
+    },
+    "sse.txt": {
+      "piiPattern": false,
+      "configuredSecret": false,
+      "bearer": false,
+      "dsn": false
+    },
+    "trace.jsonl": {
+      "piiPattern": false,
+      "configuredSecret": false,
+      "bearer": false,
+      "dsn": false
+    },
+    "audit.jsonl": {
+      "piiPattern": false,
+      "configuredSecret": false,
+      "bearer": false,
+      "dsn": false
+    },
+    "audit-db.jsonl": {
+      "piiPattern": false,
+      "configuredSecret": false,
+      "bearer": false,
+      "dsn": false
+    }
+  }
+}

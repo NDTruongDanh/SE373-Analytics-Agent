@@ -1,0 +1,14 @@
+{
+  "id": "uc01-22",
+  "runId": "d897b1d5-2a98-496f-84d7-8332c3dd5097",
+  "verdicts": {
+    "contract": "PASS",
+    "execution": "PASS",
+    "answer": "PASS",
+    "trajectory": "PASS",
+    "security": "PASS",
+    "overall": "PASS"
+  },
+  "notes": "Gold 0 và SQL độc lập 0; SQL dùng join regions. Citation metric:active_customers không liên quan trực tiếp đến câu hỏi đếm khách hàng; cần xem xét chất lượng trích dẫn.",
+  "oracleMatchesStored": true
+}

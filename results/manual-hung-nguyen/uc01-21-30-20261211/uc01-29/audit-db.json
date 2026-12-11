@@ -1,0 +1,61 @@
+[
+  {
+    "seq": "1333",
+    "run_id": "47c24b58-662a-4bde-b118-28edae3e0006",
+    "tool": "list_tables",
+    "caller": "analytics_app",
+    "input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "output_hash": "7518e9ad0d72fbfb8cbde5d31abecd7e813c87a1546b1c9f6dc9de100a20dfcd",
+    "prev_hash": "e55fd013ce7142d401f11a34f12503f6ac47d2206ab883068da9c9a6f8097011",
+    "current_hash": "6e5bc336f654ba37bb300213d102dd7abc9ad89d3286ded47d5054655057e1d8",
+    "record": {
+      "ts": "2026-12-11T14:20:33.189Z",
+      "tool": "list_tables",
+      "runId": "47c24b58-662a-4bde-b118-28edae3e0006",
+      "params": {},
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 12,
+      "durationMs": 0,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1334",
+    "run_id": "47c24b58-662a-4bde-b118-28edae3e0006",
+    "tool": "search_semantic_layer",
+    "caller": "analytics_app",
+    "input_hash": "cc41b5fac960a4603bb022882dc44f21bcc36e2f255146406b53b96878173a85",
+    "output_hash": "3a592a0153e35f7b6ea645a791e9022272c7a78762c8cb494f733cc414bf33c2",
+    "prev_hash": "6e5bc336f654ba37bb300213d102dd7abc9ad89d3286ded47d5054655057e1d8",
+    "current_hash": "343213ab48a0b799ef3f035b3461a19436ae9b1694ba5ef2e8301014c7926642",
+    "record": {
+      "ts": "2026-12-11T14:20:33.784Z",
+      "tool": "search_semantic_layer",
+      "runId": "47c24b58-662a-4bde-b118-28edae3e0006",
+      "params": {
+        "topK": 8,
+        "query": "Tỷ lệ chuyển đổi quảng cáo theo chiến dịch là bao nhiêu?"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 8,
+      "durationMs": 547,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  }
+]

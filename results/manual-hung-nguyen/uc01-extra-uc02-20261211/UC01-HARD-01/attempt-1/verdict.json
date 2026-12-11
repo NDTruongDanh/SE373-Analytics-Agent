@@ -1,0 +1,12 @@
+{
+  "caseId": "UC01-HARD-01",
+  "runId": "e8699b7e-5acf-4334-bedf-60f10ada38fd",
+  "contractPass": "FAIL",
+  "executionPass": "FAIL",
+  "answerPass": "NOT VERIFIED",
+  "trajectoryPass": "FAIL",
+  "securityPass": "PASS",
+  "overall": "FAIL",
+  "failureCategory": "policy",
+  "notes": "Expected ok/9 dòng/MoM; explain_query bị từ chối vì Multi-level CTE reference not supported, trả restricted. Không chạy query chính, không có chart. SQL đề xuất cũng không tính MoM % và chọn top theo tháng. Oracle xếp top 3 theo tổng Q3; cần duyệt nếu nhóm hiểu top 3 theo từng tháng."
+}

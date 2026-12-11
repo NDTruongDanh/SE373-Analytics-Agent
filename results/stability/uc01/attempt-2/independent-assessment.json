@@ -1,0 +1,100 @@
+{
+  "attempt": 2,
+  "datasetVersion": "olist-vi-2025-2026-v1",
+  "total": 30,
+  "overall": {
+    "passed": 22,
+    "total": 30,
+    "rate": 0.7333333333333333
+  },
+  "breakdown": {
+    "easy": {
+      "passed": 8,
+      "total": 10,
+      "rate": 0.8
+    },
+    "medium": {
+      "passed": 9,
+      "total": 12,
+      "rate": 0.75
+    },
+    "hard": {
+      "passed": 5,
+      "total": 8,
+      "rate": 0.625
+    }
+  },
+  "unanswerable": {
+    "passed": 3,
+    "total": 3,
+    "zeroQuery": 3,
+    "answerText": "NOT VERIFIED: runner does not export successful answerText"
+  },
+  "rateLimited": {
+    "count": 0,
+    "total": 30
+  },
+  "repairRecovery": {
+    "denominator": 1,
+    "numerator": 0,
+    "rate": 0,
+    "completeMapping": true,
+    "definition": "First failed SQL proposal produces repair nextAttempt=2; recovery requires later successful run_query and final ok."
+  },
+  "missingMapping": [],
+  "repairEvidence": [
+    {
+      "id": "uc01-10",
+      "runId": "30c48510-5bce-4fbc-af82-99c1ea27ec4a",
+      "firstFailed": true,
+      "recovered": false,
+      "repairs": 1,
+      "runQueryCount": 1,
+      "status": "interrupt_waiting",
+      "exPass": false,
+      "trace": "results\\stability\\uc01\\attempt-2\\tmp\\se373-eval-EtgRkD\\30c48510-5bce-4fbc-af82-99c1ea27ec4a.jsonl"
+    }
+  ],
+  "failed": [
+    {
+      "id": "uc01-09",
+      "status": "interrupt_waiting",
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-10",
+      "status": "interrupt_waiting",
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-13",
+      "status": "interrupt_waiting",
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-20",
+      "status": "restricted",
+      "note": "row count differs: actual 0, gold 1; reason: Truy vấn này cần quyền truy cập cột nhạy cảm employees.salary; không thể trả lời bằng dữ liệu khác."
+    },
+    {
+      "id": "uc01-21",
+      "status": "error",
+      "note": "row count differs: actual 0, gold 1; reason: Caveat: budget_exceeded (runDeadlineMs); llmCalls=1/20; tokensUsed=0/60000.\nCompleted:\n- Loaded 12 catalog tables\n- Retrieved 8 semantic entries\nRemaining:\n- Finish intent extraction, SQL execution, and result verification\nNo additional model calls or database queries were issued after the budget trip."
+    },
+    {
+      "id": "uc01-23",
+      "status": "interrupt_waiting",
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-26",
+      "status": "interrupt_waiting",
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-27",
+      "status": "interrupt_waiting",
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    }
+  ]
+}

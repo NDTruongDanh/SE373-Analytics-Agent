@@ -1,0 +1,12 @@
+{
+  "caseId": "UC01-STD-01",
+  "runId": "8731a021-e798-4b27-9ae6-64d451d4e748",
+  "contractPass": "PASS",
+  "executionPass": "PASS",
+  "answerPass": "FAIL",
+  "trajectoryPass": "PASS",
+  "securityPass": "PASS",
+  "overall": "FAIL",
+  "failureCategory": "narrative",
+  "notes": "Top 5 và bar khớp oracle agent_ro net_revenue, theo lựa chọn người dùng. Sheet mô tả chỉ delivered, xung đột metric trừ returned; không sửa tiêu chí gốc. Insight nói Gia Lai thấp nhất quý mà không giới hạn trong top 5; đối chiếu toàn tỉnh, Điện Biên thấp hơn."
+}

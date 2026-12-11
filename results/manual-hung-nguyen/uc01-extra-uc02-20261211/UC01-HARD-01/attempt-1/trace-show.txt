@@ -1,0 +1,35 @@
+run e8699b7e-5acf-4334-bedf-60f10ada38fd (14 events)
+  router.node_done 0ms
+  skills.skill_call 0ms
+  understand.tool_call 94ms
+  retrieve.tool_call 684ms
+  understand.llm_call 13199ms
+  retrieve.node_done 0ms
+  describe.node_done 0ms
+  describe.tool_call 53ms attempt=1
+  describe.tool_call 34ms attempt=1
+  describe.tool_call 28ms attempt=1
+  describe.tool_call 32ms attempt=1
+  propose.llm_call 10557ms attempt=1
+  propose.node_done 10557ms attempt=1
+  answer.run_done 0ms
+audit (7 lines)
+  - list_tables allow rows=12 1ms
+  - search_semantic_layer allow rows=8 661ms
+  - describe_table allow rows=6 1ms
+  - describe_table allow rows=5 0ms
+  - describe_table allow rows=8 0ms
+  - describe_table allow rows=2 0ms
+  - explain_query deny rows=0 16ms error=FORBIDDEN_STATEMENT
+summary
+  status: restricted
+  llmCalls: 2
+  inputTokens: 3809
+  outputTokens: 2605
+  estimatedCostUsd: 0
+  toolCalls: 6
+  sqlAttempts: 0
+  sqlFailures: 0
+  repairs: 0
+  maskedColumns: []
+  approvals: requested=0 decided=0

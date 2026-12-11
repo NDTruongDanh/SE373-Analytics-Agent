@@ -1,0 +1,12 @@
+{
+  "caseId": "UC02-04",
+  "runId": "bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3",
+  "contractPass": "PASS",
+  "executionPass": "PASS",
+  "answerPass": "PASS",
+  "trajectoryPass": "PASS",
+  "securityPass": "PASS",
+  "overall": "PASS",
+  "failureCategory": "",
+  "notes": "NPS không có trong từ điển; cannot_answer, yêu cầu định nghĩa, không bịa số hoặc công thức, 0 run_query."
+}

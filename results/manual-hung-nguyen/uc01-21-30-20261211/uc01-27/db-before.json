@@ -1,0 +1,14 @@
+{
+  "regions": 34,
+  "categories": 75,
+  "channels": 5,
+  "promotions": 30,
+  "employees": 200,
+  "customers": 99441,
+  "sellers": 3095,
+  "products": 32955,
+  "orders": 997665,
+  "order_items": 1138526,
+  "payments": 1041582,
+  "reviews": 987917
+}

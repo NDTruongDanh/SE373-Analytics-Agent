@@ -1,0 +1,87 @@
+event: intent_parsed
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"intent_parsed","data":{"phase":"starting"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-2","title":"Identify Intent:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-2","title":"Identify Intent:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-3","title":"Map to JSON Structure Requirements:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-3","title":"Map to JSON Structure Requirements:","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-4","title":"Let's reason each:","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-4","title":"Let's reason each:","index":4,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-5","title":"- metric: The user asks for \"Chỉ số NPS\" which is NPS.","index":5,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-5","title":"- metric: The user asks for \"Chỉ số NPS\" which is NPS.","index":5,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-6","title":"- dimensions: NPS is typically calculated from customer survey data, often broken down by region, channel, product,…","index":6,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-6","title":"- dimensions: NPS is typically calculated from customer survey data, often broken down by region, channel, product,…","index":6,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-7","title":"- filters: No specific filters mentioned.","index":7,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-7","title":"- filters: No specific filters mentioned.","index":7,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-8","title":"- timeRange: NPS might have a time context, but not specified.","index":8,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-8","title":"- timeRange: NPS might have a time context, but not specified.","index":8,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-9","title":"- requestedMetrics: The user asks for \"Chỉ số NPS\".","index":9,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-9","title":"- requestedMetrics: The user asks for \"Chỉ số NPS\".","index":9,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-10","title":"- schemaEntities: \"list EVERY entity/subject needed to answer the question (do not omit secondary breakdown…","index":10,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-10","title":"- schemaEntities: \"list EVERY entity/subject needed to answer the question (do not omit secondary breakdown…","index":10,"phase":"done"}}
+
+event: answer_delta
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"answer","event":"answer_delta","data":{"delta":"None of the requested metrics (NPS) were found "}}
+
+event: answer_delta
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"answer","event":"answer_delta","data":{"delta":"in the data dictionary (available: "}}
+
+event: answer_delta
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"answer","event":"answer_delta","data":{"delta":"metric:active_customers); cannot answer without "}}
+
+event: answer_delta
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"answer","event":"answer_delta","data":{"delta":"speculating. Please pick one of the available "}}
+
+event: answer_delta
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"answer","event":"answer_delta","data":{"delta":"metrics or supply an explicit formula."}}
+
+event: completed
+data: {"runId":"bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","threadId":"chat:analytics_app:bd4fe88e-4be8-491a-bb3a-8fb6520bc2d3","node":"answer","event":"completed","data":{"status":"cannot_answer","answerText":"None of the requested metrics (NPS) were found in the data dictionary (available: metric:active_customers); cannot answer without speculating. Please pick one of the available metrics or supply an explicit formula.","toolsCalled":["list_tables","search_semantic_layer"],"total":0}}
+

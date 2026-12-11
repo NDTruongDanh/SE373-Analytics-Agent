@@ -1,0 +1,26 @@
+{
+  "role": "agent_ro",
+  "read_only": true,
+  "rows": [
+    {
+      "province": "Điện Biên",
+      "net_revenue_vnd": "9981000"
+    },
+    {
+      "province": "Quảng Ngãi",
+      "net_revenue_vnd": "21710000"
+    },
+    {
+      "province": "Lai Châu",
+      "net_revenue_vnd": "52352000"
+    },
+    {
+      "province": "Đồng Nai",
+      "net_revenue_vnd": "153234000"
+    },
+    {
+      "province": "Hải Phòng",
+      "net_revenue_vnd": "158969000"
+    }
+  ]
+}

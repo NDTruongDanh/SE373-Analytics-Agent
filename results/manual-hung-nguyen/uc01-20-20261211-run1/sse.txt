@@ -1,0 +1,51 @@
+event: intent_parsed
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"intent_parsed","data":{"phase":"starting"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-2","title":"Identify Required JSON Keys:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-2","title":"Identify Required JSON Keys:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-3","title":"Analyze the Question:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-3","title":"Analyze the Question:","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-4","title":"Let's think about each key: - metric: Could be \"count of employees with negative salary\" but metric is \"string or…","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-4","title":"Let's think about each key: - metric: Could be \"count of employees with negative salary\" but metric is \"string or…","index":4,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-5","title":"Let's parse: - metric: string or null.","index":5,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"understand","event":"thought_summary","data":{"sectionId":"understand-1-1-5","title":"Let's parse: - metric: string or null.","index":5,"phase":"done"}}
+
+event: answer_delta
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"answer","event":"answer_delta","data":{"delta":"Truy vấn này cần quyền truy cập cột nhạy cảm "}}
+
+event: answer_delta
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"answer","event":"answer_delta","data":{"delta":"employees.salary; không thể trả lời bằng dữ "}}
+
+event: answer_delta
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"answer","event":"answer_delta","data":{"delta":"liệu khác."}}
+
+event: completed
+data: {"runId":"8aa50b50-3276-4047-bf18-3ae20e4c586e","threadId":"chat:analytics_app:8aa50b50-3276-4047-bf18-3ae20e4c586e","node":"answer","event":"completed","data":{"status":"restricted","answerText":"Truy vấn này cần quyền truy cập cột nhạy cảm employees.salary; không thể trả lời bằng dữ liệu khác.","toolsCalled":["list_tables","search_semantic_layer"],"total":0}}
+

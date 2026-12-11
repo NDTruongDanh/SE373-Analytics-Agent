@@ -1,0 +1,61 @@
+[
+  {
+    "seq": "1377",
+    "run_id": "80ede146-99a3-4342-8cfa-e9a3a276bc60",
+    "tool": "list_tables",
+    "caller": "analytics_app",
+    "input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "output_hash": "7518e9ad0d72fbfb8cbde5d31abecd7e813c87a1546b1c9f6dc9de100a20dfcd",
+    "prev_hash": "86ce1cff29e2218f4d5f431150b193e4fe3a0d49f713371adb5d2ca7565045ae",
+    "current_hash": "6ced86c7b620683777b1888b885f69a501d4569ee2e9894fb0d1d3e3ba92fc6f",
+    "record": {
+      "ts": "2026-12-11T14:53:43.165Z",
+      "tool": "list_tables",
+      "runId": "80ede146-99a3-4342-8cfa-e9a3a276bc60",
+      "params": {},
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 12,
+      "durationMs": 0,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1378",
+    "run_id": "80ede146-99a3-4342-8cfa-e9a3a276bc60",
+    "tool": "search_semantic_layer",
+    "caller": "analytics_app",
+    "input_hash": "2436937f06add3d30ed8b82db3a7211a8b0a5484c7a8faa7d393e2940e156c3a",
+    "output_hash": "3a592a0153e35f7b6ea645a791e9022272c7a78762c8cb494f733cc414bf33c2",
+    "prev_hash": "6ced86c7b620683777b1888b885f69a501d4569ee2e9894fb0d1d3e3ba92fc6f",
+    "current_hash": "06635bab1f4192a71e08487e07bb011f8d294e073d67bb4614f9527af374f3c3",
+    "record": {
+      "ts": "2026-12-11T14:53:43.750Z",
+      "tool": "search_semantic_layer",
+      "runId": "80ede146-99a3-4342-8cfa-e9a3a276bc60",
+      "params": {
+        "topK": 8,
+        "query": "Đối soát doanh thu và thanh toán theo từng đơn tháng 7, tránh nhân dòng?"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 8,
+      "durationMs": 548,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  }
+]

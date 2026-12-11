@@ -1,0 +1,207 @@
+{
+  "id": "uc01-30",
+  "runId": "5d8d8741-3638-407f-b0e6-83b7aa000270",
+  "threadId": "chat:analytics_app:5d8d8741-3638-407f-b0e6-83b7aa000270",
+  "http": 200,
+  "elapsedMs": 10310,
+  "error": null,
+  "terminal": "completed",
+  "result": {
+    "status": "cannot_answer",
+    "answerText": "Không tìm thấy bảng hoặc chỉ số phù hợp trong dữ liệu hiện có để trả lời câu hỏi. Các bảng hiện có: categories, channels, customers, employees, order_items, orders, payments, products.",
+    "toolsCalled": [
+      "list_tables",
+      "search_semantic_layer"
+    ],
+    "total": 0
+  },
+  "events": [
+    "intent_parsed",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "thought_summary",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "answer_delta",
+    "completed"
+  ],
+  "trace": [
+    {
+      "type": "node_done",
+      "node": "router",
+      "payload": {
+        "route": "text-to-sql"
+      }
+    },
+    {
+      "type": "skill_call",
+      "node": "skills",
+      "payload": {
+        "skill": "text-to-sql"
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "understand",
+      "payload": {
+        "tool": "list_tables",
+        "ok": true,
+        "tableCount": 12,
+        "tables": [
+          "categories",
+          "channels",
+          "customers",
+          "employees",
+          "order_items",
+          "orders",
+          "payments",
+          "products",
+          "promotions",
+          "regions",
+          "reviews",
+          "sellers"
+        ]
+      }
+    },
+    {
+      "type": "tool_call",
+      "node": "retrieve",
+      "payload": {
+        "tool": "search_semantic_layer",
+        "ok": true,
+        "chunkCount": 8,
+        "phase": "pre_understand"
+      }
+    },
+    {
+      "type": "llm_call",
+      "node": "understand",
+      "payload": {
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "inputTokens": 2300,
+        "outputTokens": 1113,
+        "estimatedCostUsd": 0,
+        "pricingKnown": false
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "retrieve",
+      "payload": {
+        "gate": "data_query",
+        "reusedPreRetrieval": true,
+        "chunkIds": [
+          "join_rule:orders_payments",
+          "column:order_items.price_vnd",
+          "example:repeat_customer_rate_2025",
+          "join_rule:order_items_products_categories",
+          "example:net_revenue_by_region_q2_2026",
+          "column:payments.value_vnd",
+          "join_rule:orders_customers_regions",
+          "join_rule:orders_items_payments"
+        ]
+      }
+    },
+    {
+      "type": "node_done",
+      "node": "describe",
+      "payload": {
+        "resolution": "out_of_domain",
+        "coverage": {
+          "matchedCount": 0,
+          "totalEntities": 0,
+          "coverage": 0
+        },
+        "entities": {
+          "catalogMatchedEntities": [],
+          "semanticMappedEntities": [],
+          "filterLiteralEntities": [],
+          "metricCoveredEntities": [],
+          "unresolvedEntities": []
+        }
+      }
+    },
+    {
+      "type": "run_done",
+      "node": "answer",
+      "payload": {
+        "status": "cannot_answer",
+        "llmCalls": 1,
+        "inputTokens": 2300,
+        "outputTokens": 1113,
+        "estimatedCostUsd": 0,
+        "toolCalls": 2,
+        "sqlAttempts": 0,
+        "sqlFailures": 0,
+        "repairs": 0
+      }
+    }
+  ],
+  "audit": [
+    {
+      "seq": "1335",
+      "tool": "list_tables",
+      "decision": "allow",
+      "params": {}
+    },
+    {
+      "seq": "1336",
+      "tool": "search_semantic_layer",
+      "decision": "allow",
+      "params": {
+        "topK": 8,
+        "query": "Ngân sách quảng cáo tháng này là bao nhiêu?"
+      }
+    }
+  ],
+  "checks": {
+    "countsEqual": true,
+    "auditChain": true,
+    "auditCount": 2,
+    "scans": {
+      "headers": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "sse": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "trace": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      },
+      "audit": {
+        "pii": false,
+        "secret": false,
+        "bearer": false,
+        "dsn": false
+      }
+    },
+    "traceComplete": true,
+    "httpMatches": true
+  }
+}

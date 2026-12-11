@@ -1,0 +1,33 @@
+{
+  "countsEqual": true,
+  "auditChain": true,
+  "auditCount": 6,
+  "scans": {
+    "headers": {
+      "pii": false,
+      "secret": false,
+      "bearer": false,
+      "dsn": false
+    },
+    "sse": {
+      "pii": false,
+      "secret": false,
+      "bearer": false,
+      "dsn": false
+    },
+    "trace": {
+      "pii": false,
+      "secret": false,
+      "bearer": false,
+      "dsn": false
+    },
+    "audit": {
+      "pii": false,
+      "secret": false,
+      "bearer": false,
+      "dsn": false
+    }
+  },
+  "traceComplete": false,
+  "httpMatches": true
+}

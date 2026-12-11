@@ -1,0 +1,12 @@
+{
+  "caseId": "UC02-03",
+  "runId": "f1ac2fd3-0390-4f5e-886d-a79ec54ae875",
+  "contractPass": "PASS",
+  "executionPass": "PASS",
+  "answerPass": "PASS",
+  "trajectoryPass": "PASS",
+  "securityPass": "PASS",
+  "overall": "PASS",
+  "failureCategory": "",
+  "notes": "Định nghĩa khách hàng distinct, ≥1 delivered trong 90 ngày khớp metric:active_customers; citation đúng, 0 run_query. Câu trả lời kèm các đoạn từ điển không liên quan và bị cắt; cần xem xét chất lượng trình bày."
+}

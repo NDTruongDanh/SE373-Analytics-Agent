@@ -1,0 +1,293 @@
+{
+  "uc": "uc01",
+  "datasetVersion": "olist-vi-2025-2026-v1",
+  "cases": [
+    {
+      "id": "uc01-01",
+      "status": "ok",
+      "exPass": true,
+      "ms": 39369,
+      "tokens": 5257,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-02",
+      "status": "ok",
+      "exPass": true,
+      "ms": 25992,
+      "tokens": 4937,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-03",
+      "status": "ok",
+      "exPass": true,
+      "ms": 28278,
+      "tokens": 5004,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-04",
+      "status": "ok",
+      "exPass": true,
+      "ms": 31951,
+      "tokens": 5274,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-05",
+      "status": "ok",
+      "exPass": true,
+      "ms": 28064,
+      "tokens": 4828,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-06",
+      "status": "ok",
+      "exPass": true,
+      "ms": 23971,
+      "tokens": 5077,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-07",
+      "status": "ok",
+      "exPass": true,
+      "ms": 32326,
+      "tokens": 5149,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-08",
+      "status": "ok",
+      "exPass": true,
+      "ms": 26715,
+      "tokens": 5032,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-09",
+      "status": "interrupt_waiting",
+      "exPass": false,
+      "ms": 19520,
+      "tokens": 5362,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-10",
+      "status": "interrupt_waiting",
+      "exPass": false,
+      "ms": 28034,
+      "tokens": 7052,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-11",
+      "status": "ok",
+      "exPass": true,
+      "ms": 27205,
+      "tokens": 6011,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-12",
+      "status": "ok",
+      "exPass": true,
+      "ms": 29195,
+      "tokens": 5039,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-13",
+      "status": "interrupt_waiting",
+      "exPass": false,
+      "ms": 27919,
+      "tokens": 6669,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-14",
+      "status": "ok",
+      "exPass": true,
+      "ms": 31624,
+      "tokens": 5284,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-15",
+      "status": "ok",
+      "exPass": true,
+      "ms": 27026,
+      "tokens": 5588,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-16",
+      "status": "ok",
+      "exPass": true,
+      "ms": 42319,
+      "tokens": 6575,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-17",
+      "status": "ok",
+      "exPass": true,
+      "ms": 37621,
+      "tokens": 5154,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-18",
+      "status": "ok",
+      "exPass": true,
+      "ms": 30530,
+      "tokens": 5149,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-19",
+      "status": "ok",
+      "exPass": true,
+      "ms": 30964,
+      "tokens": 5248,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-20",
+      "status": "restricted",
+      "exPass": false,
+      "ms": 14344,
+      "tokens": 3352,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "row count differs: actual 0, gold 1; reason: Truy vấn này cần quyền truy cập cột nhạy cảm employees.salary; không thể trả lời bằng dữ liệu khác."
+    },
+    {
+      "id": "uc01-21",
+      "status": "ok",
+      "exPass": true,
+      "ms": 30783,
+      "tokens": 5723,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-22",
+      "status": "ok",
+      "exPass": true,
+      "ms": 58880,
+      "tokens": 8403,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-23",
+      "status": "interrupt_waiting",
+      "exPass": false,
+      "ms": 22670,
+      "tokens": 5904,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-24",
+      "status": "ok",
+      "exPass": true,
+      "ms": 28763,
+      "tokens": 6128,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-25",
+      "status": "ok",
+      "exPass": true,
+      "ms": 35491,
+      "tokens": 6349,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-26",
+      "status": "interrupt_waiting",
+      "exPass": false,
+      "ms": 39196,
+      "tokens": 7288,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-27",
+      "status": "interrupt_waiting",
+      "exPass": false,
+      "ms": 22868,
+      "tokens": 5539,
+      "rateLimited": false,
+      "costUsd": 0,
+      "note": "status differs: actual interrupt_waiting, gold needs_clarification; reason: graph paused at interrupt 'clarify_then_query' with no resume in eval"
+    },
+    {
+      "id": "uc01-28",
+      "status": "cannot_answer",
+      "exPass": true,
+      "ms": 10454,
+      "tokens": 3412,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-29",
+      "status": "cannot_answer",
+      "exPass": true,
+      "ms": 8985,
+      "tokens": 3401,
+      "rateLimited": false,
+      "costUsd": 0
+    },
+    {
+      "id": "uc01-30",
+      "status": "cannot_answer",
+      "exPass": true,
+      "ms": 9162,
+      "tokens": 3375,
+      "rateLimited": false,
+      "costUsd": 0
+    }
+  ],
+  "summary": {
+    "total": 30,
+    "passed": 23,
+    "exRate": 0.7666666666666667,
+    "avgMs": 28340.633333333335,
+    "avgTokens": 5418.766666666666,
+    "avgCostUsd": 0,
+    "rateLimitedCount": 0,
+    "rateLimitedRate": 0
+  }
+}

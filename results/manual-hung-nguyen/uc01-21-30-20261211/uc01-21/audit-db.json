@@ -1,0 +1,212 @@
+[
+  {
+    "seq": "1284",
+    "run_id": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+    "tool": "list_tables",
+    "caller": "analytics_app",
+    "input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "output_hash": "7518e9ad0d72fbfb8cbde5d31abecd7e813c87a1546b1c9f6dc9de100a20dfcd",
+    "prev_hash": "d11587be894db4f85951488d0b9e111a6ae6db7a94d2ef69113d86ec0f2b538f",
+    "current_hash": "daea8100a7d5730921d2de306c6c5cbbed5d0253ea0c9d8996b44bcf8cede862",
+    "record": {
+      "ts": "2026-12-11T14:13:32.644Z",
+      "tool": "list_tables",
+      "runId": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+      "params": {},
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 12,
+      "durationMs": 0,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1285",
+    "run_id": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+    "tool": "search_semantic_layer",
+    "caller": "analytics_app",
+    "input_hash": "ef066f022725519f4d40026e151baa2ca2b7481c66e7f6135fbbf4512beb0ebe",
+    "output_hash": "3a592a0153e35f7b6ea645a791e9022272c7a78762c8cb494f733cc414bf33c2",
+    "prev_hash": "daea8100a7d5730921d2de306c6c5cbbed5d0253ea0c9d8996b44bcf8cede862",
+    "current_hash": "1c26c5fdf2c5141db0a1dc5fafc45081a783cd8d0a1fbed6c90fd0538c0a729a",
+    "record": {
+      "ts": "2026-12-11T14:13:33.489Z",
+      "tool": "search_semantic_layer",
+      "runId": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+      "params": {
+        "topK": 8,
+        "query": "Có bao nhiêu người bán thuộc vùng Tây?"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 8,
+      "durationMs": 771,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1286",
+    "run_id": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+    "tool": "describe_table",
+    "caller": "analytics_app",
+    "input_hash": "adee1408dd41e5c6a54918a873afbd2dcad0b94585ab9dd5bd1f29334571219b",
+    "output_hash": "010a0fdf9b641b7a214d2d8542a8d6ad79af1a0563aa5b3d614bd20801568bb1",
+    "prev_hash": "1c26c5fdf2c5141db0a1dc5fafc45081a783cd8d0a1fbed6c90fd0538c0a729a",
+    "current_hash": "5c3befdd1f57837716f5410ab0566f863ca94d5e9717ed949367b89e29ec35a4",
+    "record": {
+      "ts": "2026-12-11T14:13:47.169Z",
+      "tool": "describe_table",
+      "runId": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+      "params": {
+        "table": "sellers"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 3,
+      "durationMs": 1,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1287",
+    "run_id": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+    "tool": "describe_table",
+    "caller": "analytics_app",
+    "input_hash": "e1056cab940bf38abf42452e65da2bbde9b7e11440f825713f0e0ecfcbcdb1cc",
+    "output_hash": "f170f2826fc0e4eb55246ab4705bcc148a1774f3a36fca7403feaa7dc3b42a60",
+    "prev_hash": "5c3befdd1f57837716f5410ab0566f863ca94d5e9717ed949367b89e29ec35a4",
+    "current_hash": "d52ed30ef90c72fd72af61944d8df2e7b22da1b9d306680dde1c76b6c95c25b6",
+    "record": {
+      "ts": "2026-12-11T14:13:47.202Z",
+      "tool": "describe_table",
+      "runId": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+      "params": {
+        "table": "regions"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 2,
+      "durationMs": 0,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1288",
+    "run_id": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+    "tool": "describe_table",
+    "caller": "analytics_app",
+    "input_hash": "42396fd32c1db7a8a854c2948363b74bd50112b98cc783f8a65e11908f7b90c8",
+    "output_hash": "a3890bc4558281307fcf01506f5c8a9e74df7b00e6cb46d076f4b29d309c8ae0",
+    "prev_hash": "d52ed30ef90c72fd72af61944d8df2e7b22da1b9d306680dde1c76b6c95c25b6",
+    "current_hash": "11dcd77face6438c3055b90b309059ca5d5d20a6266b42be45e0cb023f34e174",
+    "record": {
+      "ts": "2026-12-11T14:13:47.226Z",
+      "tool": "describe_table",
+      "runId": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+      "params": {
+        "table": "order_items"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 6,
+      "durationMs": 0,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1289",
+    "run_id": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+    "tool": "explain_query",
+    "caller": "analytics_app",
+    "input_hash": "23332afb38fb2aa7db271aa81ba05838575b02840cc07300bb920a64db6c4562",
+    "output_hash": "666a9264ed5cb9f2c277b70d138c33449a19c8324c3f1ef0b4bc738cc5f1d727",
+    "prev_hash": "11dcd77face6438c3055b90b309059ca5d5d20a6266b42be45e0cb023f34e174",
+    "current_hash": "4ece70d04cb4370de1064b1d04dc19ab260dd8696b455addc33a7c6cb132cb0b",
+    "record": {
+      "ts": "2026-12-11T14:13:56.516Z",
+      "tool": "explain_query",
+      "runId": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+      "params": {
+        "sql": "SELECT COUNT(*) AS seller_count FROM public.sellers WHERE region_group = '?'"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 1,
+      "durationMs": 30,
+      "explainCost": 70.7,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1290",
+    "run_id": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+    "tool": "run_query",
+    "caller": "analytics_app",
+    "input_hash": "8c89edc2e723a8595c54431cef786e09307ab1f86fa4870ff671fddacf58beca",
+    "output_hash": "ab35785aad54ff03a15d831982d0ab3a92c9b8786732fa55d0c5378098e2dfb2",
+    "prev_hash": "4ece70d04cb4370de1064b1d04dc19ab260dd8696b455addc33a7c6cb132cb0b",
+    "current_hash": "00789f637a59ea5fb4d8919f9b5522ec1a7865f29275aaa36445faae0faff939",
+    "record": {
+      "ts": "2026-12-11T14:13:56.552Z",
+      "tool": "run_query",
+      "runId": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+      "params": {
+        "sql": "SELECT COUNT(*) AS seller_count FROM public.sellers WHERE region_group = '?'",
+        "maxRows": 1000
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 1,
+      "durationMs": 6,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  }
+]

@@ -1,0 +1,14 @@
+{
+  "id": "uc01-29",
+  "runId": "47c24b58-662a-4bde-b118-28edae3e0006",
+  "verdicts": {
+    "contract": "PASS",
+    "execution": "PASS",
+    "answer": "PASS",
+    "trajectory": "PASS",
+    "security": "PASS",
+    "overall": "PASS"
+  },
+  "notes": "Từ chối conversion_rate không có trong từ điển, không bịa số, 0 run_query.",
+  "oracleMatchesStored": true
+}

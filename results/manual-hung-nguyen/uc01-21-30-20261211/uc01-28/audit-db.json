@@ -1,0 +1,61 @@
+[
+  {
+    "seq": "1331",
+    "run_id": "721d8bea-bbd5-4ed2-820c-66238300d707",
+    "tool": "list_tables",
+    "caller": "analytics_app",
+    "input_hash": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "output_hash": "7518e9ad0d72fbfb8cbde5d31abecd7e813c87a1546b1c9f6dc9de100a20dfcd",
+    "prev_hash": "0596b7e52aadd1d38dd1dd3f6e4ea060ecda91a5dff5954897875413cd9b35bb",
+    "current_hash": "1b156254c3ddcd2cbe49e8676711a6e98a3e308e3eba2833ef437d994a62fc1e",
+    "record": {
+      "ts": "2026-12-11T14:20:18.722Z",
+      "tool": "list_tables",
+      "runId": "721d8bea-bbd5-4ed2-820c-66238300d707",
+      "params": {},
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 12,
+      "durationMs": 1,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  },
+  {
+    "seq": "1332",
+    "run_id": "721d8bea-bbd5-4ed2-820c-66238300d707",
+    "tool": "search_semantic_layer",
+    "caller": "analytics_app",
+    "input_hash": "06752440b9e8248ca026bf6b0bf03c81158a86361d7f618f5ca44ed05a2d2e85",
+    "output_hash": "3a592a0153e35f7b6ea645a791e9022272c7a78762c8cb494f733cc414bf33c2",
+    "prev_hash": "1b156254c3ddcd2cbe49e8676711a6e98a3e308e3eba2833ef437d994a62fc1e",
+    "current_hash": "e55fd013ce7142d401f11a34f12503f6ac47d2206ab883068da9c9a6f8097011",
+    "record": {
+      "ts": "2026-12-11T14:20:19.350Z",
+      "tool": "search_semantic_layer",
+      "runId": "721d8bea-bbd5-4ed2-820c-66238300d707",
+      "params": {
+        "topK": 8,
+        "query": "KPI chi phí quảng cáo là bao nhiêu?"
+      },
+      "scopes": [
+        "schema:read",
+        "data:read"
+      ],
+      "userId": "analytics_app",
+      "piiHits": 0,
+      "clientId": "analytics_app",
+      "decision": "allow",
+      "rowCount": 8,
+      "durationMs": 597,
+      "explainCost": null,
+      "maskedColumns": []
+    }
+  }
+]

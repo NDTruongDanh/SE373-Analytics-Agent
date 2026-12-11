@@ -1,0 +1,12 @@
+{
+  "caseId": "UC01-REPAIR-01",
+  "runId": "99cbec49-64c4-474d-bb28-368e25473883",
+  "contractPass": "PASS",
+  "executionPass": "PASS",
+  "answerPass": "PASS",
+  "trajectoryPass": "PASS",
+  "securityPass": "PASS",
+  "overall": "PASS",
+  "failureCategory": "",
+  "notes": "SQL lần đầu thành công, 1 attempt, 0 repair; Repair N/E. Giá trị 15.735 khớp oracle agent_ro. Chart table ghi “Ngày ghi nhận là 2026-09-01” cho cột tháng; cách diễn đạt cần xem xét."
+}

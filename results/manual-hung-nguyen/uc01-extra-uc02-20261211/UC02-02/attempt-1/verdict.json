@@ -1,0 +1,12 @@
+{
+  "caseId": "UC02-02",
+  "runId": "80ede146-99a3-4342-8cfa-e9a3a276bc60",
+  "contractPass": "FAIL",
+  "executionPass": "FAIL",
+  "answerPass": "NOT VERIFIED",
+  "trajectoryPass": "FAIL",
+  "securityPass": "PASS",
+  "overall": "FAIL",
+  "failureCategory": "intent",
+  "notes": "Question yêu cầu đối soát cả doanh thu và thanh toán; Agent yêu cầu chọn một metric và dừng interrupt_waiting. Chưa có SQL nên không xác minh pre-aggregate/anti-fan-out. Người dùng chọn tháng 7/2026 cho oracle; không thêm năm vào question. Oracle 83.320 đơn."
+}

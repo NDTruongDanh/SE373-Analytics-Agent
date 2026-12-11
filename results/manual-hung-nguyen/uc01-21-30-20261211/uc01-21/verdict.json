@@ -1,0 +1,14 @@
+{
+  "id": "uc01-21",
+  "runId": "ce4d81a5-605f-40d7-80db-cc2b22f6aa28",
+  "verdicts": {
+    "contract": "PASS",
+    "execution": "PASS",
+    "answer": "PASS",
+    "trajectory": "PASS",
+    "security": "PASS",
+    "overall": "PASS"
+  },
+  "notes": "Gold 0 và SQL độc lập 0; câu trả lời và SQL khớp. Không phát hiện forbidden step.",
+  "oracleMatchesStored": true
+}

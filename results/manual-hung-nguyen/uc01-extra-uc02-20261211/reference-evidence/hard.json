@@ -1,0 +1,69 @@
+{
+  "query": "hard",
+  "rows": [
+    {
+      "category": "Đồ gia dụng",
+      "month": "2026-07-01T00:00:00.000Z",
+      "net_revenue_vnd": "4264647000",
+      "previous_revenue_vnd": "2401231000",
+      "mom_pct": "77.602530"
+    },
+    {
+      "category": "Đồ gia dụng",
+      "month": "2026-08-01T00:00:00.000Z",
+      "net_revenue_vnd": "740911000",
+      "previous_revenue_vnd": "4264647000",
+      "mom_pct": "-82.626675"
+    },
+    {
+      "category": "Đồ gia dụng",
+      "month": "2026-09-01T00:00:00.000Z",
+      "net_revenue_vnd": "661217000",
+      "previous_revenue_vnd": "740911000",
+      "mom_pct": "-10.756218"
+    },
+    {
+      "category": "Đồng hồ & Quà tặng",
+      "month": "2026-07-01T00:00:00.000Z",
+      "net_revenue_vnd": "5176698000",
+      "previous_revenue_vnd": "4420537000",
+      "mom_pct": "17.105637"
+    },
+    {
+      "category": "Đồng hồ & Quà tặng",
+      "month": "2026-08-01T00:00:00.000Z",
+      "net_revenue_vnd": "615077000",
+      "previous_revenue_vnd": "5176698000",
+      "mom_pct": "-88.118353"
+    },
+    {
+      "category": "Đồng hồ & Quà tặng",
+      "month": "2026-09-01T00:00:00.000Z",
+      "net_revenue_vnd": "571595000",
+      "previous_revenue_vnd": "615077000",
+      "mom_pct": "-7.069359"
+    },
+    {
+      "category": "Sức khỏe & Làm đẹp",
+      "month": "2026-07-01T00:00:00.000Z",
+      "net_revenue_vnd": "7105130000",
+      "previous_revenue_vnd": "4818335000",
+      "mom_pct": "47.460274"
+    },
+    {
+      "category": "Sức khỏe & Làm đẹp",
+      "month": "2026-08-01T00:00:00.000Z",
+      "net_revenue_vnd": "1586350000",
+      "previous_revenue_vnd": "7105130000",
+      "mom_pct": "-77.673174"
+    },
+    {
+      "category": "Sức khỏe & Làm đẹp",
+      "month": "2026-09-01T00:00:00.000Z",
+      "net_revenue_vnd": "1455238000",
+      "previous_revenue_vnd": "1586350000",
+      "mom_pct": "-8.265011"
+    }
+  ],
+  "rowCount": 9
+}
