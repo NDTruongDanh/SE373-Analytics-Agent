@@ -1,0 +1,75 @@
+event: intent_parsed
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"understand","event":"intent_parsed","data":{"phase":"resuming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-1","title":"Analyze User Request:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-1","title":"Analyze User Request:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-2","title":"Analyze Context & Data:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-2","title":"Analyze Context & Data:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-3","title":"Map to Required Output Format:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-3","title":"Map to Required Output Format:","index":3,"phase":"done"}}
+
+event: answer_delta
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"answer","event":"answer_delta","data":{"delta":"Kết quả cho điều kiện đã hỏi là 0."}}
+
+event: viz
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"viz","data":{"phase":"starting"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-2","title":"Rules:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-2","title":"Rules:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-3","title":"Deconstruct the Row Data:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-3","title":"Deconstruct the Row Data:","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-4","title":"Check Constraints & Schema:","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-4","title":"Check Constraints & Schema:","index":4,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-5","title":"The row data: one row, one column orphanchannelordercount, value 0.","index":5,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-5","title":"The row data: one row, one column orphanchannelordercount, value 0.","index":5,"phase":"done"}}
+
+event: viz
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"viz","event":"viz","data":{"title":"Kết quả phân tích","report":{"chartType":"none","chartSpec":{"chart":"None"},"chartReason":"Single scalar value representing order count; no chart required for a single number","insights":[{"claim":"Có 0 đơn có kênh bán hàng không tồn tại trong khoảng thời gian 2026-07-01/2026-10-01","derivation":"cell","evidence":[{"column":"orphan_channel_order_count","rowKey":"0","value":0}]}],"caveats":[]},"openuiLang":"root = Card([title, notes])\ntitle = TextContent(\"Có bao nhiêu đơn có kênh bán hàng không tồn tại?\\nClarification (timeRange): 2026-07-01/2026-10-01\", \"large-heavy\")\nnotes = TextContent(\"Có 0 đơn có kênh bán hàng không tồn tại trong khoảng thời gian 2026-07-01/2026-10-01\", \"default\")","resultPreview":[{"orphan_channel_order_count":"0"}],"resultTruncated":false}}
+
+event: completed
+data: {"runId":"d9dbf61f-9ef5-4076-bc80-61e93ae2f536","threadId":"chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536","node":"answer","event":"completed","data":{"status":"ok","answerText":"Kết quả cho điều kiện đã hỏi là 0.","toolsCalled":["list_tables","search_semantic_layer","describe_table","explain_query","run_query"],"total":0,"citations":["column:order_items.price_vnd","example:gmv_by_channel_q1_2026","table:channels","table:orders","table:sellers"],"tablesUsed":["channels","orders"],"resultPreview":[{"orphan_channel_order_count":"0"}],"resultTruncated":false}}
+

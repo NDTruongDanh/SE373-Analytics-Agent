@@ -49,6 +49,19 @@ function baseState(overrides: Partial<AgentState> = {}): AgentState {
 }
 
 describe("synthesizeAnswer & createAnswerSynthesizer", () => {
+  it("explains the grounded reconciliation metrics and preserves the partial-result caveat", async () => {
+    const state = baseState({
+      question: "Đối soát doanh thu và thanh toán theo từng đơn tháng 7?",
+      columns: ["order_id", "net_revenue_vnd", "payments_total_vnd"],
+      resultPreview: [{ order_id: "o1", net_revenue_vnd: 100, payments_total_vnd: 120 }],
+      resultTruncated: true,
+      sql: "-- @citations: join_rule:orders_items_payments, metric:net_revenue\nSELECT 1",
+    });
+    const out = await createAnswerSynthesizer({ model: null })(state, { emit: () => "", config: {} } as RootRuntime);
+    expect(out.answerText).toContain("đơn đã giao trừ tiền hàng của đơn hoàn trả");
+    expect(out.answerText).toContain("thanh toán là tổng các khoản thanh toán theo đơn");
+    expect(out.answerText).toContain("chưa xác định");
+  });
   it("preserves non-empty upstream answerText while redacting phone/email PII", () => {
     const clean = synthesizeAnswer(baseState({ answerText: "4 status groups, 10 orders" }));
     expect(clean).toEqual({});

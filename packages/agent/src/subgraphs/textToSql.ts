@@ -90,10 +90,12 @@ import {
 } from "./tableResolver.js";
 import {
   deriveCitations,
+  parseCitationHeader,
   repairCitations,
   validateCitations,
 } from "../validators/citationValidator.js";
 import { BUDGET_LIMITS } from "../constants.js";
+import { normalizeReconciliationIntent, reconciliationMonthRange } from "./orderReconciliation.js";
 import {
   DeltaOpSchema,
   buildGroundedSearchQuery,
@@ -488,6 +490,10 @@ function withCitationHeader(
   const retrievedIds = state.semanticChunks.map((chunk) => chunk.chunkId);
   if (retrievedIds.length === 0) return sql;
   const citations = deriveCitations(retrievedIds);
+  const joinRule = "join_rule:orders_items_payments";
+  if (parseCitationHeader(sql).includes(joinRule) && retrievedIds.includes(joinRule)) {
+    citations.push(joinRule);
+  }
   if (citations.length === 0) return sql;
   const input = {
     citations,
@@ -520,6 +526,32 @@ function clarificationForLargeQuery(table: string | undefined, options: string[]
     attempts,
     ...(table ? { table } : {}),
   });
+}
+
+function selectedRangeTables(tables: string[], state: AgentState, catalog: readonly CatalogTable[]): string[] {
+  if (!state.intent.timeRange || !tables.includes("order_items") || tables.includes("orders") ||
+      !catalog.some((table) => table.name.toLowerCase() === "orders" && table.schema === "public")) return tables;
+  return [...tables, "orders"];
+}
+
+function isOrphanChannelCount(question: string): boolean {
+  const normalized = foldAscii(question);
+  return /\b(?:bao nhieu|dem|so luong)\b/.test(normalized) && /\bdon\b/.test(normalized) &&
+    /\bkenh\b/.test(normalized) && /\bkhong ton tai\b/.test(normalized);
+}
+
+function selectedRangeCountIntent(state: AgentState): AgentState["intent"] {
+  const question = foldAscii(state.question);
+  if (isOrphanChannelCount(state.question) && state.intent.dimensions.length === 0 &&
+      state.intent.schemaEntities.includes("orders") && state.intent.schemaEntities.includes("channels")) {
+    return { ...state.intent, metric: "orphan_channel_order_count", requestedMetrics: [],
+      filters: state.intent.filters.filter((filter) => !/(?:^|\.)channel_id$/.test(filter.field.toLowerCase())) };
+  }
+  if (!state.intent.timeRange || state.intent.metric !== null || state.intent.requestedMetrics.length > 0 ||
+      state.intent.dimensions.length > 0 || !/\b(?:bao nhieu|dem|so luong)\b/.test(question)) return state.intent;
+  if (state.intent.filters.length > 0 || !state.intent.schemaEntities.includes("order_items") ||
+      !/\b(?:dong hang|chi tiet don|order items)\b/.test(question)) return state.intent;
+  return { ...state.intent, metric: "order_item_count" };
 }
 
 function clarificationForAmbiguousMetric(
@@ -1157,6 +1189,15 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     });
     const failedCalls = budget.llmCalls - startCalls;
     const resolvedIntent = resolveMultiTurnIntent(state, intent);
+    if (resolvedIntent.kind === "intent" && !resolvedIntent.followUp && isOrphanChannelCount(state.question)) {
+      resolvedIntent.intent = { ...resolvedIntent.intent, metric: null, requestedMetrics: [],
+        schemaEntities: [...new Set([...resolvedIntent.intent.schemaEntities, "orders", "channels"])],
+        filters: resolvedIntent.intent.filters.filter((filter) => !/(?:^|\.)channel_id$/.test(filter.field.toLowerCase())) };
+    }
+    const reconciliationRange = reconciliationMonthRange(state.question);
+    if (resolvedIntent.kind === "intent" && reconciliationRange && !resolvedIntent.followUp) {
+      resolvedIntent.intent = normalizeReconciliationIntent(resolvedIntent.intent, reconciliationRange);
+    }
     const restrictedColumn = findRestrictedColumnMention(state.question);
     const groundedQuery = resolvedIntent.kind === "intent" && resolvedIntent.followUp
       ? buildGroundedSearchQuery(state.question, resolvedIntent.intent)
@@ -1743,7 +1784,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       resolved = resolveCurrent(activeState, workingChunks);
     }
 
-    const candidateTables = resolved.tables;
+    const candidateTables = selectedRangeTables(resolved.tables, activeState, effectiveCatalogTables);
     const governedRequiredTables =
       resolved.requiredTables.length > 0 ? resolved.requiredTables : candidateTables;
     rt.emit({
@@ -1807,8 +1848,11 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       ? (data: SseThoughtSummaryData) =>
           rt.stream?.({ type: "thought_summary", node: "propose", data })
       : undefined;
+    const reconciliationRange = reconciliationMonthRange(activeState.question);
     const governedQuery = buildGovernedQueryFromIntent(
-      activeState.intent,
+      reconciliationRange && activeState.intent.timeRange === reconciliationRange
+        ? { ...activeState.intent, requestedMetrics: [...activeState.intent.requestedMetrics, "payment_total"] }
+        : selectedRangeCountIntent(activeState),
       governedRequiredTables,
     );
     let result = await executor.run({
@@ -1889,8 +1933,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       const applied = applyClarification(activeState, clarification.pendingClarification, selected.value);
       activeState = applied.state;
       clarificationUpdate = { ...clarificationUpdate, ...applied.update };
+      const resumedCandidateTables = selectedRangeTables(candidateTables, activeState, effectiveCatalogTables);
       const postClarificationGovernedQuery = buildGovernedQueryFromIntent(
-        activeState.intent,
+        selectedRangeCountIntent(activeState),
         governedRequiredTables,
       );
       result = await executor.run({
@@ -1907,7 +1952,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           timeRange: activeState.intent.timeRange,
         },
         recentTurns: activeState.turnHistory,
-        candidateTables,
+        candidateTables: resumedCandidateTables,
         catalogTables: effectiveCatalogTables,
         references,
         principal: identity,

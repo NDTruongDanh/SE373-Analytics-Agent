@@ -1,0 +1,33 @@
+{
+  "id": "uc01-23",
+  "question": "Có bao nhiêu đơn pending của khách vùng Bắc?",
+  "runId": "5659b5ed-9d41-4bb3-94ed-5e052fbbd3c1",
+  "threadId": "chat:analytics_app:5659b5ed-9d41-4bb3-94ed-5e052fbbd3c1",
+  "askHttp": 200,
+  "askAttempts": 1,
+  "clarificationValid": true,
+  "selectedRange": "2026-07-01/2026-10-01",
+  "offeredOptions": [
+    "2025-10-01/2026-01-01",
+    "2026-01-01/2026-04-01",
+    "2026-04-01/2026-07-01",
+    "2026-07-01/2026-10-01"
+  ],
+  "resumeHttp": 200,
+  "resumeAttempts": 1,
+  "resumeStatus": "ok",
+  "actualRows": [
+    {
+      "pending_order_count": "0"
+    }
+  ],
+  "expectedRows": [
+    {
+      "n": 0
+    }
+  ],
+  "rowsMatch": true,
+  "answerMatches": true,
+  "elapsedMs": 54965,
+  "overall": "PASS"
+}

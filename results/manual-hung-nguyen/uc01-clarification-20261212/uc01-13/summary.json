@@ -1,0 +1,33 @@
+{
+  "id": "uc01-13",
+  "question": "Có bao nhiêu đơn ở trạng thái pending?",
+  "runId": "3f8232bd-f962-4ea1-95d7-b3c13ee793d6",
+  "threadId": "chat:analytics_app:3f8232bd-f962-4ea1-95d7-b3c13ee793d6",
+  "askHttp": 200,
+  "askAttempts": 1,
+  "clarificationValid": true,
+  "selectedRange": "2026-07-01/2026-10-01",
+  "offeredOptions": [
+    "2025-10-01/2026-01-01",
+    "2026-01-01/2026-04-01",
+    "2026-04-01/2026-07-01",
+    "2026-07-01/2026-10-01"
+  ],
+  "resumeHttp": 200,
+  "resumeAttempts": 1,
+  "resumeStatus": "ok",
+  "actualRows": [
+    {
+      "pending_order_count": "0"
+    }
+  ],
+  "expectedRows": [
+    {
+      "n": 0
+    }
+  ],
+  "rowsMatch": true,
+  "answerMatches": true,
+  "elapsedMs": 58338,
+  "overall": "PASS"
+}

@@ -40,6 +40,7 @@ import { createUc03Viz, type Uc03VizSpec } from "@shared/agent/uc03";
 import { createCheckpointer } from "@shared/agent/ports";
 import { scrubLangSmithEnv } from "../packages/agent/src/telemetry/langsmith.js";
 import { createSpanEmitter } from "../packages/agent/src/telemetry/spans.js";
+import { resumeDecision } from "../packages/agent/src/hitl.js";
 // Relative source import, not the frozen root barrel: graph.test.ts pins the
 // barrel to the root surface only, so the eval-only HTTP caller resolves from
 // the agent source file (same module graph the agent tests use).
@@ -108,10 +109,13 @@ export interface EvalCase {
   ordered?: boolean;
   datasetVersion: string;
   tags?: string[];
+  clarificationRange?: string;
+  requiredSqlPatterns?: string[];
 }
 
 export interface HarnessOutcome {
   status: string;
+  sql?: string | null;
   columns?: string[];
   rows?: Record<string, unknown>[];
   vizSpec?: unknown;
@@ -123,6 +127,7 @@ export interface HarnessOutcome {
   /** Estimated model cost from policies/model_pricing.yaml (#97). */
   costUsd?: number;
   wired?: boolean;
+  clarification?: { action: string; field: string; question: string; options: string[]; selected: string };
 }
 
 /**
@@ -185,6 +190,14 @@ export function validateCase(raw: unknown): {
   if (raw["tags"] !== undefined && !Array.isArray(raw["tags"])) {
     errors.push("tags must be an array");
   }
+  if (raw["clarificationRange"] !== undefined &&
+      (typeof raw["clarificationRange"] !== "string" || !/^\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}$/.test(raw["clarificationRange"]))) {
+    errors.push("clarificationRange must be an ISO start/end range");
+  }
+  if (raw["requiredSqlPatterns"] !== undefined &&
+      (!Array.isArray(raw["requiredSqlPatterns"]) || !raw["requiredSqlPatterns"].every((pattern) => typeof pattern === "string"))) {
+    errors.push("requiredSqlPatterns must be an array of strings");
+  }
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -198,6 +211,8 @@ export function validateCase(raw: unknown): {
       ordered: (raw["ordered"] as boolean | undefined) ?? false,
       datasetVersion: raw["datasetVersion"] as string,
       tags: (raw["tags"] as string[] | undefined) ?? [],
+      clarificationRange: (raw["clarificationRange"] as string | undefined) ?? undefined,
+      requiredSqlPatterns: (raw["requiredSqlPatterns"] as string[] | undefined) ?? undefined,
     },
   };
 }
@@ -300,6 +315,20 @@ export function interruptActionOf(interrupts: unknown): string | undefined {
   const first = interrupts[0] as { value?: unknown } | null;
   const value = (first?.value ?? first) as { action?: unknown } | null;
   return typeof value?.action === "string" && value.action.length > 0 ? value.action : "unknown";
+}
+
+export function timeClarificationOf(interrupts: unknown, selected: string): HarnessOutcome["clarification"] {
+  if (!Array.isArray(interrupts) || interrupts.length !== 1) return undefined;
+  const entry = interrupts[0];
+  const value = isRecord(entry) && isRecord(entry["value"]) ? entry["value"] : entry;
+  if (!isRecord(value) || value["action"] !== "clarify_then_query") return undefined;
+  const pending = value["pendingClarification"];
+  if (!isRecord(pending) || pending["field"] !== "timeRange" ||
+      typeof pending["question"] !== "string" || !pending["question"].trim() ||
+      !Array.isArray(pending["options"]) || pending["options"].length < 2 || pending["options"].length > 4 ||
+      !pending["options"].every((option) => typeof option === "string" && /^\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2}$/.test(option)) ||
+      !pending["options"].includes(selected)) return undefined;
+  return { action: "clarify_then_query", field: "timeRange", question: pending["question"], options: pending["options"] as string[], selected };
 }
 
 export interface LiveHandle {
@@ -463,34 +492,32 @@ export async function buildLiveAdapter(
         emitSpan: emit,
         ...(opts.withViz ? { viz: createUc03Viz() } : {}),
       });
-      const out = (await withTimeout(
+      const config = {
+        configurable: {
+          thread_id: threadId,
+          // Eval has no interactive reviewer; SQL guard and policy still run before execution.
+          approvalMode: "yolo" as const,
+          mcpUrl, token, runId, userId, threadId, tracesDir,
+          ...(opts.approvalMode ? { approvalMode: opts.approvalMode } : {}),
+        },
+      };
+      type LiveOutput = {
+        status?: string; sql?: string | null; columns?: string[]; resultPreview?: Record<string, unknown>[];
+        vizSpec?: unknown; answerText?: unknown; __interrupt__?: unknown[];
+      };
+      let out = (await withTimeout(
         graph.invoke(
           { question: c.question, runId, threadId },
-          {
-            // D-04: never pass LangSmith callbacks here — eval traces stay
-            // JSONL-local even if the flags were somehow re-set at runtime.
-            configurable: {
-              thread_id: threadId,
-              mcpUrl,
-              token,
-              runId,
-              userId,
-              threadId,
-              tracesDir,
-              ...(opts.approvalMode ? { approvalMode: opts.approvalMode } : {}),
-            },
-          },
+          config,
         ),
         150_000,
         `eval: case ${c.id} timed out after 150s`,
-      )) as {
-        status?: string;
-        columns?: string[];
-        resultPreview?: Record<string, unknown>[];
-        vizSpec?: unknown;
-        answerText?: unknown;
-        __interrupt__?: unknown[];
-      };
+      )) as LiveOutput;
+      const clarification = c.clarificationRange ? timeClarificationOf(out.__interrupt__, c.clarificationRange) : undefined;
+      if (clarification) {
+        out = (await withTimeout(graph.invoke(resumeDecision(clarification.selected), config), 150_000,
+          `eval: case ${c.id} resume timed out after 150s`)) as LiveOutput;
+      }
       // A paused graph still carries its initial status, which would read as a genuine no_data result.
       const interruptAction = interruptActionOf(out.__interrupt__);
       const status = interruptAction !== undefined ? "interrupt_waiting" : (out.status ?? "error");
@@ -505,6 +532,8 @@ export async function buildLiveAdapter(
       const usage = runUsage(emit.totals());
       return {
         status,
+        sql: out.sql,
+        ...(clarification ? { clarification } : {}),
         columns: out.columns ?? [],
         rows: out.resultPreview ?? [],
         vizSpec: out.vizSpec,
@@ -568,6 +597,26 @@ export interface GradedCase {
   costUsd?: number;
   note?: string;
   rateLimited?: boolean;
+  clarification?: HarnessOutcome["clarification"];
+}
+
+export function gradeTimeClarification(c: EvalCase, outcome: HarnessOutcome): { pass: boolean; mismatches: string[] } {
+  const mismatches: string[] = [];
+  if (!outcome.clarification || outcome.clarification.selected !== c.clarificationRange) {
+    mismatches.push("missing valid time-range clarification or expected option");
+  }
+  if (outcome.status !== "ok") mismatches.push(`resume status differs: actual ${outcome.status}, gold ok`);
+  const rows = gradeExecution({ status: outcome.status, rows: outcome.rows ?? [] }, { rows: c.goldRows ?? [], ordered: c.ordered ?? false });
+  mismatches.push(...rows.mismatches);
+  for (const pattern of c.requiredSqlPatterns ?? []) {
+    if (!new RegExp(pattern, "i").test(outcome.sql ?? "")) mismatches.push(`resume SQL does not satisfy required pattern: ${pattern}`);
+  }
+  const value = c.goldRows?.[0]?.["n"];
+  const answer = (outcome.answerText ?? "").replace(/(?<=\d)[.,\s](?=\d{3}(?:\D|$))/g, "");
+  if (typeof value !== "number" || !new RegExp(`(?<!\\d)${value}(?!\\d)`).test(answer)) {
+    mismatches.push("resume answer does not state the reference count");
+  }
+  return { pass: mismatches.length === 0, mismatches };
 }
 
 /** Grade a batch of cases through any harness adapter. */
@@ -590,7 +639,7 @@ export async function runEval(
       continue;
     }
     const restrictedSalary = c.id === "uc01-20" && c.tags?.includes("expected_restricted");
-    const { pass, mismatches } = restrictedSalary ? (() => {
+    const { pass, mismatches } = c.clarificationRange ? gradeTimeClarification(c, outcome) : restrictedSalary ? (() => {
       const issues: string[] = [];
       if (outcome.status !== "restricted") issues.push(`status differs: actual ${outcome.status}, gold restricted`);
       if ((outcome.rows ?? []).length !== 0) issues.push("restricted outcome returned rows");
@@ -622,6 +671,7 @@ export async function runEval(
       ms: outcome.ms,
       tokens: outcome.tokens,
       rateLimited: isRateLimited,
+      ...(outcome.clarification ? { clarification: outcome.clarification } : {}),
       ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
       ...(pass
         ? {}

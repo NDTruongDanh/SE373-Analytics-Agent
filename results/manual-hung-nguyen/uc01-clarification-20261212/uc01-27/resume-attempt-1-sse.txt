@@ -1,0 +1,189 @@
+event: intent_parsed
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"understand","event":"intent_parsed","data":{"phase":"resuming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-2","title":"- Question: \"Có bao nhiêu đơn có kênh bán hàng không tồn tại?\" (Vietnamese: \"How many orders have a non-existent…","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-2","title":"- Question: \"Có bao nhiêu đơn có kênh bán hàng không tồn tại?\" (Vietnamese: \"How many orders have a non-existent…","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-3","title":"Schema:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-3","title":"Schema:","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-4","title":"Semantic References (key parts):","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-4","title":"Semantic References (key parts):","index":4,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-5","title":"Let's parse the filter:…","index":5,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-5","title":"Let's parse the filter:…","index":5,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-2","title":"No prose, no markdown fences.","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-2","title":"No prose, no markdown fences.","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-3","title":"Deconstruct the Question:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-3","title":"Deconstruct the Question:","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-4","title":"Check Schema:","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-4","title":"Check Schema:","index":4,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-5","title":"Analyze filter:","index":5,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-5","title":"Analyze filter:","index":5,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-6","title":"Time Range Filter:","index":6,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-6","title":"Time Range Filter:","index":6,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-7","title":"Join Rules & Semantic References:","index":7,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-7","title":"Join Rules & Semantic References:","index":7,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-2","title":"Context/Query:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-2","title":"Context/Query:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-3","title":"Output requirements:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-3","title":"Output requirements:","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-4","title":"Deconstruct the Data:","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-4","title":"Deconstruct the Data:","index":4,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-5","title":"Let's structure it carefully: json {\"claims\":[{\"claim\":\"Số đơn có kênh bán hàng không tồn tại là 0.","index":5,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-5","title":"Let's structure it carefully: json {\"claims\":[{\"claim\":\"Số đơn có kênh bán hàng không tồn tại là 0.","index":5,"phase":"done"}}
+
+event: answer_delta
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"answer_delta","data":{"delta":"Kết quả cho điều kiện đã hỏi là 0."}}
+
+event: viz
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"viz","data":{"phase":"starting"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-2","title":"Rules:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-2","title":"Rules:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-3","title":"Parse the Data:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-3","title":"Parse the Data:","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-4","title":"Determine Output Structure:","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-4","title":"Determine Output Structure:","index":4,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-2-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-2-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-2-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-2-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-2-2","title":"Schema requirements:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-2-2","title":"Schema requirements:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-2-3","title":"Rules details:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-2-3","title":"Rules details:","index":3,"phase":"done"}}
+
+event: viz
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"viz","event":"viz","data":{"title":"Kết quả phân tích","report":{"chartType":"none","chartSpec":{"chart":"None"},"chartReason":"Không cần biểu đồ vì chỉ có một giá trị scalar.","insights":[{"claim":"Số đơn có kênh bán hàng không tồn tại là 0.","derivation":"cell","evidence":[{"column":"non_existent_channel_orders","rowKey":"0","value":0}]},{"claim":"Trong khoảng thời gian 2026-07-01 đến 2026-10-01, không có đơn nào kênh bán hàng không tồn tại.","derivation":"cell","evidence":[{"column":"non_existent_channel_orders","rowKey":"0","value":0}]},{"claim":"Không có dữ liệu về đơn có kênh bán hàng không tồn tại trong khung thời gian báo cáo.","derivation":"cell","evidence":[{"column":"non_existent_channel_orders","rowKey":"0","value":0}]}],"caveats":["Dữ liệu chỉ chứa một bản ghi với giá trị 0, không thể phân tích xu hướng theo thời gian trong khung 2026-07-01/2026-10-01.","Giá trị 0 có thể đại diện cho 'không có dữ liệu' hoặc 'không có đơn thỏa mãn điều kiện' tùy ngữ cảnh hệ thống."]},"openuiLang":"root = Card([title, notes])\ntitle = TextContent(\"Có bao nhiêu đơn có kênh bán hàng không tồn tại?\\nClarification (timeRange): 2026-07-01/2026-10-01\", \"large-heavy\")\nnotes = TextContent(\"Số đơn có kênh bán hàng không tồn tại là 0. Trong khoảng thời gian 2026-07-01 đến 2026-10-01, không có đơn nào kênh bán hàng không tồn tại.\", \"default\")","resultPreview":[{"non_existent_channel_orders":"0"}],"resultTruncated":false}}
+
+event: completed
+data: {"runId":"fbce3179-a2cb-47f9-944d-72c6549ba083","threadId":"chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083","node":"answer","event":"completed","data":{"status":"ok","answerText":"Kết quả cho điều kiện đã hỏi là 0.","toolsCalled":["list_tables","search_semantic_layer","describe_table","explain_query","run_query"],"total":0,"citations":["column:order_items.price_vnd","example:gmv_by_channel_q1_2026","table:channels","table:orders","table:sellers"],"tablesUsed":["orders"],"resultPreview":[{"non_existent_channel_orders":"0"}],"resultTruncated":false}}
+

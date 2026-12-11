@@ -1,0 +1,86 @@
+[
+  {
+    "id": "UC01-09",
+    "phase": "ask",
+    "count": 32,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-09",
+    "phase": "resume",
+    "count": 59,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-10",
+    "phase": "ask",
+    "count": 26,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-10",
+    "phase": "resume",
+    "count": 55,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-13",
+    "phase": "ask",
+    "count": 32,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-13",
+    "phase": "resume",
+    "count": 55,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-23",
+    "phase": "ask",
+    "count": 28,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-23",
+    "phase": "resume",
+    "count": 63,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-26",
+    "phase": "ask",
+    "count": 34,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-26",
+    "phase": "resume",
+    "count": 97,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-27",
+    "phase": "ask",
+    "count": 24,
+    "idsMatch": true,
+    "errors": []
+  },
+  {
+    "id": "UC01-27",
+    "phase": "resume",
+    "count": 25,
+    "idsMatch": true,
+    "errors": []
+  }
+]

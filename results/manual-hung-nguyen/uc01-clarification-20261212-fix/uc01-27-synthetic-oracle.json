@@ -1,0 +1,1 @@
+{"sql":"SELECT COUNT(DISTINCT o.order_id)::int AS orphan_count FROM (VALUES ('valid','web'),('missing','unknown'),('null_channel',NULL)) AS o(order_id,channel_id) LEFT JOIN (VALUES ('web'),('store')) AS ch(channel_id) USING (channel_id) WHERE ch.channel_id IS NULL","rows":[{"orphan_count":2}],"expect":2,"role":"agent_ro","note":"Synthetic VALUES; no database writes"}

@@ -1,0 +1,55 @@
+run 3f8232bd-f962-4ea1-95d7-b3c13ee793d6 (30 events)
+  router.node_done 0ms
+  skills.skill_call 0ms
+  understand.tool_call 62ms
+  retrieve.tool_call 550ms
+  understand.llm_call 9523ms
+  retrieve.node_done 0ms
+  describe.node_done 0ms
+  describe.tool_call 37ms attempt=1
+  propose.llm_call 7099ms attempt=1
+  propose.node_done 7099ms attempt=1
+  clarify.tool_call 52ms attempt=0
+  clarify.tool_call 95ms attempt=0
+  answer.approval_requested 0ms attempt=0
+  answer.approval_decided 0ms attempt=0
+  describe.node_done 0ms
+  describe.tool_call 18ms attempt=1
+  propose.llm_call 7407ms attempt=1
+  propose.node_done 7407ms attempt=1
+  clarify.tool_call 39ms attempt=0
+  clarify.tool_call 33ms attempt=0
+  describe.tool_call 24ms attempt=1
+  propose.llm_call 13651ms attempt=1
+  propose.node_done 13651ms attempt=1
+  explain.tool_call 64ms attempt=1
+  run.tool_call 31ms attempt=1
+  answer.node_done 9569ms
+  viz.chart_selected 0ms
+  viz.chart_validated 0ms
+  viz.node_done 9542ms
+  answer.run_done 0ms
+audit (11 lines)
+  - list_tables allow rows=12 0ms
+  - search_semantic_layer allow rows=8 528ms
+  - describe_table allow rows=5 0ms
+  - explain_query allow rows=1 20ms
+  - run_query allow rows=1 13ms
+  - describe_table allow rows=5 0ms
+  - explain_query allow rows=1 6ms
+  - run_query allow rows=1 5ms
+  - describe_table allow rows=5 0ms
+  - explain_query allow rows=1 20ms
+  - run_query allow rows=1 6ms
+summary
+  status: ok
+  llmCalls: 2
+  inputTokens: 1688
+  outputTokens: 2148
+  estimatedCostUsd: 0
+  toolCalls: 6
+  sqlAttempts: 2
+  sqlFailures: 0
+  repairs: 0
+  maskedColumns: []
+  approvals: requested=1 decided=1

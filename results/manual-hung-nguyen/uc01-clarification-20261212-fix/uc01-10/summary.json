@@ -1,0 +1,33 @@
+{
+  "id": "uc01-10",
+  "question": "Có bao nhiêu dòng hàng trong đơn?",
+  "runId": "08f81b8a-11a8-4a21-af1e-88013137e8e8",
+  "threadId": "chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8",
+  "askHttp": 200,
+  "askAttempts": 1,
+  "clarificationValid": true,
+  "selectedRange": "2026-07-01/2026-10-01",
+  "offeredOptions": [
+    "2025-10-01/2026-01-01",
+    "2026-01-01/2026-04-01",
+    "2026-04-01/2026-07-01",
+    "2026-07-01/2026-10-01"
+  ],
+  "resumeHttp": 200,
+  "resumeAttempts": 1,
+  "resumeStatus": "ok",
+  "actualRows": [
+    {
+      "order_item_count": "129726"
+    }
+  ],
+  "expectedRows": [
+    {
+      "n": 129726
+    }
+  ],
+  "rowsMatch": true,
+  "answerMatches": true,
+  "elapsedMs": 70513,
+  "overall": "PASS"
+}

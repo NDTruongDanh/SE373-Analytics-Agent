@@ -1,0 +1,36 @@
+{
+  "id": "uc01-27",
+  "question": "Có bao nhiêu đơn có kênh bán hàng không tồn tại?",
+  "runId": "fbce3179-a2cb-47f9-944d-72c6549ba083",
+  "threadId": "chat:analytics_app:fbce3179-a2cb-47f9-944d-72c6549ba083",
+  "askHttp": 200,
+  "askAttempts": 1,
+  "clarificationValid": true,
+  "selectedRange": "2026-07-01/2026-10-01",
+  "offeredOptions": [
+    "2025-10-01/2026-01-01",
+    "2026-01-01/2026-04-01",
+    "2026-04-01/2026-07-01",
+    "2026-07-01/2026-10-01"
+  ],
+  "resumeHttp": 200,
+  "resumeAttempts": 1,
+  "resumeStatus": "ok",
+  "actualRows": [
+    {
+      "non_existent_channel_orders": "0"
+    }
+  ],
+  "expectedRows": [
+    {
+      "n": 0
+    }
+  ],
+  "rowsMatch": true,
+  "answerMatches": true,
+  "elapsedMs": 73130,
+  "overall": "FAIL",
+  "numericMatchOnly": true,
+  "sqlCorrect": false,
+  "review": "SQL dùng NOT IN với danh sách kênh cố định thay vì LEFT JOIN channels và kiểm tra kênh không tồn tại; 0 trùng oracle không chứng minh SQL đúng."
+}

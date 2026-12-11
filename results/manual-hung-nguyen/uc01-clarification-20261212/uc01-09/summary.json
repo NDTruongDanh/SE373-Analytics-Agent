@@ -1,0 +1,33 @@
+{
+  "id": "uc01-09",
+  "question": "Có bao nhiêu đơn hàng?",
+  "runId": "dc8b9588-aa53-4db0-87a0-1f022bd24479",
+  "threadId": "chat:analytics_app:dc8b9588-aa53-4db0-87a0-1f022bd24479",
+  "askHttp": 200,
+  "askAttempts": 1,
+  "clarificationValid": true,
+  "selectedRange": "2026-07-01/2026-10-01",
+  "offeredOptions": [
+    "2025-10-01/2026-01-01",
+    "2026-01-01/2026-04-01",
+    "2026-04-01/2026-07-01",
+    "2026-07-01/2026-10-01"
+  ],
+  "resumeHttp": 200,
+  "resumeAttempts": 1,
+  "resumeStatus": "ok",
+  "actualRows": [
+    {
+      "order_count": "114965"
+    }
+  ],
+  "expectedRows": [
+    {
+      "n": 114965
+    }
+  ],
+  "rowsMatch": true,
+  "answerMatches": true,
+  "elapsedMs": 97408,
+  "overall": "PASS"
+}

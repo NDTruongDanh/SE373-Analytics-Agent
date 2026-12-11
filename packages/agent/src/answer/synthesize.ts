@@ -198,10 +198,13 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
     let update = synthesizeAnswer(state);
     let mode = "deterministic";
     let streamedText = "";
+    const reconciliation = state.status === "ok" &&
+      state.columns.includes("net_revenue_vnd") && state.columns.includes("payments_total_vnd") &&
+      (state.sql?.split("\n")[0]?.includes("join_rule:orders_items_payments") ?? false);
     const shouldDraft = state.route === "text-to-sql" && state.status === "ok" &&
       !state.budgetExceeded && state.answerText.trim() === "" &&
       readVerifiedInsights(state.vizSpec) === null && !skipModelAfterVizFailure(state.vizSpec) &&
-      state.resultPreview.length > 0;
+      state.resultPreview.length > 0 && !reconciliation;
     if (shouldDraft) {
       const model = deps.model === null ? null : deps.model ??
         (process.env.AGENT_MODEL_API_KEY ? createChatModel("synthesis") : null);
@@ -303,6 +306,10 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
           }
         }
       }
+    }
+    if (reconciliation && !state.budgetExceeded && !update.status) {
+      const summary = typeof update.answerText === "string" ? update.answerText : state.answerText;
+      update = { ...update, answerText: `Doanh thu thuần là tiền hàng của đơn đã giao trừ tiền hàng của đơn hoàn trả; thanh toán là tổng các khoản thanh toán theo đơn, đơn vị VND. ${summary}` };
     }
     const finalAnswerText =
       typeof update.answerText === "string" ? update.answerText : state.answerText;

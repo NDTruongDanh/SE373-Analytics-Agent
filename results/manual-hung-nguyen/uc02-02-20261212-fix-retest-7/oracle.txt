@@ -1,0 +1,1 @@
+Oracle: ../uc02-02-20261212-fix-retest-1/reference.sql and reference.jsonl; 83320 rows; agent_ro; executed before all attempts.

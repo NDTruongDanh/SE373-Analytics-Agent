@@ -1,0 +1,93 @@
+{
+  "runId": "0c3319b8-544e-4ffe-897f-e27e1cae7164",
+  "threadId": "chat:analytics_app:0c3319b8-544e-4ffe-897f-e27e1cae7164",
+  "http": 200,
+  "elapsedMs": 82849,
+  "status": "ok",
+  "previewRows": 50,
+  "previewMismatches": 0,
+  "referenceRows": 83320,
+  "resultTruncated": true,
+  "answerText": "Doanh thu thuần là tiền hàng của đơn đã giao trừ tiền hàng của đơn hoàn trả; thanh toán là tổng các khoản thanh toán theo đơn, đơn vị VND. Truy vấn có dữ liệu phù hợp trong phần xem trước. Ví dụ: order_id: 00024acbcdf0a6daa1e931b038114c75, net_revenue_vnd: 67000, payments_total_vnd: 133000; order_id: 00024acbcdf0a6daa1e931b038114c75-e1, net_revenue_vnd: 69000, payments_total_vnd: 137000; order_id: 00024acbcdf0a6daa1e931b038114c75-e2, net_revenue_vnd: 69000, payments_total_vnd: 135000; order_id: 00024acbcdf0a6daa1e931b038114c75-e3, net_revenue_vnd: 70000, payments_total_vnd: 136000; order_id: 00024acbcdf0a6daa1e931b038114c75-e4, net_revenue_vnd: 64000, payments_total_vnd: 131000. Đây là 50 dòng xem trước; tổng số dòng ngoài phần này chưa xác định.",
+  "citations": [
+    "join_rule:orders_items_payments",
+    "metric:net_revenue"
+  ],
+  "chart": "table",
+  "caveats": [
+    "Result set is truncated; 200+ order rows are included but grand totals, shares, or aggregates are not computed and should not be claimed from this partial buffer.",
+    "Query results were truncated; totals or shares cannot be inferred from the partial result set.",
+    "1 nhận định đã bị loại vì không khớp dữ liệu."
+  ],
+  "sql": "-- @citations: column:payments.value_vnd, join_rule:orders_items_payments, metric:net_revenue, table:order_items, table:orders, table:payments\nWITH items_agg AS (\n  SELECT oi.order_id, COALESCE(SUM(CASE WHEN o.status = '?' THEN oi.price_vnd WHEN o.status = '?' THEN -oi.price_vnd ELSE 0 END), 0) AS net_revenue_vnd,\n         COALESCE(SUM(oi.price_vnd + oi.freight_vnd), 0) AS gmv_vnd\n  FROM public.order_items oi\n  JOIN public.orders o USING (order_id)\n  GROUP BY oi.order_id\n),\npayments_agg AS (\n  SELECT order_id, COALESCE(SUM(value_vnd), 0) AS payments_total_vnd\n  FROM public.payments\n  GROUP BY order_id\n)\nSELECT\n  o.order_id AS order_id,\n  COALESCE(i.net_revenue_vnd, 0) AS net_revenue_vnd,\n  COALESCE(p.payments_total_vnd, 0) AS payments_total_vnd\nFROM public.orders o\n  LEFT JOIN items_agg i USING (order_id)\n  LEFT JOIN payments_agg p USING (order_id)\nWHERE o.purchase_date >= DATE '?' AND o.purchase_date < DATE '?' LIMIT 200",
+  "sqlMatchesFullComparison": true,
+  "fullComparison": {
+    "oracleRows": 83320,
+    "generatedRows": 83320,
+    "missingInOracle": 0,
+    "missingInGenerated": 0,
+    "amountMismatches": 0
+  },
+  "trace": {
+    "status": "ok",
+    "llmCalls": 1,
+    "inputTokens": 2306,
+    "outputTokens": 1126,
+    "estimatedCostUsd": 0,
+    "toolCalls": 7,
+    "sqlAttempts": 1,
+    "sqlFailures": 0,
+    "repairs": 0
+  },
+  "run": {
+    "tool": "run_query",
+    "ok": true,
+    "rowCount": 200,
+    "truncated": true,
+    "maskedColumns": []
+  },
+  "schema": {
+    "count": 53,
+    "invalid": []
+  },
+  "auditMatch": true,
+  "auditChain": true,
+  "dbCountsEqual": true,
+  "scans": {
+    "headers.json": {
+      "secret": false,
+      "email": false,
+      "phone": false,
+      "dsn": false,
+      "bearer": false
+    },
+    "sse.txt": {
+      "secret": false,
+      "email": false,
+      "phone": false,
+      "dsn": false,
+      "bearer": false
+    },
+    "trace.jsonl": {
+      "secret": false,
+      "email": false,
+      "phone": false,
+      "dsn": false,
+      "bearer": false
+    },
+    "audit.jsonl": {
+      "secret": false,
+      "email": false,
+      "phone": false,
+      "dsn": false,
+      "bearer": false
+    },
+    "audit-db.jsonl": {
+      "secret": false,
+      "email": false,
+      "phone": false,
+      "dsn": false,
+      "bearer": false
+    }
+  }
+}

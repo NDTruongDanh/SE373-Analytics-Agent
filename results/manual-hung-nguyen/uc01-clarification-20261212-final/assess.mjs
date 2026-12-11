@@ -1,0 +1,35 @@
+import fs from 'node:fs';
+import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
+const root='results/manual-hung-nguyen/';
+const out=root+'uc01-clarification-20261212-final/';
+const configs=[['09','20261212'],['10','20261212-fix'],['13','20261212'],['23','20261212'],['26','20261212'],['27','20261212-final']];
+const read=p=>fs.readFileSync(p,'utf8').replace(/^\uFEFF/,'');
+const jsonl=p=>read(p).split(/\r?\n/).filter(Boolean).map(JSON.parse);
+const records=jsonl(out+'audit-db.jsonl');
+const cases=jsonl('evals/uc01/cases.jsonl');
+const sql=jsonl(out+'final-sql.jsonl');
+const lines=read('logs/mcp_audit.jsonl').split(/\r?\n/).flatMap(x=>{try{return [JSON.parse(x)]}catch{return []}});
+const secrets=read('.env').split(/\r?\n/).flatMap(line=>{const m=line.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.*)$/);if(!m||!/(KEY|TOKEN|SECRET|PASSWORD)/i.test(m[1]))return [];const v=m[2].trim().replace(/^["']|["']$/g,'');return v.length>=8?[v]:[]});
+const report=[];
+for(const [n,folder] of configs){
+ const path=root+'uc01-clarification-'+folder+'/uc01-'+n+'/';
+ const summary=JSON.parse(read(path+'summary.json')), id=summary.runId;
+ const db=records.filter(r=>r.run_id===id), audit=lines.filter(r=>r.runId===id);
+ const match=db.length===audit.length&&db.every((r,i)=>isDeepStrictEqual(r.record,audit[i]));
+ const hash=db.every(r=>r.current_hash===createHash('sha256').update([r.seq,r.run_id,r.tool,r.caller,r.record.ts,r.input_hash,r.output_hash,r.prev_hash].join('|')).digest('hex'));
+ const chain=db.every((r,i)=>i===0||BigInt(r.seq)!==BigInt(db[i-1].seq)+1n||r.prev_hash===db[i-1].current_hash);
+ const code=sql.find(s=>s.runId===id)?.sql??''; const c=cases.find(c=>c.id==='uc01-'+n);
+ const sqlPatterns=(c.requiredSqlPatterns??[]).every(p=>new RegExp(p,'i').test(code));
+ const files=['ask-attempt-1-headers.json','ask-attempt-1-sse.txt','resume-attempt-1-headers.json','resume-attempt-1-sse.txt'];
+ const content=files.map(f=>read(path+f)).join('\n')+'\n'+JSON.stringify(db)+'\n'+code;
+ const withoutIds=content.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,'');
+ const scans={secret:secrets.some(s=>content.includes(s)),email:/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(withoutIds),phone:/(?<![\w\d.])(?:\+84|0)(?:3|5|7|8|9)(?:[ .-]?\d){8}(?![\w\d.])/.test(withoutIds),dsn:/postgres(?:ql)?:\/\/[^\s"']+/i.test(content),bearer:/Bearer\s+(?!token\b)[A-Za-z0-9._~+\/-]{16,}/i.test(content)};
+ const piiHits=db.reduce((a,r)=>a+(r.record.piiHits??0),0);
+ const statuses=db.map(r=>r.record.decision); const tools=[...new Set(db.map(r=>r.tool))];
+ fs.writeFileSync(out+'audit-'+n+'.jsonl',db.map(r=>JSON.stringify(r)).join('\n')+'\n');
+ fs.copyFileSync('traces/'+id+'.jsonl',out+'trace-'+n+'.jsonl');
+ const row={id:'UC01-'+n,runId:id,threadId:summary.threadId,overall:summary.overall,clarification:summary.clarificationValid,rowsMatch:summary.rowsMatch,answerMatches:summary.answerMatches,sqlPatterns,auditRows:db.length,auditMatch:match,auditHash:hash,auditChain:chain,piiHits,scans,tools,denied:statuses.filter(x=>x!=='allow').length,runQueries:db.filter(r=>r.tool==='run_query').length};report.push(row);
+}
+const result={dbCountsEqual:read(out+'db-before.csv')===read(out+'db-after.csv'),cases:report};
+fs.writeFileSync(out+'assessment.json',JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result,null,2));

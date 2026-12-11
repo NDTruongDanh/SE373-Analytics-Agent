@@ -1,0 +1,33 @@
+{
+  "id": "uc01-27",
+  "question": "Có bao nhiêu đơn có kênh bán hàng không tồn tại?",
+  "runId": "d9dbf61f-9ef5-4076-bc80-61e93ae2f536",
+  "threadId": "chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536",
+  "askHttp": 200,
+  "askAttempts": 1,
+  "clarificationValid": true,
+  "selectedRange": "2026-07-01/2026-10-01",
+  "offeredOptions": [
+    "2025-10-01/2026-01-01",
+    "2026-01-01/2026-04-01",
+    "2026-04-01/2026-07-01",
+    "2026-07-01/2026-10-01"
+  ],
+  "resumeHttp": 200,
+  "resumeAttempts": 1,
+  "resumeStatus": "ok",
+  "actualRows": [
+    {
+      "orphan_channel_order_count": "0"
+    }
+  ],
+  "expectedRows": [
+    {
+      "n": 0
+    }
+  ],
+  "rowsMatch": true,
+  "answerMatches": true,
+  "elapsedMs": 43507,
+  "overall": "PASS"
+}

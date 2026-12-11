@@ -1,0 +1,165 @@
+event: intent_parsed
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"understand","event":"intent_parsed","data":{"phase":"resuming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-2","title":"Constraints:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-2","title":"Constraints:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-3","title":"Schema:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-3","title":"Schema:","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-4","title":"Semantic References (key parts):","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-4","title":"Semantic References (key parts):","index":4,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-5","title":"- Question: \"Có bao nhiêu dòng hàng trong đơn?\" (Vietnamese: \"How many line items in an order?\" or \"How many order…","index":5,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-5","title":"- Question: \"Có bao nhiêu dòng hàng trong đơn?\" (Vietnamese: \"How many line items in an order?\" or \"How many order…","index":5,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-6","title":"Wait, the question is \"Có bao nhiêu dòng hàng trong đơn?\" This could mean: - \"How many line items are in an order?\"…","index":6,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-6","title":"Wait, the question is \"Có bao nhiêu dòng hàng trong đơn?\" This could mean: - \"How many line items are in an order?\"…","index":6,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-7","title":"The semantic references mention: \"Grain: 1 row per order line item (>=1,000,000 rows, flagged large: true — always…","index":7,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-7","title":"The semantic references mention: \"Grain: 1 row per order line item (>=1,000,000 rows, flagged large: true — always…","index":7,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-8","title":"The question \"Có bao nhiêu dòng hàng trong đơn?\" in Vietnamese typically asks \"How many line items are in an order?\" or…","index":8,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-8","title":"The question \"Có bao nhiêu dòng hàng trong đơn?\" in Vietnamese typically asks \"How many line items are in an order?\" or…","index":8,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-9","title":"But let's re-read: \"Có bao nhiêu dòng hàng trong đơn?\" Could be \"How many line items per order?\" but without a specific…","index":9,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-9","title":"But let's re-read: \"Có bao nhiêu dòng hàng trong đơn?\" Could be \"How many line items per order?\" but without a specific…","index":9,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-10","title":"Given the strong emphasis in semantic references on filtering by orders.status = 'delivered' for revenue, and the…","index":10,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-10","title":"Given the strong emphasis in semantic references on filtering by orders.status = 'delivered' for revenue, and the…","index":10,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-11","title":"Wait, maybe the question is literally \"How many line items are in an order?\" and expects a query that counts rows from…","index":11,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"propose","event":"thought_summary","data":{"sectionId":"propose-1-1-11","title":"Wait, maybe the question is literally \"How many line items are in an order?\" and expects a query that counts rows from…","index":11,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-1","title":"Analyze User Request:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-1","title":"Analyze User Request:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-2","title":"Analyze Provided Context:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-2","title":"Analyze Provided Context:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-3","title":"Identify Constraints & Pitfalls:","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-3","title":"Identify Constraints & Pitfalls:","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-4","title":"Let's parse carefully: \"Every number needs a cited cell or verified derivation.\" And the JSON structure has \"value\":0.","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"thought_summary","data":{"sectionId":"answer-1-1-4","title":"Let's parse carefully: \"Every number needs a cited cell or verified derivation.\" And the JSON structure has \"value\":0.","index":4,"phase":"done"}}
+
+event: answer_delta
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"answer_delta","data":{"delta":"Kết quả cho điều kiện đã hỏi là 129726."}}
+
+event: viz
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"viz","data":{"phase":"starting"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-0","title":"Here's a thinking process:","index":0,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-0","title":"Here's a thinking process:","index":0,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-1","title":"Analyze User Input:","index":1,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-1","title":"Analyze User Input:","index":1,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-2","title":"Rules:","index":2,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-2","title":"Rules:","index":2,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-3","title":"- Columns: orderitemcount - Rows: The data row is {\"orderitemcount\":\"129726\"}","index":3,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-3","title":"- Columns: orderitemcount - Rows: The data row is {\"orderitemcount\":\"129726\"}","index":3,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-4","title":"Deconstruct the Data:","index":4,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-4","title":"Deconstruct the Data:","index":4,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-5","title":"Formulate JSON Structure:","index":5,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-5","title":"Formulate JSON Structure:","index":5,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-6","title":"Now I need to fill in the specifics following all rules precisely.","index":6,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-6","title":"Now I need to fill in the specifics following all rules precisely.","index":6,"phase":"done"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-7","title":"- question language: Vietnamese.","index":7,"phase":"streaming"}}
+
+event: thought_summary
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"thought_summary","data":{"sectionId":"viz-1-1-7","title":"- question language: Vietnamese.","index":7,"phase":"done"}}
+
+event: viz
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"viz","event":"viz","data":{"title":"Kết quả phân tích","report":{"chartType":"none","chartSpec":{"chart":"None"},"chartReason":"Dữ liệu là một giá trị scalar duy nhất, không cần biểu đồ.","insights":[{"claim":"Số lượng hàng trong đơn là 129726.","derivation":"cell","evidence":[{"column":"order_item_count","rowKey":"129726","value":129726}]}],"caveats":[]},"openuiLang":"root = Card([title, notes])\ntitle = TextContent(\"Có bao nhiêu dòng hàng trong đơn?\\nClarification (timeRange): 2026-07-01/2026-10-01\", \"large-heavy\")\nnotes = TextContent(\"Số lượng hàng trong đơn là 129726.\", \"default\")","resultPreview":[{"order_item_count":"129726"}],"resultTruncated":false}}
+
+event: completed
+data: {"runId":"08f81b8a-11a8-4a21-af1e-88013137e8e8","threadId":"chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8","node":"answer","event":"completed","data":{"status":"ok","answerText":"Kết quả cho điều kiện đã hỏi là 129726.","toolsCalled":["list_tables","search_semantic_layer","describe_table","explain_query","run_query"],"total":129726,"citations":["metric:active_customers"],"tablesUsed":["order_items","orders"],"resultPreview":[{"order_item_count":"129726"}],"resultTruncated":false}}
+

@@ -1,0 +1,23 @@
+{
+  "id": "uc01-27",
+  "question": "Có bao nhiêu đơn có kênh bán hàng không tồn tại?",
+  "runId": "6649a5c1-8fe1-41e2-a6bc-23b167e849bf",
+  "askHttp": 200,
+  "askAttempts": 1,
+  "clarificationValid": false,
+  "selectedRange": null,
+  "offeredOptions": [],
+  "resumeHttp": null,
+  "resumeAttempts": null,
+  "resumeStatus": null,
+  "actualRows": [],
+  "expectedRows": [
+    {
+      "n": 0
+    }
+  ],
+  "rowsMatch": false,
+  "answerMatches": false,
+  "elapsedMs": 45316,
+  "overall": "FAIL"
+}

@@ -1,0 +1,70 @@
+run 73524024-404c-486b-9761-1612b34781a9 (39 events)
+  router.node_done 0ms
+  skills.skill_call 0ms
+  understand.tool_call 49ms
+  retrieve.tool_call 725ms
+  understand.llm_call 10403ms
+  retrieve.node_done 0ms
+  describe.node_done 0ms
+  describe.tool_call 37ms attempt=1
+  describe.tool_call 25ms attempt=1
+  describe.tool_call 28ms attempt=1
+  propose.llm_call 19363ms attempt=1
+  propose.node_done 19363ms attempt=1
+  clarify.tool_call 72ms attempt=0
+  clarify.tool_call 41ms attempt=0
+  answer.approval_requested 0ms attempt=0
+  answer.approval_decided 0ms attempt=0
+  describe.node_done 0ms
+  describe.tool_call 22ms attempt=1
+  describe.tool_call 20ms attempt=1
+  describe.tool_call 29ms attempt=1
+  propose.llm_call 29226ms attempt=1
+  propose.retry 0ms attempt=1
+  propose.llm_call 37006ms attempt=1
+  propose.node_done 37006ms attempt=1
+  clarify.tool_call 71ms attempt=0
+  clarify.tool_call 33ms attempt=0
+  describe.tool_call 23ms attempt=1
+  describe.tool_call 23ms attempt=1
+  describe.tool_call 26ms attempt=1
+  propose.llm_call 9350ms attempt=1
+  propose.node_done 9350ms attempt=1
+  explain.tool_call 42ms attempt=1
+  run.tool_call 179ms attempt=1
+  answer.node_done 8630ms
+  viz.chart_selected 0ms
+  viz.claim_regenerated 9350ms
+  viz.chart_validated 0ms
+  viz.node_done 21693ms
+  answer.run_done 0ms
+audit (17 lines)
+  - list_tables allow rows=12 0ms
+  - search_semantic_layer allow rows=8 544ms
+  - describe_table allow rows=5 0ms
+  - describe_table allow rows=7 0ms
+  - describe_table allow rows=2 0ms
+  - explain_query allow rows=1 21ms
+  - run_query allow rows=1 8ms
+  - describe_table allow rows=5 0ms
+  - describe_table allow rows=7 0ms
+  - describe_table allow rows=2 0ms
+  - explain_query allow rows=1 21ms
+  - run_query allow rows=1 10ms
+  - describe_table allow rows=5 0ms
+  - describe_table allow rows=7 1ms
+  - describe_table allow rows=2 0ms
+  - explain_query allow rows=1 9ms
+  - run_query allow rows=1 161ms
+summary
+  status: ok
+  llmCalls: 3
+  inputTokens: 3565
+  outputTokens: 6224
+  estimatedCostUsd: 0
+  toolCalls: 10
+  sqlAttempts: 2
+  sqlFailures: 0
+  repairs: 0
+  maskedColumns: []
+  approvals: requested=1 decided=1
