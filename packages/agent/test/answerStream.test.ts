@@ -254,4 +254,56 @@ describe("K7-safe answer streaming", () => {
     }
     expect(rendered).toBe(update.answerText);
   });
+
+  it("reconciles streamed text cleanly when grounding repair replaces or completes a partial draft", async () => {
+    const events: AgentStreamEvent[] = [];
+    const attempt1 = JSON.stringify({
+      claims: [
+        {
+          claim: "Khu vực Nam ghi nhận 5200.",
+          derivation: "cell",
+          evidence: [{ column: "revenue", rowKey: "Nam", value: 5200 }],
+        },
+        {
+          claim: "Khu vực Bac dẫn đầu với 2800.",
+          derivation: "cell",
+          evidence: [{ column: "revenue", rowKey: "Bac", value: 2800 }],
+        },
+      ],
+    });
+    const repaired = JSON.stringify({
+      claims: [
+        {
+          claim: "Khu vực Nam ghi nhận 5200.",
+          derivation: "cell",
+          evidence: [{ column: "revenue", rowKey: "Nam", value: 5200 }],
+        },
+        {
+          claim: "Khu vực Bac ghi nhận 2800.",
+          derivation: "cell",
+          evidence: [{ column: "revenue", rowKey: "Bac", value: 2800 }],
+        },
+      ],
+    });
+    let call = 0;
+    const fakeModel = {
+      invoke: async () => ({ content: repaired }),
+      async *stream() {
+        call += 1;
+        yield { content: call === 1 ? attempt1 : repaired };
+      },
+    };
+
+    const synth = createAnswerSynthesizer({ model: fakeModel });
+    const update = await synth(makeState(), makeRuntime(events));
+
+    expect(call).toBe(2);
+    expect(update.answerText).toBe("Khu vực Nam ghi nhận 5200. Khu vực Bac ghi nhận 2800.");
+    let rendered = "";
+    for (const event of events) {
+      if (event.type !== "answer_delta") continue;
+      rendered = event.data.reset ? event.data.delta : rendered + event.data.delta;
+    }
+    expect(rendered).toBe(update.answerText);
+  });
 });
