@@ -565,4 +565,82 @@ describe("UC-03 H-05 polarity, derivations & truncation gates", () => {
     expect(allowed.stripped).toEqual([]);
     expect(allowed.verified).toHaveLength(2);
   });
+
+  it("allows natural rank-1 superlatives without literal 1 while rejecting wrong ranks, direction mismatches, truncation, and conflicting numbers", () => {
+    const channelBuffer: ClaimBuffer = {
+      columns: ["channel_name", "net_revenue_vnd"],
+      rows: [
+        { channel_name: "Lazada", net_revenue_vnd: "2340681000" },
+        { channel_name: "Website", net_revenue_vnd: "1915594000" },
+        { channel_name: "Cửa hàng", net_revenue_vnd: "1747093000" },
+      ],
+    };
+
+    const validSuperlatives = verifyNumericClaims(
+      [
+        {
+          claim: "Lazada dẫn đầu với doanh thu 2.340.681.000 VNĐ.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Lazada", value: 2340681000 }],
+        },
+        {
+          claim: "Cửa hàng thấp nhất với doanh thu 1.747.093.000 VNĐ.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Cửa hàng", value: 1747093000 }],
+        },
+        {
+          claim: "South is highest at 5,200.",
+          derivation: "rank",
+          evidence: [{ column: "revenue", rowKey: "Nam", value: 5200 }],
+        },
+      ],
+      {
+        columns: ["channel_name", "net_revenue_vnd", "region", "revenue"],
+        rows: [
+          { channel_name: "Lazada", net_revenue_vnd: "2340681000", region: "Nam", revenue: 5200 },
+          { channel_name: "Website", net_revenue_vnd: "1915594000", region: "Trung", revenue: 3100 },
+          { channel_name: "Cửa hàng", net_revenue_vnd: "1747093000", region: "Bac", revenue: 2800 },
+        ],
+      },
+    );
+    expect(validSuperlatives.stripped).toEqual([]);
+    expect(validSuperlatives.verified).toHaveLength(3);
+
+    const badSuperlatives = verifyNumericClaims(
+      [
+        {
+          claim: "Website dẫn đầu với doanh thu 1.915.594.000 VNĐ.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Website", value: 1915594000 }],
+        },
+        {
+          claim: "Lazada thấp nhất với doanh thu 2.340.681.000 VNĐ.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Lazada", value: 2340681000 }],
+        },
+        {
+          claim: "Lazada xếp hạng 2 và dẫn đầu về doanh thu.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Lazada", value: 2340681000 }],
+        },
+      ],
+      channelBuffer,
+    );
+    expect(badSuperlatives.verified).toHaveLength(0);
+    expect(badSuperlatives.stripped).toHaveLength(3);
+
+    const truncatedSuperlative = verifyNumericClaims(
+      [
+        {
+          claim: "Lazada dẫn đầu về doanh thu.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Lazada", value: 2340681000 }],
+        },
+      ],
+      channelBuffer,
+      { truncated: true },
+    );
+    expect(truncatedSuperlative.verified).toHaveLength(0);
+    expect(truncatedSuperlative.stripped[0]?.reason).toMatch(/truncated/);
+  });
 });

@@ -212,7 +212,7 @@ describe("chat interface", () => {
     expect(screen.getByTestId("insight-chart-reason").textContent).toContain("biểu đồ cột");
     const caveats = screen.getByTestId("insight-caveats");
     expect(within(caveats).getByText(/6 ngày/)).toBeInTheDocument();
-    expect(within(caveats).getByText(/truncated/i)).toBeInTheDocument();
+    expect(within(caveats).getByText(/đã bị cắt bớt/i)).toBeInTheDocument();
 
     const badge = screen.getByTestId("evidence-badge");
     fireEvent.click(badge);

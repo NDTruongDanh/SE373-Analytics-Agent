@@ -53,6 +53,18 @@ const TRAILING_RE = new RegExp(
     String.raw`(\s*(₫|vnd|đồng|dong))?`,
   "iu",
 );
+const RANK_ONE_DESC_RE = new RegExp(
+  `${PREV_NOT_LETTER}(?:highest|largest|biggest|greatest|most|leading|leads|first|top(?!\\s*\\d)|dẫn\\s+đầu|đứng\\s+đầu|cao\\s+nhất|lớn\\s+nhất|nhiều\\s+nhất|mạnh\\s+nhất|tốt\\s+nhất|đầu\\s+bảng)${NOT_LETTER}`,
+  "iu",
+);
+const RANK_ONE_ASC_RE = new RegExp(
+  `${PREV_NOT_LETTER}(?:lowest|bottom|smallest|worst|least|fewest|thấp\\s+nhất|ít\\s+nhất|nhỏ\\s+nhất|cuối\\s+bảng|cuối\\s+cùng|xếp\\s+cuối|đứng\\s+cuối)${NOT_LETTER}`,
+  "iu",
+);
+const EXPLICIT_RANK_NUM_RE = new RegExp(
+  `(?:${PREV_NOT_LETTER}(?:hạng|xếp\\s+hạng|đứng\\s+thứ|vị\\s+trí\\s+thứ|thứ|rank(?:ed)?|top)|#)\\s*(\\d+)(?![\\d.,])`,
+  "giu",
+);
 
 // Exclude date spans from numeric extraction; dates ground through rowKeys/label cells instead.
 const PERIOD_YEAR = String.raw`(?:19\d{2}|20\d{2}|2100)`;
@@ -884,9 +896,7 @@ function verifyDeclaredDerivation(
           reason: "rank requires a numeric evidence pointer from the ranked column.",
         };
       }
-      const asc = /(lowest|bottom|smallest|worst|thấp nhất|ít nhất|nhỏ nhất|cuối)/iu.test(
-        insight.claim,
-      );
+      const asc = RANK_ONE_ASC_RE.test(insight.claim);
       const values = columnNumericValues(buffer.rows, ptr.pointer.column);
       const eps = Math.max(Math.abs(ptr.value) * 1e-9, 1e-9);
       const expectedRank =
@@ -899,7 +909,20 @@ function verifyDeclaredDerivation(
       const rankToken = numbers.find(
         (n) => !n.isPercent && !n.isPercentagePoint && Number.isInteger(n.bare) && n.bare === expectedRank,
       );
-      if (!rankToken) {
+      const explicitRanks: number[] = [];
+      EXPLICIT_RANK_NUM_RE.lastIndex = 0;
+      let rankMatch: RegExpExecArray | null;
+      while ((rankMatch = EXPLICIT_RANK_NUM_RE.exec(insight.claim)) !== null) {
+        const parsed = Number(rankMatch[1]);
+        if (Number.isInteger(parsed)) explicitRanks.push(parsed);
+      }
+      const hasConflictingExplicitRank = explicitRanks.some((r) => r !== expectedRank);
+      const implicitRankOne =
+        !rankToken &&
+        !hasConflictingExplicitRank &&
+        expectedRank === 1 &&
+        (asc ? RANK_ONE_ASC_RE : RANK_ONE_DESC_RE).test(insight.claim);
+      if (!rankToken && !implicitRankOne) {
         return {
           claimIndex,
           claim: insight.claim,

@@ -80,18 +80,35 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     expect(out.answerText).toContain("Giới hạn 50 dòng");
   });
 
-  it("renders scalar values and bounded, redacted multi-row examples", () => {
+  it("renders scalar values and bounded, redacted multi-row examples in natural Vietnamese", () => {
     const scalar = synthesizeAnswer(baseState({ resultPreview: [{ total: 123 }] }));
-    expect(scalar.answerText).toBe("The requested result is 123.");
-    expect(synthesizeAnswer(baseState({ resultPreview: [{ total: 12345 }] })).answerText).toBe("The requested result is 12,345.");
+    expect(scalar.answerText).toBe("Kết quả là 123.");
+    expect(synthesizeAnswer(baseState({ resultPreview: [{ total: 12345 }] })).answerText).toBe("Kết quả là 12.345.");
+    expect(synthesizeAnswer(baseState({ resultPreview: [{ order_count: 15820 }] })).answerText)
+      .toBe("Số đơn hàng là 15.820.");
     expect(synthesizeAnswer(baseState({ resultPreview: [{ total: 0.123456789012345 }] })).answerText)
-      .toBe("The requested result is 0.123456789012345.");
+      .toBe("Kết quả là 0,123456789012345.");
     expect(synthesizeAnswer(baseState({ question: "Bao nhieu don hang?", resultPreview: [{ n: 0 }] })).answerText)
-      .toBe("Kết quả cho điều kiện đã hỏi là 0.");
+      .toBe("Kết quả là 0.");
     expect(synthesizeAnswer(baseState({ question: "Có dữ liệu không?", status: "no_data", answerText: "zero-row diagnostic: probe failed" })).answerText)
       .toBe("Không tìm thấy dữ liệu phù hợp với điều kiện đã hỏi.");
     expect(synthesizeAnswer(baseState({ route: "root-cause-analysis", status: "no_data", answerText: "Không có kỳ gốc để so sánh." })).answerText)
       .toBe("Không có kỳ gốc để so sánh.");
+
+    const channelRows = [
+      { channel_id: "lazada", channel_name: "Lazada", net_revenue_vnd: 2340681000 },
+      { channel_id: "website", channel_name: "Website", net_revenue_vnd: 1915594000 },
+    ];
+    const channelSummary = synthesizeAnswer(
+      baseState({
+        question: "Doanh thu thuần theo kênh?",
+        resultPreview: channelRows,
+        rowCount: 2,
+      }),
+    );
+    expect(channelSummary.answerText).not.toContain("channel_id");
+    expect(channelSummary.answerText).not.toContain("net_revenue_vnd");
+    expect(channelSummary.answerText).toContain("Lazada — Doanh thu thuần (VNĐ): 2.340.681.000");
 
     const rows = Array.from({ length: 8 }, (_, i) => ({
       id: i + 1,
@@ -100,9 +117,9 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     const multi = synthesizeAnswer(
       baseState({ resultPreview: rows, rowCount: rows.length, tablesUsed: ["customers"] }),
     );
-    expect(multi.answerText).toContain("The query returned 8 matching rows.");
-    expect(multi.answerText).toContain("id: 5");
-    expect(multi.answerText).not.toContain("id: 6");
+    expect(multi.answerText).toContain("Tìm thấy 8 dòng kết quả:");
+    expect(multi.answerText).toContain("Id: 5");
+    expect(multi.answerText).not.toContain("Id: 6");
     expect(multi.answerText).not.toContain("0901234567");
     expect(multi.answerText).toContain("[MASKED_PHONE]");
     const injected = synthesizeAnswer(baseState({
@@ -114,14 +131,14 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
   it("provides status fallbacks and skips the answer span when upstream text is already set", async () => {
     expect(
       synthesizeAnswer(baseState({ status: "restricted", answerText: "" })).answerText,
-    ).toMatch(/restricted/i);
+    ).toBe("Bạn không có quyền truy cập dữ liệu được yêu cầu.");
     expect(
       synthesizeAnswer(baseState({ status: "error", answerText: "" })).answerText,
-    ).toMatch(/error/i);
+    ).toBe("Không thể hoàn tất truy vấn do gặp sự cố khi xử lý.");
     expect(synthesizeAnswer(baseState({ status: "error", answerText: "Please select with care before an update." })).answerText)
       .toBe("Please select with care before an update.");
     expect(synthesizeAnswer(baseState({ status: "error", answerText: "SELECT name FROM customers failed." })).answerText)
-      .toBe("The query could not be completed because of an execution error.");
+      .toBe("Không thể hoàn tất truy vấn do gặp sự cố khi xử lý.");
 
     const emitted: SpanEvent[] = [];
     const rt = {
@@ -264,7 +281,7 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     expect(calls).toBe(2);
     expect(out.status).toBeUndefined();
     expect(out.budget?.llmCalls).toBe(2);
-    expect(out.answerText).toBe("Kết quả cho điều kiện đã hỏi là 1.");
+    expect(out.answerText).toBe("Kết quả là 1.");
 
     calls = 0;
     const oneCall = await createAnswerSynthesizer({ model })(baseState({
@@ -399,5 +416,71 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
         prepared,
       ),
     ).toBeNull();
+  });
+
+  it("accepts up to 5 grounded Vietnamese claims with VNĐ units on *_vnd columns", async () => {
+    const channelRows = [
+      { channel_name: "Lazada", net_revenue_vnd: 2340681000 },
+      { channel_name: "Website", net_revenue_vnd: 1915594000 },
+      { channel_name: "Shopee", net_revenue_vnd: 1867508000 },
+      { channel_name: "TikTok Shop", net_revenue_vnd: 1798514000 },
+      { channel_name: "Cửa hàng", net_revenue_vnd: 1747093000 },
+    ];
+    const draft = {
+      claims: channelRows.map((row) => ({
+        claim: `Kênh ${row.channel_name} đạt doanh thu thuần ${row.net_revenue_vnd.toLocaleString("vi-VN")} VNĐ.`,
+        derivation: "cell" as const,
+        evidence: [{ column: "net_revenue_vnd", rowKey: row.channel_name, value: row.net_revenue_vnd }],
+      })),
+    };
+    const model = {
+      invoke: async () => ({ content: "" }),
+      stream: async function* () {
+        yield { content: JSON.stringify(draft) };
+      },
+    };
+    const state = baseState({
+      question: "Doanh thu thuần theo kênh?",
+      columns: ["channel_name", "net_revenue_vnd"],
+      resultPreview: channelRows,
+      rowCount: 5,
+    });
+    const out = await createAnswerSynthesizer({ model })(state, { emit: () => "", config: {} } as RootRuntime);
+    expect(out.answerText).toContain("Kênh Lazada đạt doanh thu thuần 2.340.681.000 VNĐ.");
+    expect(out.answerText).toContain("Kênh Cửa hàng đạt doanh thu thuần 1.747.093.000 VNĐ.");
+  });
+
+  it("verifies Vietnamese rank-1 superlative claims as model_verified and formats BIGINT strings in fallback summary", async () => {
+    const channelRows = [
+      { channel_name: "Lazada", net_revenue_vnd: "2340681000" },
+      { channel_name: "Website", net_revenue_vnd: "1915594000" },
+    ];
+    const draft = {
+      claims: [
+        {
+          claim: "Lazada dẫn đầu với doanh thu thuần 2.340.681.000 VNĐ.",
+          derivation: "rank" as const,
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Lazada", value: 2340681000 }],
+        },
+      ],
+    };
+    const model = {
+      invoke: async () => ({ content: "" }),
+      stream: async function* () {
+        yield { content: JSON.stringify(draft) };
+      },
+    };
+    const state = baseState({
+      question: "Kênh nào có doanh thu thuần cao nhất?",
+      columns: ["channel_name", "net_revenue_vnd"],
+      resultPreview: channelRows,
+      rowCount: 2,
+    });
+    const verifiedOut = await createAnswerSynthesizer({ model })(state, { emit: () => "", config: {} } as RootRuntime);
+    expect(verifiedOut.answerText).toBe("Lazada dẫn đầu với doanh thu thuần 2.340.681.000 VNĐ.");
+
+    const fallbackOut = await createAnswerSynthesizer({ model: null })(state, { emit: () => "", config: {} } as RootRuntime);
+    expect(fallbackOut.answerText).toContain("2.340.681.000");
+    expect(fallbackOut.answerText).not.toContain("2340681000");
   });
 });
