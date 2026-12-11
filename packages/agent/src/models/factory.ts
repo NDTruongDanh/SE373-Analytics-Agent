@@ -64,7 +64,7 @@ export interface TracerChatModel {
   ): Promise<InvokeUsageResult<SqlProposal>>;
 }
 
-export type ModelProfile = "intent" | "sql" | "synthesis";
+export type ModelProfile = "intent" | "sql" | "synthesis" | "viz";
 
 export interface FakeModelSpec {
   responses: string[];
@@ -191,10 +191,6 @@ function buildRealModel(
   return new ChatOpenAI({
     model: primaryModel,
     temperature: 0,
-    ...(baseURL === "https://integrate.api.nvidia.com/v1" &&
-    primaryModel === "nvidia/nemotron-3.5-lightning-30b-a3b"
-      ? { modelKwargs: { reasoning_budget: 1024 } }
-      : {}),
     // Disable SDK/AsyncCaller retries across all profiles so the harness
     // enforces a single retry/backoff/Retry-After/deadline/budget layer.
     maxRetries: 0,

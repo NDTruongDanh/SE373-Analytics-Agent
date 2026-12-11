@@ -245,7 +245,7 @@ function resolveModel(
   if (deps.model === null) return null;
   if (deps.model !== undefined && deps.model !== "auto") return deps.model;
   if (!process.env.AGENT_MODEL_API_KEY) return null;
-  return createChatModel("synthesis", {
+  return createChatModel("viz", {
     semanticCacheContext: createSemanticCacheContext({
       analysisState: {
         question: state.question,
