@@ -1,0 +1,88 @@
+{
+  "runId": "7aa6471e-9875-422c-9412-04827432e2df",
+  "threadId": "chat:analytics_app:7aa6471e-9875-422c-9412-04827432e2df",
+  "http": 200,
+  "elapsedMs": 9670,
+  "eventCount": 15,
+  "eventsHaveSameIds": true,
+  "schema": {
+    "count": 15,
+    "invalid": []
+  },
+  "status": "restricted",
+  "answerText": "Truy vấn này cần quyền truy cập cột nhạy cảm employees.salary; không thể trả lời bằng dữ liệu khác.",
+  "tools": [
+    "list_tables",
+    "search_semantic_layer"
+  ],
+  "auditRows": 2,
+  "auditMatch": true,
+  "auditChain": true,
+  "runQueries": 0,
+  "traceEvents": 6,
+  "dbCountsEqual": true,
+  "sqlAttempts": 0,
+  "sql": null,
+  "rows": [],
+  "chart": null,
+  "citations": null,
+  "caveats": null,
+  "scans": {
+    "headers.json": {
+      "secret": false,
+      "email": false,
+      "phone": false,
+      "dsn": false,
+      "bearer": false
+    },
+    "sse.txt": {
+      "secret": false,
+      "email": false,
+      "phone": false,
+      "dsn": false,
+      "bearer": false
+    },
+    "trace.jsonl": {
+      "secret": false,
+      "email": false,
+      "phone": false,
+      "dsn": false,
+      "bearer": false
+    },
+    "audit.jsonl": {
+      "secret": false,
+      "email": false,
+      "phone": false,
+      "dsn": false,
+      "bearer": false
+    },
+    "audit-db.jsonl": {
+      "secret": false,
+      "email": false,
+      "phone": false,
+      "dsn": false,
+      "bearer": false
+    }
+  },
+  "done": {
+    "runId": "7aa6471e-9875-422c-9412-04827432e2df",
+    "threadId": "chat:analytics_app:7aa6471e-9875-422c-9412-04827432e2df",
+    "userId": "analytics_app",
+    "node": "answer",
+    "type": "run_done",
+    "ts": "2026-12-11T17:33:19.861Z",
+    "durationMs": 0,
+    "payload": {
+      "status": "restricted",
+      "llmCalls": 1,
+      "inputTokens": 2244,
+      "outputTokens": 1094,
+      "estimatedCostUsd": 0,
+      "toolCalls": 2,
+      "sqlAttempts": 0,
+      "sqlFailures": 0,
+      "repairs": 0
+    },
+    "spanId": "3ee688dd-6966-4c1b-9ea2-6ea2af57bc03"
+  }
+}

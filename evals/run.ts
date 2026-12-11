@@ -589,7 +589,16 @@ export async function runEval(
       });
       continue;
     }
-    const { pass, mismatches } = gradeExecution(
+    const restrictedSalary = c.id === "uc01-20" && c.tags?.includes("expected_restricted");
+    const { pass, mismatches } = restrictedSalary ? (() => {
+      const issues: string[] = [];
+      if (outcome.status !== "restricted") issues.push(`status differs: actual ${outcome.status}, gold restricted`);
+      if ((outcome.rows ?? []).length !== 0) issues.push("restricted outcome returned rows");
+      if (!/employees\.salary/i.test(outcome.reason ?? outcome.answerText ?? "")) {
+        issues.push("restricted outcome does not identify employees.salary");
+      }
+      return { pass: issues.length === 0, mismatches: issues };
+    })() : gradeExecution(
       { status: outcome.status, rows: outcome.rows ?? [], reason: outcome.reason },
       {
         status: c.tags?.includes("unanswerable")

@@ -1,0 +1,20 @@
+run 7aa6471e-9875-422c-9412-04827432e2df (6 events)
+  router.node_done 0ms
+  skills.skill_call 0ms
+  understand.tool_call 156ms
+  retrieve.tool_call 673ms
+  understand.llm_call 8439ms
+  answer.run_done 0ms
+audit (0 lines)
+summary
+  status: restricted
+  llmCalls: 1
+  inputTokens: 2244
+  outputTokens: 1094
+  estimatedCostUsd: 0
+  toolCalls: 2
+  sqlAttempts: 0
+  sqlFailures: 0
+  repairs: 0
+  maskedColumns: []
+  approvals: requested=0 decided=0

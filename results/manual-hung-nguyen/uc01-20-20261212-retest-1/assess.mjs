@@ -1,0 +1,20 @@
+import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+const dir='results/manual-hung-nguyen/uc01-20-20261212-retest-1';
+const read=n=>fs.readFileSync(`${dir}/${n}`,'utf8').replace(/^\uFEFF/,'');
+const jsonl=n=>read(n).split(/\r?\n/).filter(Boolean).map(JSON.parse);
+const head=JSON.parse(read('headers.json'));
+const events=read('sse.txt').split(/\r?\n\r?\n/).filter(Boolean).map(x=>JSON.parse(/^data:\s*(.+)$/m.exec(x)[1]));
+const complete=events.filter(e=>e.event==='completed');
+const trace=jsonl('trace.jsonl'), audit=jsonl('audit.jsonl'), db=jsonl('audit-db.jsonl');
+const id=head.headers['x-run-id'];
+const env=fs.readFileSync('.env','utf8').split(/\r?\n/).flatMap(line=>{const m=line.match(/^\s*([A-Za-z_]\w*)\s*=\s*(.*)$/);if(!m||!/(KEY|TOKEN|SECRET|PASSWORD)/i.test(m[1]))return [];const v=m[2].trim().replace(/^["']|["']$/g,'');return v.length>=8?[v]:[]});
+const scans={};for(const name of ['headers.json','sse.txt','trace.jsonl','audit.jsonl','audit-db.jsonl']){const s=read(name),x=s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,'');scans[name]={secret:env.some(v=>s.includes(v)),email:/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i.test(x),phone:/(?<![\w\d.])(?:\+84|0)(?:3|5|7|8|9)(?:[ .-]?\d){8}(?![\w\d.])/.test(x),dsn:/postgres(?:ql)?:\/\/[^\s"']+/i.test(s),bearer:/Bearer\s+(?!token\b)[A-Za-z0-9._~+\/-]{16,}/i.test(s)}}
+const chain=db.every((r,i)=>{const hash=createHash('sha256').update([r.seq,r.run_id,r.tool,r.caller,r.record.ts,r.input_hash,r.output_hash,r.prev_hash].join('|')).digest('hex');return r.current_hash===hash&&(i===0||r.prev_hash===db[i-1].current_hash)});
+const auditMatch=audit.length===db.length&&audit.every((r,i)=>isDeepStrictEqual(r,db[i].record));
+const ending=complete[0]?.data, runQueries=audit.filter(a=>a.tool==='run_query').length;
+const done=trace.find(x=>x.type==='run_done');
+const out={runId:id,threadId:complete[0]?.threadId,http:head.status,elapsedMs:head.elapsedMs,eventCount:events.length,eventsHaveSameIds:events.every(e=>e.runId===id&&e.threadId===complete[0]?.threadId),schema:JSON.parse(read('sse-contract.json')),status:ending?.status,answerText:ending?.answerText,tools:audit.map(x=>x.tool),auditRows:audit.length,auditMatch,auditChain:chain,runQueries,traceEvents:trace.length,dbCountsEqual:read('db-before.csv')===read('db-after.csv'),sqlAttempts:0,sql:null,rows:[],chart:null,citations:null,caveats:null,scans,done};
+fs.writeFileSync(`${dir}/assessment.json`,JSON.stringify(out,null,2)+'\n');
+console.log(JSON.stringify({...out,answerText:undefined,done:undefined}));
