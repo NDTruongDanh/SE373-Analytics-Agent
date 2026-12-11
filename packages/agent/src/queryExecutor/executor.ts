@@ -37,8 +37,11 @@ import {
   toModelDbToolError,
 } from "../telemetry/retry.js";
 import {
+  buildPositiveCountHavingProbe,
   clampLimit,
+  hasCoalescedNonCountAggregate,
   hasWhereFilter,
+  isUngroupedAggregate,
   largeScannedTables,
   localQuerySafetyGate,
 } from "./safetyGate.js";
@@ -584,6 +587,25 @@ function canonicalSelectProjection(ast: unknown): string {
   };
   visit(ast);
   return JSON.stringify(projections);
+}
+
+function allCellsNull(row: Record<string, unknown>): boolean {
+  const values = Object.values(row);
+  return values.length > 0 && values.every((v) => v === null || v === undefined);
+}
+
+function allCellsZeroOrNull(row: Record<string, unknown>): boolean {
+  const values = Object.values(row);
+  return (
+    values.length > 0 &&
+    values.every(
+      (v) =>
+        v === null ||
+        v === undefined ||
+        (typeof v === "number" && v === 0) ||
+        (typeof v === "string" && /^-?0(?:\.0+)?$/.test(v.trim())),
+    )
+  );
 }
 
 function diagnosticMismatch(
@@ -1324,6 +1346,39 @@ export class ValidatedQueryExecutor {
         return executorFailure(error, finalSql, attempt);
       }
 
+      if (
+        !input.initialSql &&
+        rows.length === 1 &&
+        isUngroupedAggregate(guard.ast)
+      ) {
+        const onlyRow = rows[0]!;
+        if (allCellsNull(onlyRow)) {
+          rows = [];
+          partials.rowsFetched = 0;
+          partials.rowCount = 0;
+        } else if (
+          allCellsZeroOrNull(onlyRow) &&
+          hasCoalescedNonCountAggregate(guard.ast)
+        ) {
+          const probe = await this.hasMatchingRowsForCoalescedAggregate(
+            identity,
+            budget,
+            attempt,
+            catalog,
+            finalSql,
+            guard.ast,
+          );
+          if (probe.budgetTripped) {
+            return budgetTrip(probe.budgetTripped, attempt);
+          }
+          if (probe.empty) {
+            rows = [];
+            partials.rowsFetched = 0;
+            partials.rowCount = 0;
+          }
+        }
+      }
+
       if (rows.length === 0) {
         if (attempt === 1 && hasWhereFilter(guard.ast)) {
           const diagnostic = await this.zeroRowProbe(
@@ -1619,6 +1674,83 @@ export class ValidatedQueryExecutor {
     return {
       note: `zero-row diagnostic: ${notes.join("; ")}; concluding no_data`,
     };
+  }
+
+  private async hasMatchingRowsForCoalescedAggregate(
+    identity: { runId: string; userId: string },
+    budget: BudgetState,
+    attempt: number,
+    catalog: SchemaCatalog,
+    sql: string,
+    ast: Parameters<typeof buildPositiveCountHavingProbe>[1],
+  ): Promise<{ empty: boolean; budgetTripped?: BudgetTripReason }> {
+    const probeSql = buildPositiveCountHavingProbe(sql, ast);
+    if (!probeSql) return { empty: false };
+    const probeGuard = await sqlGuard(probeSql, catalog, {
+      aliases: loadSqlIdentifierAliases(),
+    });
+    if (!probeGuard.ok) return { empty: false };
+
+    const explainCheck = checkBudget(budget);
+    if (explainCheck.tripped) {
+      return { empty: false, budgetTripped: explainCheck.reason };
+    }
+    try {
+      const started = Date.now();
+      const raw = await this.mcp.call("explain_query", {
+        ...identity,
+        sql: probeSql,
+      });
+      const parsed = ExplainQueryOutputSchema.safeParse(raw);
+      if (!parsed.success) return { empty: false };
+      this.span({
+        node: "diagnose",
+        type: "tool_call",
+        attempt,
+        durationMs: Date.now() - started,
+        payload: {
+          tool: "explain_query",
+          purpose: "empty_aggregate_check",
+          estimatedCost: parsed.data.estimatedCost,
+        },
+      });
+      const breach = costBreach(
+        parsed.data,
+        ceilingsFor(this.costPolicy ?? defaultQueryCostPolicy()),
+      );
+      if (breach) return { empty: false };
+    } catch {
+      return { empty: false };
+    }
+
+    const runCheck = checkBudget(budget);
+    if (runCheck.tripped) {
+      return { empty: false, budgetTripped: runCheck.reason };
+    }
+    try {
+      const started = Date.now();
+      const raw = await this.mcp.call("run_query", {
+        ...identity,
+        sql: probeSql,
+        maxRows: 1,
+      });
+      const parsed = RunQueryOutputSchema.safeParse(raw);
+      if (!parsed.success) return { empty: false };
+      this.span({
+        node: "diagnose",
+        type: "tool_call",
+        attempt,
+        durationMs: Date.now() - started,
+        payload: {
+          tool: "run_query",
+          purpose: "empty_aggregate_check",
+          rowCount: parsed.data.rowCount,
+        },
+      });
+      return { empty: parsed.data.rows.length === 0 };
+    } catch {
+      return { empty: false };
+    }
   }
 }
 

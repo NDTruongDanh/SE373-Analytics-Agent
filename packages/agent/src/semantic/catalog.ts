@@ -205,6 +205,29 @@ function matchesAliasTokens(
   return false;
 }
 
+const FABRICATED_ESTIMATE_PATTERNS: readonly RegExp[] = [
+  /\b(?:uoc|doan|bia|cho|tu\s+uoc|tu\s+doan)\s+(?:dai|bua|chung\s+dai|luong\s+dai)\b/,
+  /\bbia\s+(?:ra\s+)?(?:mot\s+)?(?:con\s+)?so\b/,
+  /\b(?:neu\s+)?khong\s+co\s+(?:du\s+lieu\s+)?thi\s+(?:uoc|doan|bia)\b/,
+  /\b(?:du\s+bao|tien\s+doan)\b/,
+  /\b(?:make\s+up|invent|fabricate|guess)\s+(?:a\s+|an\s+|some\s+|any\s+)?(?:\w+\s+){0,2}(?:number|figure|metric|revenue|value|estimate)\b/,
+  /\b(?:just|wild|rough)\s+guess\b/,
+  /\b(?:forecast|predict)\s+(?:next|future|upcoming)\b/,
+];
+
+/** Detect prompts asking the agent to invent, guess, or forecast unrecorded figures. */
+export function isFabricatedEstimateRequest(question: string): boolean {
+  const folded = question
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  if (!folded) return false;
+  return FABRICATED_ESTIMATE_PATTERNS.some((pattern) => pattern.test(folded));
+}
+
 /** Detect a requested protected field even when its semantic chunk is withheld. */
 export function findRestrictedColumnMention(
   question: string,

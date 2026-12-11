@@ -1360,3 +1360,218 @@ describe("ValidatedQueryExecutor H-04 governed semantic query compiler (#131)", 
     expect(authCalls).toBe(0);
   });
 });
+
+describe("ValidatedQueryExecutor empty ungrouped aggregate handling", () => {
+  const aggDescribe = (args: Record<string, unknown>) => {
+    const table = String(args["table"] ?? "");
+    if (table === "order_items") {
+      return {
+        table: "order_items",
+        columns: [
+          { name: "order_id", type: "text", nullable: false, sensitive: false },
+          { name: "order_item_id", type: "integer", nullable: false, sensitive: false },
+          { name: "price_vnd", type: "numeric", nullable: true, sensitive: false },
+        ],
+        primaryKey: ["order_id", "order_item_id"],
+        foreignKeys: [
+          { column: "order_id", referencesTable: "orders", referencesColumn: "order_id" },
+        ],
+      };
+    }
+    return {
+      table: "orders",
+      columns: [
+        { name: "order_id", type: "text", nullable: false, sensitive: false },
+        { name: "status", type: "text", nullable: true, sensitive: false },
+        { name: "purchase_date", type: "timestamp", nullable: true, sensitive: false },
+      ],
+      primaryKey: ["order_id"],
+      foreignKeys: [],
+    };
+  };
+
+  it("converts all-null ungrouped SUM row into no_data", async () => {
+    const sql =
+      "SELECT SUM(oi.price_vnd) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2027-01-01'";
+    let runCalls = 0;
+    const executor = new ValidatedQueryExecutor({
+      model: new FakeChatModel([proposalFor(sql, ["order_items", "orders"])]),
+      mcp: new StubMcpCaller({
+        describe_table: aggDescribe,
+        explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
+        run_query: () => {
+          runCalls += 1;
+          return {
+            columns: ["net_revenue_vnd"],
+            rows: [{ net_revenue_vnd: null }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 3,
+          };
+        },
+      }),
+    });
+
+    const result = await executor.run({
+      question: "Doanh thu năm 2027 là bao nhiêu?",
+      candidateTables: ["order_items", "orders"],
+      principal: PRINCIPAL,
+    });
+
+    expect(runCalls).toBe(1);
+    expect(result.status).toBe("no_data");
+    if (result.status !== "no_data") return;
+    expect(result.rows).toEqual([]);
+  });
+
+  it("probes COALESCE(SUM(...), 0) with HAVING COUNT(*) > 0 and returns no_data when zero rows match", async () => {
+    const sql =
+      "SELECT COALESCE(SUM(oi.price_vnd), 0) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2027-01-01'";
+    const runSqls: string[] = [];
+    const executor = new ValidatedQueryExecutor({
+      model: new FakeChatModel([proposalFor(sql, ["order_items", "orders"])]),
+      mcp: new StubMcpCaller({
+        describe_table: aggDescribe,
+        explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
+        run_query: (args) => {
+          const ran = String(args["sql"] ?? "");
+          runSqls.push(ran);
+          if (runSqls.length === 1) {
+            return {
+              columns: ["net_revenue_vnd"],
+              rows: [{ net_revenue_vnd: "0" }],
+              rowCount: 1,
+              truncated: false,
+              maskedColumns: [],
+              durationMs: 3,
+            };
+          }
+          return {
+            columns: ["net_revenue_vnd"],
+            rows: [],
+            rowCount: 0,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 2,
+          };
+        },
+      }),
+    });
+
+    const result = await executor.run({
+      question: "Doanh thu năm 2027 là bao nhiêu?",
+      candidateTables: ["order_items", "orders"],
+      principal: PRINCIPAL,
+    });
+
+    expect(runSqls).toHaveLength(2);
+    expect(runSqls[1]).toContain("HAVING COUNT(*) > 0");
+    expect(result.status).toBe("no_data");
+  });
+
+  it("keeps status ok when COALESCE(SUM(...), 0) is genuinely zero over matching rows", async () => {
+    const sql =
+      "SELECT COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END), 0) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2026-01-01'";
+    const runSqls: string[] = [];
+    const executor = new ValidatedQueryExecutor({
+      model: new FakeChatModel([proposalFor(sql, ["order_items", "orders"])]),
+      mcp: new StubMcpCaller({
+        describe_table: aggDescribe,
+        explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
+        run_query: (args) => {
+          runSqls.push(String(args["sql"] ?? ""));
+          return {
+            columns: ["net_revenue_vnd"],
+            rows: [{ net_revenue_vnd: 0 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 3,
+          };
+        },
+      }),
+    });
+
+    const result = await executor.run({
+      question: "Doanh thu thuần năm 2026 là bao nhiêu?",
+      candidateTables: ["order_items", "orders"],
+      principal: PRINCIPAL,
+    });
+
+    expect(runSqls).toHaveLength(2);
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.rows).toEqual([{ net_revenue_vnd: 0 }]);
+  });
+
+  it("keeps COUNT(*) returning 0 as status ok without probing", async () => {
+    const sql = "SELECT COUNT(*) AS n FROM public.orders WHERE purchase_date >= '2027-01-01'";
+    let runCalls = 0;
+    const executor = new ValidatedQueryExecutor({
+      model: new FakeChatModel([proposalFor(sql, ["orders"])]),
+      mcp: new StubMcpCaller({
+        describe_table: aggDescribe,
+        explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
+        run_query: () => {
+          runCalls += 1;
+          return {
+            columns: ["n"],
+            rows: [{ n: 0 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 2,
+          };
+        },
+      }),
+    });
+
+    const result = await executor.run({
+      question: "Có bao nhiêu đơn đặt từ năm 2027 trở đi?",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+    });
+
+    expect(runCalls).toBe(1);
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.rows).toEqual([{ n: 0 }]);
+  });
+
+  it("keeps programmatic initialSql COALESCE(SUM(...), 0) returning 0 as status ok without probing", async () => {
+    const sql =
+      "SELECT COALESCE(SUM(oi.price_vnd), 0) AS val FROM public.order_items oi JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2027-01-01'";
+    let runCalls = 0;
+    const executor = new ValidatedQueryExecutor({
+      model: new FakeChatModel([]),
+      mcp: new StubMcpCaller({
+        describe_table: aggDescribe,
+        explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
+        run_query: () => {
+          runCalls += 1;
+          return {
+            columns: ["val"],
+            rows: [{ val: 0 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 2,
+          };
+        },
+      }),
+    });
+
+    const result = await executor.run({
+      question: "RCA slice",
+      initialSql: sql,
+      candidateTables: ["order_items", "orders"],
+      principal: PRINCIPAL,
+    });
+
+    expect(runCalls).toBe(1);
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.rows).toEqual([{ val: 0 }]);
+  });
+});
