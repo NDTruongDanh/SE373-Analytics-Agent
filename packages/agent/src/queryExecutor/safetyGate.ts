@@ -129,6 +129,10 @@ const AGGREGATE_FUNCTIONS = new Set([
   "xmlagg",
 ]);
 
+const NON_COUNT_AGGREGATES = new Set(
+  [...AGGREGATE_FUNCTIONS].filter((name) => name !== "count"),
+);
+
 function functionName(node: unknown): string | undefined {
   const call = asRecord(node);
   const parts = call?.["funcname"];
@@ -156,6 +160,139 @@ function selectHasAggregate(root: Record<string, unknown>): boolean {
   if (Array.isArray(group) && group.length > 0) return true;
   const having = root["havingClause"];
   return having !== undefined && having !== null;
+}
+
+export function isUngroupedAggregate(ast: GuardAst): boolean {
+  const root = rootSelectStmt(ast);
+  if (!root) return false;
+  const group = root["groupClause"];
+  if (Array.isArray(group) && group.length > 0) return false;
+  const op = root["op"];
+  if (op !== undefined && op !== 0 && op !== "SETOP_NONE") return false;
+  return selectHasAggregate(root);
+}
+
+function hasNonCountAggregateCall(node: unknown): boolean {
+  return findNodes(node, "FuncCall").some((call) =>
+    NON_COUNT_AGGREGATES.has(functionName(call) ?? ""),
+  );
+}
+
+export function hasCoalescedNonCountAggregate(ast: GuardAst): boolean {
+  const root = rootSelectStmt(ast);
+  if (!root) return false;
+  const targetList = root["targetList"];
+  if (
+    findNodes(targetList, "CoalesceExpr").some((expr) =>
+      hasNonCountAggregateCall(asRecord(expr)?.["args"]),
+    )
+  ) {
+    return true;
+  }
+  return findNodes(targetList, "CaseExpr").some(
+    (expr) =>
+      findNodes(expr, "NullTest").length > 0 && hasNonCountAggregateCall(expr),
+  );
+}
+
+function findTopLevelTailClauseIndex(sql: string): number {
+  let depth = 0;
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i]!;
+    if (ch === "'" || ((ch === "e" || ch === "E") && sql[i + 1] === "'")) {
+      const escaped = ch !== "'";
+      i += escaped ? 2 : 1;
+      while (i < sql.length) {
+        if (escaped && sql[i] === "\\") {
+          i += 2;
+          continue;
+        }
+        if (sql[i] === "'") {
+          if (sql[i + 1] === "'") {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      i += 1;
+      while (i < sql.length) {
+        if (sql[i] === '"') {
+          if (sql[i + 1] === '"') {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "-" && sql[i + 1] === "-") {
+      const nl = sql.indexOf("\n", i + 2);
+      i = nl === -1 ? sql.length : nl + 1;
+      continue;
+    }
+    if (ch === "/" && sql[i + 1] === "*") {
+      const end = sql.indexOf("*/", i + 2);
+      i = end === -1 ? sql.length : end + 2;
+      continue;
+    }
+    if (ch === "(") {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (depth > 0) depth -= 1;
+      i += 1;
+      continue;
+    }
+    if (depth === 0) {
+      const prev = i === 0 ? " " : sql[i - 1]!;
+      if (!/[A-Za-z0-9_$]/.test(prev)) {
+        const tail = sql.slice(i);
+        if (/^(?:ORDER\s+BY|LIMIT|OFFSET)(?![A-Za-z0-9_$])/i.test(tail)) {
+          return i;
+        }
+      }
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+export function buildPositiveCountHavingProbe(
+  sql: string,
+  ast: GuardAst,
+): string | null {
+  if (!isUngroupedAggregate(ast)) return null;
+  const root = rootSelectStmt(ast);
+  if (!root) return null;
+  if (root["havingClause"] !== undefined && root["havingClause"] !== null) {
+    return null;
+  }
+  const body = sql.replace(/;+\s*$/, "").trim();
+  if (!body) return null;
+  const hasTail =
+    (Array.isArray(root["sortClause"]) && root["sortClause"].length > 0) ||
+    (root["limitCount"] !== undefined && root["limitCount"] !== null) ||
+    (root["limitOffset"] !== undefined && root["limitOffset"] !== null);
+  if (hasTail) {
+    const idx = findTopLevelTailClauseIndex(body);
+    if (idx === -1) return null;
+    const head = body.slice(0, idx).trimEnd();
+    const tail = body.slice(idx);
+    return `${head} HAVING COUNT(*) > 0 ${tail}`;
+  }
+  return `${body} HAVING COUNT(*) > 0`;
 }
 
 function columnRefName(node: unknown): string | undefined {

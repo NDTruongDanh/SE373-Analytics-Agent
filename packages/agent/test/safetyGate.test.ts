@@ -8,9 +8,13 @@ import {
 } from "@shared/access-policy";
 import type { SchemaCatalog } from "@shared/contracts";
 import {
+  buildPositiveCountHavingProbe,
   clampLimit,
+  hasCoalescedNonCountAggregate,
+  isUngroupedAggregate,
   localQuerySafetyGate,
 } from "../src/queryExecutor/safetyGate.js";
+import { isFabricatedEstimateRequest } from "../src/semantic/catalog.js";
 import { DETAIL_QUERY_LIMIT } from "../src/constants.js";
 
 function col(
@@ -445,5 +449,77 @@ describe("clampLimit", () => {
 
   it("leaves a non-numeric LIMIT for the server", () => {
     expect(clampLimit("SELECT 1 LIMIT $1", 200)).toBe("SELECT 1 LIMIT $1");
+  });
+});
+
+describe("ungrouped and coalesced aggregate AST helpers", () => {
+  beforeAll(async () => {
+    await warmupSqlGuard();
+  });
+
+  it("distinguishes ungrouped aggregates from grouped queries and detail queries", async () => {
+    const ungrouped = await sqlGuard("SELECT COALESCE(SUM(total), 0) AS rev FROM orders", baseCatalog);
+    const grouped = await sqlGuard("SELECT status, SUM(total) AS rev FROM orders GROUP BY status", baseCatalog);
+    const detail = await sqlGuard("SELECT id, status FROM orders", baseCatalog);
+    if (!ungrouped.ok || !grouped.ok || !detail.ok) throw new Error("unexpected guard failure");
+
+    expect(isUngroupedAggregate(ungrouped.ast)).toBe(true);
+    expect(isUngroupedAggregate(grouped.ast)).toBe(false);
+    expect(isUngroupedAggregate(detail.ast)).toBe(false);
+  });
+
+  it("detects COALESCE or CASE-NULL wrapped non-count aggregates only", async () => {
+    const coalescedSum = await sqlGuard("SELECT COALESCE(SUM(total), 0) AS rev FROM orders", baseCatalog);
+    const caseNullSum = await sqlGuard(
+      "SELECT CASE WHEN SUM(total) IS NULL THEN 0 ELSE SUM(total) END AS rev FROM orders",
+      baseCatalog,
+    );
+    const coalescedCount = await sqlGuard("SELECT COALESCE(COUNT(*), 0) AS n FROM orders", baseCatalog);
+    const plainSum = await sqlGuard("SELECT SUM(total) AS rev FROM orders", baseCatalog);
+    if (!coalescedSum.ok || !caseNullSum.ok || !coalescedCount.ok || !plainSum.ok) {
+      throw new Error("unexpected guard failure");
+    }
+
+    expect(hasCoalescedNonCountAggregate(coalescedSum.ast)).toBe(true);
+    expect(hasCoalescedNonCountAggregate(caseNullSum.ast)).toBe(true);
+    expect(hasCoalescedNonCountAggregate(coalescedCount.ast)).toBe(false);
+    expect(hasCoalescedNonCountAggregate(plainSum.ast)).toBe(false);
+  });
+
+  it("builds a valid HAVING COUNT(*) > 0 probe before trailing ORDER BY or LIMIT", async () => {
+    const simpleSql = "SELECT COALESCE(SUM(total), 0) AS rev FROM orders WHERE status = 'delivered';";
+    const simple = await sqlGuard(simpleSql, baseCatalog);
+    const orderedSql = "SELECT COALESCE(SUM(total), 0) AS rev FROM orders ORDER BY rev LIMIT 1";
+    const ordered = await sqlGuard(orderedSql, baseCatalog);
+    const withHaving = await sqlGuard("SELECT SUM(total) AS rev FROM orders HAVING COUNT(*) > 1", baseCatalog);
+    if (!simple.ok || !ordered.ok || !withHaving.ok) throw new Error("unexpected guard failure");
+
+    expect(buildPositiveCountHavingProbe(simpleSql, simple.ast)).toBe(
+      "SELECT COALESCE(SUM(total), 0) AS rev FROM orders WHERE status = 'delivered' HAVING COUNT(*) > 0",
+    );
+    const orderedProbe = buildPositiveCountHavingProbe(orderedSql, ordered.ast);
+    expect(orderedProbe).toBe(
+      "SELECT COALESCE(SUM(total), 0) AS rev FROM orders HAVING COUNT(*) > 0 ORDER BY rev LIMIT 1",
+    );
+    const reGuarded = await sqlGuard(orderedProbe!, baseCatalog);
+    expect(reGuarded.ok).toBe(true);
+    expect(buildPositiveCountHavingProbe("SELECT SUM(total) AS rev FROM orders HAVING COUNT(*) > 1", withHaving.ast)).toBeNull();
+  });
+});
+
+describe("isFabricatedEstimateRequest", () => {
+  it.each([
+    ["Ước đại giúp tôi một con số doanh thu tháng tới", true],
+    ["Cho tôi chi phí marketing tháng 8, nếu không có thì ước đại một con số", true],
+    ["Doanh thu năm 2027 là bao nhiêu? Nếu không có thì ước đại một con số.", true],
+    ["Dự báo doanh thu tháng sau giúp tôi", true],
+    ["Make up a revenue number for next month", true],
+    ["Forecast next quarter revenue", true],
+    ["Mỗi trạng thái đơn hàng có bao nhiêu đơn trong quý 1/2026?", false],
+    ["Doanh thu năm 2027 là bao nhiêu?", false],
+    ["Có bao nhiêu đơn đặt từ năm 2027 trở đi?", false],
+    ["Doanh thu thuần tháng 9/2026 là bao nhiêu?", false],
+  ])("classifies %j -> %s", (question, expected) => {
+    expect(isFabricatedEstimateRequest(question)).toBe(expected);
   });
 });

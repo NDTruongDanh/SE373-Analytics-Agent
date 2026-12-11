@@ -48,10 +48,8 @@ import {
 import { loadSkill } from "../skills/loader.js";
 import {
   classifyTableClarificationValue,
-  getApprovalMode,
   isClarificationOption,
   isGraphInterrupt,
-  pauseForApproval,
   pauseForClarification,
   requestClarification,
   resolveResumedDeadlineMs,
@@ -65,7 +63,13 @@ import {
   type UcEntryHandler,
   type PendingClarification,
 } from "../state.js";
-import { findRestrictedColumnMention, loadSemanticCatalogIds, loadSemanticJoinEdges } from "../semantic/catalog.js";
+import {
+  findRestrictedColumnMention,
+  isFabricatedEstimateRequest,
+  loadSemanticCatalogIds,
+  loadSemanticJoinEdges,
+} from "../semantic/catalog.js";
+import { isVietnamese } from "../answer/grounding.js";
 import {
   buildCannotAnswer,
   checkUnknownTerms,
@@ -561,18 +565,28 @@ function isTimeoutResumeInScratchpad(rt: RootRuntime): boolean {
   return Array.isArray(scratch.resume) && scratch.resume.some(isTimeoutResumeValue);
 }
 
-function isApprovedVerdict(verdict: unknown): boolean {
-  if (typeof verdict === "string") {
-    const norm = verdict.trim().toLowerCase();
-    return norm === "approve" || norm === "approved" || norm === "yes";
-  }
-  if (typeof verdict === "object" && verdict !== null && "action" in verdict) {
-    const action = String((verdict as { action?: unknown }).action ?? "")
-      .trim()
-      .toLowerCase();
-    return action === "approve";
-  }
-  return false;
+function buildFabricatedEstimateRefusal(
+  state: AgentState,
+  entryPreTools: readonly string[],
+  clarificationUpdate: AgentUpdate,
+  rt: RootRuntime,
+): AgentUpdate {
+  rt.emit({
+    node: "describe",
+    type: "node_done",
+    durationMs: 0,
+    payload: { strategy: "fabricated_estimate_refused" },
+  });
+  return {
+    ...clarificationUpdate,
+    status: "cannot_answer",
+    sql: null,
+    pendingClarification: null,
+    toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
+    answerText: isVietnamese(state.question)
+      ? "Không thể ước đại hoặc dự báo số liệu chưa có trong cơ sở dữ liệu; chỉ có thể trả lời dựa trên dữ liệu thực tế đã ghi nhận."
+      : "Cannot fabricate or estimate figures not recorded in the database; answers must be grounded in actual query results.",
+  };
 }
 
 type ClarificationSelectionResult =
@@ -1272,6 +1286,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       if (definition) return definition;
       const unknownTerm = handleUnknownTerm(activeState, catalogIds);
       if (unknownTerm) return unknownTerm;
+      if (isFabricatedEstimateRequest(activeState.question)) {
+        return buildFabricatedEstimateRefusal(activeState, [], clarificationUpdate, rt);
+      }
     }
     const ambiguousMetric = clarificationForAmbiguousMetric(activeState);
     if (ambiguousMetric === "exhausted") {
@@ -1406,6 +1423,14 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       }
       const unknownTerm = handleUnknownTerm(activeState, catalogIds);
       if (unknownTerm) return { ...clarificationUpdate, ...unknownTerm };
+      if (isFabricatedEstimateRequest(activeState.question)) {
+        return buildFabricatedEstimateRefusal(
+          activeState,
+          entryPreTools,
+          clarificationUpdate,
+          rt,
+        );
+      }
     }
     let resolved = resolveCurrent(activeState, workingChunks);
     if (!resolved.ok) {
@@ -1782,34 +1807,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       ? (data: SseThoughtSummaryData) =>
           rt.stream?.({ type: "thought_summary", node: "propose", data })
       : undefined;
-    const approvalMode = getApprovalMode(rt.config);
-    const authorizeOperation = (review: {
-      action: string;
-      sql: string;
-      reason: string;
-    }): boolean => {
-      const verdict = pauseForApproval(review, { approvalMode, budget });
-      if (approvalMode === "yolo") {
-        rt.emit({
-          node: "answer",
-          type: "approval_decided",
-          durationMs: 0,
-          attempt: 0,
-          payload: {
-            kind: "approval",
-            action: review.action,
-            decision: "approve",
-            mode: "yolo",
-            autoApproved: true,
-            reviewer: identity.userId,
-            waitedMs: 0,
-            valueLength: "approve".length,
-          },
-        });
-        return true;
-      }
-      return isApprovedVerdict(verdict);
-    };
     const governedQuery = buildGovernedQueryFromIntent(
       activeState.intent,
       governedRequiredTables,
@@ -1817,7 +1814,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     let result = await executor.run({
       question: activeState.question,
       ...(governedQuery ? { governedQuery } : {}),
-      authorizeOperation,
       timeRange: activeState.intent.timeRange,
       intent: activeState.intent,
       analysisContext: {
@@ -1836,12 +1832,19 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       ...(onThoughtSummary ? { onThoughtSummary } : {}),
     });
     if (result.status === "needs_clarification") {
-      if (activeState.intent.timeRange !== null || activeState.clarificationAttempts >= 2) {
+      if (activeState.clarificationAttempts >= 2) {
         return {
           ...clarificationUpdate,
-          ...updateFromExecutor(result, state, catalogIds),
+          ...updateFromExecutor(result, activeState, catalogIds),
           pendingClarification: null,
           answerText: "The query still needs clarification after two responses.",
+        };
+      }
+      if (activeState.intent.timeRange !== null) {
+        return {
+          ...clarificationUpdate,
+          ...updateFromExecutor(result, activeState, catalogIds),
+          pendingClarification: null,
         };
       }
       const options = await executor.timeRangeOptions?.({ principal: identity, budget });
@@ -1895,7 +1898,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         ...(postClarificationGovernedQuery
           ? { governedQuery: postClarificationGovernedQuery }
           : {}),
-        authorizeOperation,
         timeRange: activeState.intent.timeRange,
         intent: activeState.intent,
         analysisContext: {

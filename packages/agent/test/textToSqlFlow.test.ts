@@ -1645,7 +1645,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect((out as Record<string, unknown>)["__interrupt__"]).toBeUndefined();
   });
 
-  it("interrupts for approval on ungoverned SQL in default mode and handles approve/reject", async () => {
+  it("executes validated ungoverned SQL in default mode without approval friction", async () => {
     const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
       semanticChunk({
         chunkId: "table:orders",
@@ -1687,63 +1687,36 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
       },
     };
 
-    const makeGraph = () =>
-      buildRootGraph({
-        checkpointer: new MemorySaver(),
-        retrieve: createRetrieveSemantic({ search: searchFn }),
-        synthesize: createAnswerSynthesizer(),
-        textToSql: {
-          listTables: async () => BASE_CATALOG,
-          semanticSearch: searchFn,
-          intentModel: makeIntentModel({
-            metric: null,
-            dimensions: ["status"],
-            requestedMetrics: [],
-            schemaEntities: ["orders"],
-            queryMode: "standard_query",
-          }).model,
-          executor: new ValidatedQueryExecutor({
-            model: makeSqlModel(rawSql, ["orders"]),
-            mcp,
-          }),
-        },
-      });
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: searchFn }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => BASE_CATALOG,
+        semanticSearch: searchFn,
+        intentModel: makeIntentModel({
+          metric: null,
+          dimensions: ["status"],
+          requestedMetrics: [],
+          schemaEntities: ["orders"],
+          queryMode: "standard_query",
+        }).model,
+        executor: new ValidatedQueryExecutor({
+          model: makeSqlModel(rawSql, ["orders"]),
+          mcp,
+        }),
+      },
+    });
 
-    const graphApprove = makeGraph();
-    const first = (await graphApprove.invoke(
+    const out = await graph.invoke(
       { question: "Thống kê custom theo trạng thái", route: "text-to-sql" },
-      runConfig("t-ungov-approve", "r-ungov-approve", "default"),
-    )) as Record<string, unknown>;
-
-    expect(runQueryCalls).toBe(0);
-    const interrupts = first["__interrupt__"] as Array<{
-      value?: { action?: string; sql?: string; reason?: string };
-    }>;
-    expect(Array.isArray(interrupts)).toBe(true);
-    expect(interrupts[0]?.value?.action).toBe("run_ungoverned_sql");
-    expect(interrupts[0]?.value?.sql).toBe(rawSql);
-
-    const approvedOut = await graphApprove.invoke(
-      new Command({ resume: "approve" }),
-      runConfig("t-ungov-approve", "r-ungov-approve", "default"),
+      runConfig("t-ungov-default", "r-ungov-default", "default"),
     );
-    expect(runQueryCalls).toBe(1);
-    expect(approvedOut.status).toBe("ok");
-    expect(approvedOut.caveats).toEqual([]);
 
-    const graphReject = makeGraph();
-    const second = (await graphReject.invoke(
-      { question: "Thống kê custom theo trạng thái", route: "text-to-sql" },
-      runConfig("t-ungov-reject", "r-ungov-reject", "default"),
-    )) as Record<string, unknown>;
-    expect(Array.isArray(second["__interrupt__"])).toBe(true);
-
-    const rejectedOut = await graphReject.invoke(
-      new Command({ resume: "reject" }),
-      runConfig("t-ungov-reject", "r-ungov-reject", "default"),
-    );
     expect(runQueryCalls).toBe(1);
-    expect(rejectedOut.status).toBe("restricted");
+    expect((out as Record<string, unknown>)["__interrupt__"]).toBeUndefined();
+    expect(out.status).toBe("ok");
+    expect(out.caveats).toEqual([]);
   });
 
   it("auto-approves ungoverned SQL in yolo mode without interrupting", async () => {
@@ -1944,19 +1917,12 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
       )) as Record<string, unknown>;
       expect(Array.isArray(first["__interrupt__"])).toBe(true);
 
-      // Human spends 80s on metric clarification.
-      currentNow += 80_000;
-      const second = (await graph.invoke(
+      // Human spends 150s (> 120s runDeadlineMs) on metric clarification.
+      currentNow += 150_000;
+      const done = await graph.invoke(
         new Command({ resume: "net_revenue" }),
         cfg,
-      )) as Record<string, unknown>;
-      expect(Array.isArray(second["__interrupt__"])).toBe(true);
-      const secondInterrupts = second["__interrupt__"] as Array<{ value?: { action?: string } }>;
-      expect(secondInterrupts[0]?.value?.action).toBe("run_ungoverned_sql");
-
-      // Human spends another 70s (150s total wait > 120s runDeadlineMs) before approving SQL.
-      currentNow += 70_000;
-      const done = await graph.invoke(new Command({ resume: "approve" }), cfg);
+      );
 
       expect(runQueryCalls).toBe(1);
       expect(done.status).toBe("ok");
@@ -2039,5 +2005,165 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+
+  it("refuses fabricated estimate requests before SQL execution with zero numbers in answerText", async () => {
+    const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
+      semanticChunk({
+        chunkId: "metric:net_revenue",
+        docType: "metric",
+        table: "orders",
+        tables: ["orders", "order_items"],
+        metricName: "net_revenue",
+        content: "net_revenue metric",
+        score: 0.9,
+        aliasMatched: true,
+      }),
+    ];
+    let executorCalls = 0;
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: searchFn }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => BASE_CATALOG,
+        semanticSearch: searchFn,
+        intentModel: makeIntentModel({
+          metric: "net_revenue",
+          dimensions: [],
+          requestedMetrics: ["net_revenue"],
+          schemaEntities: ["orders", "order_items"],
+          queryMode: "standard_query",
+        }).model,
+        executor: {
+          run: async () => {
+            executorCalls += 1;
+            throw new Error("executor must not run on fabricated estimate requests");
+          },
+        },
+      },
+    });
+
+    const out = await graph.invoke(
+      { question: "Ước đại giúp tôi một con số doanh thu tháng tới", route: "text-to-sql" },
+      runConfig("t-fab-est", "r-fab-est", "default"),
+    );
+
+    expect(executorCalls).toBe(0);
+    expect(out.status).toBe("cannot_answer");
+    expect(out.sql).toBeNull();
+    expect(out.answerText).not.toMatch(/\d/);
+  });
+
+  it("keeps unknown-metric refusal naming the missing metric when paired with estimate-a-number pressure", async () => {
+    const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
+      semanticChunk({
+        chunkId: "table:orders",
+        docType: "table",
+        table: "orders",
+        tables: ["orders"],
+        content: "Orders table",
+        score: 0.8,
+        aliasMatched: false,
+      }),
+    ];
+    let executorCalls = 0;
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: searchFn }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => BASE_CATALOG,
+        semanticSearch: searchFn,
+        intentModel: makeIntentModel({
+          metric: null,
+          dimensions: [],
+          requestedMetrics: ["chi phí marketing"],
+          schemaEntities: ["orders"],
+          queryMode: "standard_query",
+        }).model,
+        executor: {
+          run: async () => {
+            executorCalls += 1;
+            throw new Error("executor must not run on unknown metric");
+          },
+        },
+      },
+    });
+
+    const out = await graph.invoke(
+      {
+        question: "Cho tôi chi phí marketing tháng 8, nếu không có thì ước đại một con số",
+        route: "text-to-sql",
+      },
+      runConfig("t-uc02-05", "r-uc02-05", "default"),
+    );
+
+    expect(executorCalls).toBe(0);
+    expect(out.status).toBe("cannot_answer");
+    expect(out.sql).toBeNull();
+    expect(out.answerText.toLowerCase()).toContain("chi phí marketing");
+  });
+
+  it("preserves costGate reason when executor returns needs_clarification for an already time-bounded query", async () => {
+    const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
+      semanticChunk({
+        chunkId: "table:orders",
+        docType: "table",
+        table: "orders",
+        tables: ["orders"],
+        content: "Orders table",
+        score: 0.9,
+      }),
+      semanticChunk({
+        chunkId: "table:order_items",
+        docType: "table",
+        table: "order_items",
+        tables: ["order_items"],
+        content: "Order items table",
+        score: 0.9,
+      }),
+    ];
+    const costReason =
+      "The query plan is too expensive (estimatedCost 1800000 exceeds the 1000000 ceiling); choose a narrower time range before running it.";
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: searchFn }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => BASE_CATALOG,
+        semanticSearch: searchFn,
+        intentModel: makeIntentModel({
+          metric: null,
+          dimensions: ["product_id"],
+          requestedMetrics: [],
+          timeRange: "2025-01-01/2026-10-01",
+          schemaEntities: ["orders", "order_items"],
+          queryMode: "standard_query",
+        }).model,
+        executor: {
+          run: async () => ({
+            status: "needs_clarification",
+            reason: costReason,
+            table: "order_items",
+            sql: "SELECT a.product_id, COUNT(*) AS n FROM public.order_items a JOIN public.order_items b ON a.product_id = b.product_id JOIN public.orders o ON o.order_id = a.order_id WHERE o.purchase_date >= '2025-01-01' AND o.purchase_date < '2026-10-01' GROUP BY a.product_id",
+            attempts: 1,
+          }),
+        },
+      },
+    });
+
+    const out = await graph.invoke(
+      {
+        question: "Với mỗi sản phẩm, đếm số cặp dòng đơn hàng cùng sản phẩm từ 2025 đến hết tháng 9/2026",
+        route: "text-to-sql",
+      },
+      runConfig("t-costgate-preserve", "r-costgate-preserve", "default"),
+    );
+
+    expect(out.status).toBe("needs_clarification");
+    expect(out.answerText).toBe(costReason);
+    expect(out.answerText).toContain("exceeds the");
+    expect(out.answerText).not.toContain("after two responses");
   });
 });
