@@ -9,6 +9,7 @@ import {
 } from "../src/queryExecutor/semanticCompiler.js";
 import { localQuerySafetyGate } from "../src/queryExecutor/safetyGate.js";
 import { compileQuarterlyCategoryMom } from "../src/queryExecutor/quarterlyCategoryMom.js";
+import { compileQuarterlyTopProvince } from "../src/queryExecutor/quarterlyTopProvince.js";
 
 const testCatalog: SchemaCatalog = {
   tables: [
@@ -244,6 +245,25 @@ describe("GovernedQueryCompiler", () => {
       const gate = localQuerySafetyGate(query!.sql, guard, catalog);
       expect(gate.verdict, JSON.stringify(gate)).toBe("pass");
       const policy = await new ColumnScopePolicy().check({ ast: guard.ast, sql: query!.sql, catalog, principal: { userId: "u", scopes: ["schema:read", "data:read"] } });
+      expect(policy.allowed, JSON.stringify(policy)).toBe(true);
+    }
+  });
+  it("compiles an explicit top-province ranking without dropping filters or changing the quarter", async () => {
+    const query = compileQuarterlyTopProvince("Top 4 tỉnh có doanh thu thuần cao nhất quý 4/2025?");
+    expect(query).toBeDefined();
+    expect(query!.sql).toContain("DATE '2025-10-01'");
+    expect(query!.sql).toContain("DATE '2026-01-01'");
+    expect(query!.sql).toContain("ORDER BY net_revenue_vnd DESC, c.province ASC");
+    expect(query!.sql).toContain("LIMIT 4");
+    expect(query!.sql).toContain("'returned'");
+    expect(compileQuarterlyTopProvince("Top 4 tỉnh có doanh thu thuần cao nhất quý 4/2025 ở miền Bắc?")).toBeUndefined();
+    expect(compileQuarterlyTopProvince("Top 4 tỉnh có doanh thu thuần thấp nhất quý 4/2025?")).toBeUndefined();
+    const guard = await sqlGuard(query!.sql, testCatalog);
+    expect(guard.ok, JSON.stringify(guard)).toBe(true);
+    if (guard.ok) {
+      const gate = localQuerySafetyGate(query!.sql, guard, testCatalog);
+      expect(gate.verdict, JSON.stringify(gate)).toBe("pass");
+      const policy = await new ColumnScopePolicy().check({ ast: guard.ast, sql: query!.sql, catalog: testCatalog, principal: { userId: "u", scopes: ["schema:read", "data:read"] } });
       expect(policy.allowed, JSON.stringify(policy)).toBe(true);
     }
   });

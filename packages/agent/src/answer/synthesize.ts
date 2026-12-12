@@ -3,6 +3,7 @@ import { InsightReportSchema } from "@shared/contracts";
 import { BUDGET_LIMITS } from "../constants.js";
 import { createChatModel } from "../models/factory.js";
 import { isCompiledQuarterlyCategoryMom } from "../queryExecutor/quarterlyCategoryMom.js";
+import { isCompiledQuarterlyTopProvince } from "../queryExecutor/quarterlyTopProvince.js";
 import {
   budgetTripReasonFromError,
   checkBudget,
@@ -289,7 +290,8 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
       !state.budgetExceeded && state.answerText.trim() === "" &&
       readVerifiedInsights(state.vizSpec) === null && !skipModelAfterVizFailure(state.vizSpec) &&
       state.resultPreview.length > 0 && !reconciliation && !shouldUseScalarAggregateFallback(state) &&
-      !isCompiledQuarterlyCategoryMom(state.question, state.sql);
+      !isCompiledQuarterlyCategoryMom(state.question, state.sql) &&
+      !isCompiledQuarterlyTopProvince(state.question, state.sql);
     if (shouldDraft) {
       const model = deps.model === null ? null : deps.model ??
         (process.env.AGENT_MODEL_API_KEY ? createChatModel("synthesis") : null);

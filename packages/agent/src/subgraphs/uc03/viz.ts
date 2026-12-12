@@ -26,6 +26,7 @@ import {
 } from "../../queryExecutor/budgets.js";
 import { takeTransientQueryBuffer } from "../../queryExecutor/transientBuffer.js";
 import { isCompiledQuarterlyCategoryMom } from "../../queryExecutor/quarterlyCategoryMom.js";
+import { isCompiledQuarterlyTopProvince } from "../../queryExecutor/quarterlyTopProvince.js";
 import {
   classifyModelError,
   classifyModelReaskFailure,
@@ -404,7 +405,11 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
         state.resultTruncated,
     );
 
-    const selection = selectChartType(buffer, state.status);
+    const deterministicTop = !truncated && isCompiledQuarterlyTopProvince(state.question, state.sql);
+    const selected = selectChartType(buffer, state.status);
+    const selection = deterministicTop && buffer.rows.length >= 2 ? {
+      chartType: "bar" as const, reason: "So sánh doanh thu thuần giữa các tỉnh trong kết quả xếp hạng."
+    } : selected;
     rt.emit({
       node: UC03_VIZ_NODE,
       type: "chart_selected",
@@ -427,7 +432,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
       buffer.columns.length === 1 && buffer.rows.length === 1 && state.answerText.trim().length > 0 &&
       /^select\s+(?:coalesce\s*\(\s*)?(?:count|sum|avg|min|max)\s*\(/i.test(scalarSql) && simpleQuestion;
     const deterministicMom = !truncated && isCompiledQuarterlyCategoryMom(state.question, state.sql);
-    const model = hasRcaReportWithoutRows || deterministicReconciliation || deterministicScalar || deterministicMom
+    const model = hasRcaReportWithoutRows || deterministicReconciliation || deterministicScalar || deterministicMom || deterministicTop
       ? null : resolveModel(deps, state);
     const stateCaveats = state.caveats ?? [];
     const baseCaveats = [
@@ -454,7 +459,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
 
     if (model === null || state.status === "no_data") {
       const caveats =
-        model === null && state.status === "ok" && !hasRcaReportWithoutRows && !deterministicReconciliation && !deterministicScalar && !deterministicMom
+        model === null && state.status === "ok" && !hasRcaReportWithoutRows && !deterministicReconciliation && !deterministicScalar && !deterministicMom && !deterministicTop
           ? [...baseCaveats, "Chưa cấu hình mô hình tổng hợp nhận định; đang hiển thị biểu đồ từ dữ liệu thực tế."]
           : baseCaveats;
       report = fallbackReport(buffer, selection.chartType, selection.reason, caveats);
