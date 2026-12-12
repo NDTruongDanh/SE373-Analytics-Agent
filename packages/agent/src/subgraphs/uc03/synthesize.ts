@@ -83,6 +83,7 @@ export function buildInsightPrompt(input: PromptInput): string {
     "- Write 1-4 insights in natural Vietnamese; EVERY number in a claim must copy one cell value into evidence [{column, rowKey, value}] or declare derivation. Format metric numbers in insights[].claim with Vietnamese thousands separators (e.g., 83.320, 2.340.681.000 VNĐ) without rounding, and write months as Tháng M/YYYY (e.g., Tháng 7/2026).",
     '- Trong mảng evidence[], giữ nguyên tên cột gốc ở "column" và giá trị ô gốc ở "rowKey" và "value" để hệ thống đối chiếu tự động.',
     '- Optional derivation values: "cell" (raw cell), "pct_change", "pp_change", "share_of_total", "sum", "mean", "rank". For "rank", each claim states ONE rank position (never mix highest and lowest in one sentence), put the ranked row at evidence[0], and for rank >= 2 write the integer rank explicitly (e.g., "xếp thứ 2").',
+    '- Khi chỉ xem top N, nếu nói "thấp nhất" phải ghi rõ "trong top N"; không khẳng định thấp nhất trên toàn bộ dữ liệu.',
     "- For pct_change and pp_change, order evidence as [currentCell, baseCell] and ensure direction words (tăng/giảm, cao hơn/thấp hơn) match sign(curr - base). Never conflate pp_change with pct_change.",
     "- Each evidence.rowKey must be an exact cell value from that row (e.g., the time/category cell, or the numeric cell itself for single-column rows).",
     "- If a cell is already a percentage (e.g. share=35), cite that cell in evidence; if claiming a percentage change between two rows, cite BOTH rows' cells in evidence and recompute the delta yourself.",

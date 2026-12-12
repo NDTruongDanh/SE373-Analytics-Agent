@@ -90,6 +90,7 @@ import {
 } from "./tableResolver.js";
 import {
   deriveCitations,
+  deriveCountCitations,
   parseCitationHeader,
   repairCitations,
   validateCitations,
@@ -489,7 +490,9 @@ function withCitationHeader(
   if (sql === null || sql === undefined) return sql;
   const retrievedIds = state.semanticChunks.map((chunk) => chunk.chunkId);
   if (retrievedIds.length === 0) return sql;
-  const citations = deriveCitations(retrievedIds);
+  const plainCount = !state.intent.metric && state.intent.requestedMetrics.length === 0 &&
+    /\bcount\s*\(/i.test(sql) && /\b(?:bao nhieu|dem|so luong)\b/.test(foldAscii(state.question));
+  const citations = plainCount ? deriveCountCitations(retrievedIds, sql) : deriveCitations(retrievedIds);
   const joinRule = "join_rule:orders_items_payments";
   if (parseCitationHeader(sql).includes(joinRule) && retrievedIds.includes(joinRule)) {
     citations.push(joinRule);
@@ -1558,6 +1561,10 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         (resolved.unmappedEntities.length > 0 &&
           ((coverage.totalEntities > 0 && coverage.matchedCount === 0 && resolved.partialTables.length === 0) || clearlyUnsupported));
       if (outOfDomain) {
+        const question = foldAscii(state.question);
+        const missingAdMetric = /\bngan sach quang cao\b/.test(question)
+          ? "ngân sách quảng cáo"
+          : /\bchi phi quang cao\b/.test(question) ? "chi phí quảng cáo" : null;
         const missingDetails = resolved.unmappedEntities.length > 0
           ? ` cho: ${resolved.unmappedEntities.join(", ")}`
           : " trong dữ liệu hiện có để trả lời câu hỏi";
@@ -1575,7 +1582,8 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           sql: null,
           pendingClarification: null,
           toolsCalled: dedupeTools([...activeState.toolsCalled, ...entryPreTools]),
-          answerText: `Không tìm thấy bảng hoặc chỉ số phù hợp${missingDetails}. ` +
+          answerText: (missingAdMetric ? `Không tìm thấy bảng hoặc chỉ số ${missingAdMetric} trong dữ liệu hiện có. ` :
+            `Không tìm thấy bảng hoặc chỉ số phù hợp${missingDetails}. `) +
             `Các bảng hiện có: ${effectiveCatalogTables.slice(0, 8).map((table) => table.name).join(", ")}.`,
         };
       }

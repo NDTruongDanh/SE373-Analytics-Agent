@@ -16,6 +16,8 @@ describe("order reconciliation", () => {
     expect(reconciliationMonthRange(question.replace("tháng 7", "tháng 7 năm ngoái"))).toBeNull();
     expect(reconciliationMonthRange(question.replace("tháng 7", "tháng 7 và tháng 8"))).toBeNull();
     expect(reconciliationMonthRange("Doanh thu theo từng đơn tháng 7?")).toBeNull();
+    expect(reconciliationMonthRange(question.replace("doanh thu", "doanh thu gộp"))).toBeNull();
+    expect(reconciliationMonthRange(question.replace("doanh thu", "doanh thu GMV"))).toBeNull();
   });
 
   it("compiles both sides to per-order pre-aggregates without excluding other order statuses", () => {

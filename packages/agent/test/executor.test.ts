@@ -1552,6 +1552,19 @@ describe("ValidatedQueryExecutor empty ungrouped aggregate handling", () => {
     expect(result.rows).toEqual([{ n: 0 }]);
   });
 
+  it("repairs an invented end date before executing an open-ended year query", async () => {
+    const wrong = "SELECT COUNT(*) AS n FROM public.orders WHERE purchase_date >= '2027-01-01' AND purchase_date < '2028-01-01'";
+    const correct = "SELECT COUNT(*) AS n FROM public.orders WHERE purchase_date >= '2027-01-01'";
+    const runSqls: string[] = [];
+    const executor = new ValidatedQueryExecutor({ model: new FakeChatModel([proposalFor(wrong, ["orders"]), proposalFor(correct, ["orders"])]),
+      mcp: new StubMcpCaller({ describe_table: aggDescribe, explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
+        run_query: (args) => { runSqls.push(String(args.sql)); return { columns: ["n"], rows: [{ n: 2 }], rowCount: 1, truncated: false, maskedColumns: [], durationMs: 1 }; } }) });
+    const result = await executor.run({ question: "Có bao nhiêu đơn từ năm 2027?", candidateTables: ["orders"], principal: PRINCIPAL });
+    expect(result.status).toBe("ok");
+    expect(runSqls).toHaveLength(1);
+    expect(runSqls[0]).not.toContain("2028-01-01");
+  });
+
   it("keeps programmatic initialSql COALESCE(SUM(...), 0) returning 0 as status ok without probing", async () => {
     const sql =
       "SELECT COALESCE(SUM(oi.price_vnd), 0) AS val FROM public.order_items oi JOIN public.orders o USING (order_id) WHERE o.purchase_date >= '2027-01-01'";

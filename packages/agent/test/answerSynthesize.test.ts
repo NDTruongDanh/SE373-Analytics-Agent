@@ -49,6 +49,18 @@ function baseState(overrides: Partial<AgentState> = {}): AgentState {
 }
 
 describe("synthesizeAnswer & createAnswerSynthesizer", () => {
+  it("explains the cited net revenue metric and its unit without inventing a definition for uncited data", async () => {
+    const state = baseState({ question: "doanh số ròng tháng 8/2026 là bao nhiêu?",
+      columns: ["net_revenue_vnd"], resultPreview: [{ net_revenue_vnd: 100 }],
+      semanticChunks: [{ chunkId: "metric:net_revenue" }] as AgentState["semanticChunks"],
+      sql: "-- @citations: metric:net_revenue\nSELECT SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id)" });
+    const rt = { emit: () => "", config: {} } as RootRuntime;
+    const out = await createAnswerSynthesizer({ model: null })(state, rt);
+    expect(out.answerText).toContain("đơn đã giao trừ tiền hàng của đơn hoàn trả");
+    expect(out.answerText).toContain("VND");
+    const uncited = await createAnswerSynthesizer({ model: null })({ ...state, semanticChunks: [] }, rt);
+    expect(uncited.answerText).not.toContain("đơn đã giao trừ");
+  });
   it("explains the grounded reconciliation metrics and preserves the partial-result caveat", async () => {
     const state = baseState({
       question: "Đối soát doanh thu và thanh toán theo từng đơn tháng 7?",
