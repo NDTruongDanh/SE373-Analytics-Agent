@@ -481,6 +481,40 @@ function foldAsciiLower(raw: string): string {
     .toLowerCase();
 }
 
+const TIME_GRAIN_SYNONYMS: Record<string, string> = {
+  day: "day",
+  daily: "day",
+  ngay: "day",
+  "theo ngay": "day",
+  week: "week",
+  weekly: "week",
+  tuan: "week",
+  "theo tuan": "week",
+  month: "month",
+  monthly: "month",
+  thang: "month",
+  "theo thang": "month",
+  quarter: "quarter",
+  quarterly: "quarter",
+  quy: "quarter",
+  "theo quy": "quarter",
+  year: "year",
+  yearly: "year",
+  nam: "year",
+  "theo nam": "year",
+};
+
+function timeGrainOf(raw: string): string | undefined {
+  const key = foldAsciiLower(raw.trim())
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return TIME_GRAIN_SYNONYMS[key];
+}
+
+function isRawPurchaseDate(ref: string): boolean {
+  return /^(?:orders\.|o\.)?purchase_date$/i.test(ref.trim());
+}
+
 function normalizeFieldReference(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.includes(".")) return trimmed;
@@ -662,7 +696,21 @@ export function buildGovernedQueryFromIntent(
   const timeRangeResult = normalizeIntentTimeRange(intent.timeRange);
   if (!timeRangeResult.ok) return undefined;
 
-  const dimensions = intent.dimensions.map((dim) => normalizeFieldReference(dim));
+  const grains = new Set<string>();
+  const dimensions: string[] = [];
+  for (const raw of intent.dimensions) {
+    const grain = timeGrainOf(raw);
+    if (grain) {
+      grains.add(grain);
+      continue;
+    }
+    const ref = normalizeFieldReference(raw);
+    // Grouping an aggregate by the raw timestamp yields one row per order time, never a time breakdown.
+    if (isRawPurchaseDate(ref)) return undefined;
+    dimensions.push(ref);
+  }
+  if (grains.size > 1) return undefined;
+  const grain = grains.size === 1 ? [...grains][0] : undefined;
   const filters = intent.filters.map((filter) => ({
     field: normalizeFieldReference(filter.field),
     operator: filter.operator,
@@ -685,6 +733,7 @@ export function buildGovernedQueryFromIntent(
       value: f.value,
     })),
     ...(timeRangeResult.value ? { timeRange: timeRangeResult.value } : {}),
+    ...(grain ? { grain } : {}),
   };
 
   let compiled: CompiledGovernedResult;
@@ -736,9 +785,11 @@ export class GovernedQueryCompiler {
     const selectDimensions: Array<{ sql: string; alias?: string }> = [];
     const groupByExpressions: string[] = [];
 
+    let grainExpression: string | undefined;
     if (query.grain && (requiredTables.has("orders") || !query.dimensions.some((d) => d.includes("purchase_date")))) {
       const grainNorm = query.grain.toLowerCase().replace(/['"]/g, "");
       const dateTrunc = `date_trunc('${grainNorm}', o.purchase_date)`;
+      grainExpression = dateTrunc;
       selectDimensions.push({ sql: dateTrunc, alias: grainNorm });
       groupByExpressions.push(dateTrunc);
       requiredTables.add("orders");
@@ -957,6 +1008,8 @@ export class GovernedQueryCompiler {
         (o) => `${resolveColumnReference(o.field).qualified} ${o.direction ?? "ASC"}`,
       );
       orderClause = `ORDER BY ${orderItems.join(", ")}`;
+    } else if (grainExpression) {
+      orderClause = `ORDER BY ${grainExpression} ASC`;
     } else if (metricDefs.length > 0 && groupByExpressions.length > 0) {
       orderClause = `ORDER BY ${metricDefs[0]!.alias} DESC`;
     }

@@ -464,4 +464,84 @@ describe("GovernedQueryCompiler", () => {
       expect(built?.dimensions).toEqual(["customers.region_group"]);
     });
   });
+  describe("time grain dimensions", () => {
+    const sept = "2026-09-01/2026-10-01";
+    const year = "2026-01-01/2027-01-01";
+
+    for (const [input, grain] of [
+      ["month", "month"],
+      ["tháng", "month"],
+      ["theo tháng", "month"],
+      ["day", "day"],
+      ["ngày", "day"],
+      ["quarter", "quarter"],
+      ["quý", "quarter"],
+      ["year", "year"],
+      ["week", "week"],
+    ] as const) {
+      it(`maps ${input} to the ${grain} grain`, () => {
+        const built = buildGovernedQueryFromIntent({
+          metric: "net_revenue",
+          dimensions: [input],
+          filters: [],
+          timeRange: year,
+        });
+        expect(built?.grain).toBe(grain);
+        expect(built?.dimensions).toEqual([]);
+      });
+    }
+
+    it("compiles a monthly series bucketed and ordered by month", () => {
+      const built = buildGovernedQueryFromIntent({
+        metric: "net_revenue",
+        dimensions: ["month"],
+        filters: [],
+        timeRange: year,
+      });
+      const sql = new GovernedQueryCompiler().compile(built!).sql;
+      expect(sql).toContain("date_trunc('month', o.purchase_date) AS month");
+      expect(sql).toContain("GROUP BY date_trunc('month', o.purchase_date)");
+      expect(sql).toContain("ORDER BY date_trunc('month', o.purchase_date) ASC");
+      expect(sql).not.toMatch(/GROUP BY o\.purchase_date\b/);
+    });
+
+    it("combines a grain with a categorical dimension", () => {
+      const built = buildGovernedQueryFromIntent({
+        metric: "net_revenue",
+        dimensions: ["region_group", "month"],
+        filters: [],
+        timeRange: "2026-08-01/2026-10-01",
+      });
+      expect(built?.grain).toBe("month");
+      expect(built?.dimensions).toEqual(["region_group"]);
+      const sql = new GovernedQueryCompiler().compile(built!).sql;
+      expect(sql).toContain("date_trunc('month', o.purchase_date)");
+      expect(sql).toContain("c.region_group");
+    });
+
+    it("refuses to govern a raw purchase_date dimension", () => {
+      for (const dim of ["purchase_date", "orders.purchase_date"]) {
+        expect(
+          buildGovernedQueryFromIntent({ metric: "net_revenue", dimensions: [dim], filters: [], timeRange: sept }),
+        ).toBeUndefined();
+      }
+    });
+
+    it("refuses two different grains", () => {
+      expect(
+        buildGovernedQueryFromIntent({ metric: "net_revenue", dimensions: ["month", "day"], filters: [], timeRange: year }),
+      ).toBeUndefined();
+    });
+
+    it("keeps metric-descending order without a grain", () => {
+      const built = buildGovernedQueryFromIntent({
+        metric: "net_revenue",
+        dimensions: ["region_group"],
+        filters: [],
+        timeRange: sept,
+      });
+      const sql = new GovernedQueryCompiler().compile(built!).sql;
+      expect(sql).toContain("ORDER BY net_revenue_vnd DESC");
+    });
+  });
 });
