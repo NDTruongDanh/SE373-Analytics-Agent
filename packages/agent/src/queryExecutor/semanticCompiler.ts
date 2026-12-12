@@ -435,7 +435,7 @@ function isKnownFieldReference(raw: string): boolean {
   return false;
 }
 
-function normalizeIntentTimeRange(raw: string | null): { ok: true; value?: string } | { ok: false } {
+function normalizeIntentTimeRange(raw: string | null, question?: string): { ok: true; value?: string } | { ok: false } {
   const trimmed = raw?.trim();
   if (!trimmed) return { ok: true };
   const isoMatch = ISO_DATE_RANGE_RE.exec(trimmed);
@@ -444,6 +444,25 @@ function normalizeIntentTimeRange(raw: string | null): { ok: true; value?: strin
       ok: true,
       value: `o.purchase_date >= DATE '${isoMatch[1]}' AND o.purchase_date < DATE '${isoMatch[2]}'`,
     };
+  }
+  const fold = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const period = /^(?:thang|month) (0?[1-9]|1[0-2]) (\d{4})$/.exec(fold(trimmed));
+  if (period && question) {
+    const normalizedQuestion = fold(question);
+    const mentioned = [...normalizedQuestion.matchAll(/\b(?:thang|month) (0?[1-9]|1[0-2]) (\d{4})\b/g)];
+    const year = Number(period[2]);
+    const month = Number(period[1]);
+    if (mentioned.length === 1 && Number(mentioned[0]![1]) === month &&
+        Number(mentioned[0]![2]) === year && year >= 1900 && year < 9999 &&
+        !/\b(?:top|cao nhat|thap nhat|xep hang|so sanh|so voi|tang truong|thang truoc|month over month|compare|versus|previous month|luy ke|year to date)\b/.test(normalizedQuestion) &&
+        !/\b(?:tu|from|since|den|toi|until|through)\b/.test(normalizedQuestion)) {
+      const start = `${year}-${String(month).padStart(2, "0")}-01`;
+      const endYear = month === 12 ? year + 1 : year;
+      const endMonth = month === 12 ? 1 : month + 1;
+      const end = `${endYear}-${String(endMonth).padStart(2, "0")}-01`;
+      return { ok: true, value: `o.purchase_date >= DATE '${start}' AND o.purchase_date < DATE '${end}'` };
+    }
   }
   if (SQL_TIME_PREDICATE_RE.test(trimmed)) {
     return { ok: true, value: trimmed };
@@ -454,6 +473,7 @@ function normalizeIntentTimeRange(raw: string | null): { ok: true; value?: strin
 export function buildGovernedQueryFromIntent(
   intent: GovernedIntentLike,
   candidateTables?: readonly string[],
+  question?: string,
 ): GovernedQuery | undefined {
   const rawMetrics = [
     ...(intent.metric ? [intent.metric] : []),
@@ -474,7 +494,7 @@ export function buildGovernedQueryFromIntent(
     }
   }
 
-  const timeRangeResult = normalizeIntentTimeRange(intent.timeRange);
+  const timeRangeResult = normalizeIntentTimeRange(intent.timeRange, question);
   if (!timeRangeResult.ok) return undefined;
 
   for (const dim of intent.dimensions) {

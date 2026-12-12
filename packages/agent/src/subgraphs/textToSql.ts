@@ -1914,7 +1914,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         : selectedRangeCountIntent(activeState);
       const governedQuery = initialSql
         ? undefined
-        : buildGovernedQueryFromIntent(governedIntent, governedRequiredTables);
+        : buildGovernedQueryFromIntent(governedIntent, governedRequiredTables, activeState.question);
       const tables = initialSql ? scopedTables : candidateTables;
       const includeOrders = Boolean(
         intent.timeRange &&
