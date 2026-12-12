@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  HumanMessage,
+  SystemMessage,
+  type BaseMessage,
+} from "@langchain/core/messages";
 import type { Callbacks } from "@langchain/core/callbacks/manager";
 import type { SseThoughtSummaryData } from "@shared/contracts";
 import { estimateCostUsd } from "./pricing.js";
@@ -22,11 +27,44 @@ import {
   type RetrySpanEmit,
 } from "./retry.js";
 
+export interface PromptMessages {
+  system: string;
+  user: string;
+}
+
+export type ModelPromptInput = string | PromptMessages;
+export type ModelInput = string | BaseMessage[];
+
+export function isPromptMessages(value: ModelPromptInput): value is PromptMessages {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "system" in value &&
+    "user" in value
+  );
+}
+
+export function toModelInput(input: ModelPromptInput): ModelInput {
+  return isPromptMessages(input)
+    ? [new SystemMessage(input.system), new HumanMessage(input.user)]
+    : input;
+}
+
+export function promptText(input: ModelPromptInput | ModelInput): string {
+  if (typeof input === "string") return input;
+  if (Array.isArray(input)) {
+    return input
+      .map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
+      .join("\n\n");
+  }
+  return `${input.system}\n\n${input.user}`;
+}
+
 export interface StructuredModelLike<S extends z.ZodType> {
   withStructuredOutput(
     schema: S,
     opts?: { name?: string; includeRaw?: boolean },
-  ): { invoke(input: string, config?: { callbacks?: Callbacks }): Promise<unknown> };
+  ): { invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<unknown> };
 }
 
 export interface LlmUsage {
@@ -147,10 +185,10 @@ function addUsage(target: LlmUsage, usage: LlmUsage): void {
 }
 
 async function retryWithFormatReask<T>(
-  input: string,
+  input: ModelPromptInput,
   opts: ModelRetryContextOptions & { formatReaskLimit?: number } | undefined,
   defaultNode: string,
-  invoke: (prompt: string, ctx: RetryAttemptContext) => Promise<T>,
+  invoke: (prompt: ModelPromptInput, ctx: RetryAttemptContext) => Promise<T>,
   failureInfo: () => { usage: LlmUsage; model?: string },
 ): Promise<{ value: T; attempts: number }> {
   const limit = Number.isFinite(opts?.formatReaskLimit)
@@ -160,7 +198,7 @@ async function retryWithFormatReask<T>(
   const deadlineMs = opts?.disableTimeout
     ? undefined
     : minPositiveBound(opts?.deadlineMs, opts?.budget?.deadlineMs);
-  let prompt = input;
+  let prompt: ModelPromptInput = input;
   let reasks = 0;
   let totalAttempts = 0;
 
@@ -235,8 +273,12 @@ async function retryWithFormatReask<T>(
       });
 
       reasks += 1;
+      const formatReminder =
+        "The previous response did not match the required output format. Return exactly one valid JSON object matching the supplied schema. Do not include prose or code fences.";
       prompt = failure.formatFailure
-        ? `${input}\n\nThe previous response did not match the required output format. Return exactly one valid JSON object matching the supplied schema. Do not include prose or code fences.`
+        ? isPromptMessages(input)
+          ? { system: input.system, user: `${input.user}\n\n${formatReminder}` }
+          : `${input}\n\n${formatReminder}`
         : input;
     }
   }
@@ -253,14 +295,14 @@ export function unaccountedUsage(usage: InvokeUsageResult<unknown>): LlmUsage {
 export async function invokeWithUsage<S extends z.ZodType>(
   model: StructuredModelLike<z.ZodType>,
   schema: S,
-  input: string,
+  input: ModelPromptInput,
   opts?: InvokeWithUsageOptions,
 ): Promise<InvokeUsageResult<z.infer<S>>> {
   const structOpts = opts?.name !== undefined ? { name: opts.name } : {};
   const preAccountedUsage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
   let lastFailureUsage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
   let lastFailureModel: string | undefined;
-  const invoke = async (prompt: string, ctx: RetryAttemptContext) => {
+  const invoke = async (prompt: ModelPromptInput, ctx: RetryAttemptContext) => {
     lastFailureUsage = { inputTokens: 0, outputTokens: 0 };
     lastFailureModel = undefined;
     const totalIsDeadline =
@@ -300,10 +342,10 @@ export async function invokeWithUsage<S extends z.ZodType>(
       });
       const callPromise = (
         runnable.invoke as (
-          prompt: string,
+          prompt: ModelInput,
           config?: { callbacks?: Callbacks; signal?: AbortSignal },
         ) => Promise<unknown>
-      )(prompt, invokeConfig);
+      )(toModelInput(prompt), invokeConfig);
       callPromise.catch(() => {});
       let out: unknown;
       try {
@@ -368,9 +410,9 @@ export async function invokeWithUsage<S extends z.ZodType>(
 }
 
 export interface PlainJsonModelLike {
-  invoke(input: string, config?: { callbacks?: Callbacks }): Promise<unknown>;
+  invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<unknown>;
   stream(
-    input: string,
+    input: ModelInput,
     config?: { callbacks?: Callbacks; signal?: AbortSignal; runName?: string },
   ): AsyncIterable<unknown> | Promise<AsyncIterable<unknown>>;
 }
@@ -521,7 +563,7 @@ export function resolveDefaultStreamIdleMs(
 export async function invokeJsonWithUsage<S extends z.ZodType>(
   model: PlainJsonModelLike,
   schema: S,
-  input: string,
+  input: ModelPromptInput,
   opts?: JsonStreamOptions,
 ): Promise<InvokeUsageResult<z.infer<S>>> {
   const requestedIdleMs = opts?.idleMs ?? resolveDefaultStreamIdleMs();
@@ -530,7 +572,7 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
   let lastFailureUsage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
   let lastFailureModel: string | undefined;
   let callSeq = 0;
-  const invoke = async (prompt: string, ctx: RetryAttemptContext) => {
+  const invoke = async (prompt: ModelPromptInput, ctx: RetryAttemptContext) => {
     callSeq += 1;
     opts?.onAttemptStart?.(callSeq);
     lastFailureUsage = { inputTokens: 0, outputTokens: 0 };
@@ -581,8 +623,9 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
       modelId: string | undefined;
       firstTokenMs: number | undefined;
     }> => {
+      const modelInput = toModelInput(prompt);
       if (typeof model.stream !== "function") {
-        const message = await model.invoke(prompt, {
+        const message = await model.invoke(modelInput, {
           callbacks: opts?.callbacks,
         });
         const chunkThought = extractChunkThought(message);
@@ -605,7 +648,7 @@ export async function invokeJsonWithUsage<S extends z.ZodType>(
       let usage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
       let modelId: string | undefined;
       let firstTokenMs: number | undefined;
-      const stream = await model.stream(prompt, {
+      const stream = await model.stream(modelInput, {
         callbacks: opts?.callbacks,
         signal: attempt.controller.signal,
         runName: opts?.name,

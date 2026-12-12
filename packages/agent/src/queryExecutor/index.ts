@@ -35,6 +35,7 @@ export {
 } from "./costPolicy.js";
 export {
   buildSqlProposalPrompt,
+  buildSqlProposalPromptMessages,
   MAX_COLUMN_DESC_CHARS,
   MAX_COLUMNS_PER_TABLE,
   MAX_REFERENCE_CHARS,

@@ -23,14 +23,16 @@ import {
   type BudgetState,
   type BudgetTripReason,
 } from "./budgets.js";
-import { buildSqlProposalPrompt, type DescribedTable, type SqlPromptInput } from "./prompt.js";
+import { buildSqlProposalPromptMessages, type DescribedTable, type SqlPromptInput } from "./prompt.js";
 import {
   estimateCostUsd,
   extractFencedSqlProposal,
   invokeJsonWithUsage,
   invokeWithUsage,
+  promptText,
   unaccountedUsage,
   type LlmUsage,
+  type ModelInput,
 } from "../telemetry/usage.js";
 import {
   isRateLimitFailure,
@@ -65,6 +67,7 @@ import {
   isGovernedQuery,
   type GovernedQuery,
 } from "./semanticCompiler.js";
+import { loadSkill } from "../skills/loader.js";
 
 export { MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
 
@@ -89,16 +92,16 @@ export const SqlProposalSchema = z
 export type SqlProposal = z.infer<typeof SqlProposalSchema>;
 
 export interface ChatModelLike {
-  invoke(input: string, config?: { callbacks?: Callbacks }): Promise<unknown>;
+  invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<unknown>;
   stream(
-    input: string,
+    input: ModelInput,
     config?: { callbacks?: Callbacks; signal?: AbortSignal; runName?: string },
   ): AsyncIterable<unknown> | Promise<AsyncIterable<unknown>>;
   withStructuredOutput(
     schema: typeof SqlProposalSchema,
     opts?: { name?: string; includeRaw?: boolean },
   ): {
-    invoke(input: string, config?: { callbacks?: Callbacks }): Promise<SqlProposal>;
+    invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<SqlProposal>;
   };
 }
 
@@ -152,6 +155,7 @@ export interface ExecutorRunInput {
   catalogTables?: readonly { name: string; schema: string }[];
   /** Trusted semantic-layer snippets (metric definitions, join rules, enum anchors); never row data. */
   references?: string[];
+  skillContracts?: readonly string[];
   principal: ExecutorPrincipal;
   /** LangSmith callbacks from the enclosing run; omitted in untraced unit/eval runs. */
   callbacks?: Callbacks;
@@ -236,6 +240,7 @@ export interface ExecutorDeps {
   model: ChatModelLike;
   mcp: McpToolCaller;
   emitSpan?: SpanSink;
+  loadSkill?: typeof loadSkill;
   maxAttempts?: number;
   costPolicy?: QueryCostPolicy;
   onThoughtSummary?: (data: SseThoughtSummaryData) => void;
@@ -641,10 +646,26 @@ function diagnosticMismatch(
   return undefined;
 }
 
+function needsPiiSafeSkill(
+  described: readonly DescribedTable[],
+  question: string,
+  repairFeedback: string | null,
+): boolean {
+  if (described.some((t) => t.columns.some((c) => c.sensitive))) return true;
+  if (described.some((t) => /^(?:customers|employees)$/i.test(t.table))) return true;
+  if (repairFeedback && /\b(?:SENSITIVE_COLUMN_DENIED|SCOPE_DENIED)\b/.test(repairFeedback)) {
+    return true;
+  }
+  return /\b(?:pii|customer|customers|employee|employees|staff|salary|salaries|pay|payroll|phone|email|address|contact)\b|khách hàng|nhân viên|lương|số điện thoại|điện thoại|địa chỉ|liên hệ/i.test(
+    question,
+  );
+}
+
 export class ValidatedQueryExecutor {
   private readonly model: ChatModelLike;
   private readonly mcp: McpToolCaller;
   private readonly emitSpan: SpanSink;
+  private readonly loadSkillFn: typeof loadSkill;
   private readonly maxAttempts: number;
   private readonly costPolicy: QueryCostPolicy | undefined;
   private readonly defaultOnThoughtSummary: ((data: SseThoughtSummaryData) => void) | undefined;
@@ -653,6 +674,7 @@ export class ValidatedQueryExecutor {
     this.model = deps.model;
     this.mcp = deps.mcp;
     this.emitSpan = deps.emitSpan ?? noopSpanSink;
+    this.loadSkillFn = deps.loadSkill ?? loadSkill;
     this.maxAttempts = deps.maxAttempts ?? MAX_ATTEMPTS;
     this.costPolicy = deps.costPolicy;
     this.defaultOnThoughtSummary = deps.onThoughtSummary;
@@ -864,6 +886,8 @@ export class ValidatedQueryExecutor {
     const compiler = new GovernedQueryCompiler();
     let isGoverned = false;
     const caveats: string[] = [];
+    let resolvedSkillContracts: string[] | null = null;
+    let piiSkillLoaded = false;
 
     if (input.governedQuery && isGovernedQuery(input.governedQuery, catalog)) {
       try {
@@ -891,17 +915,45 @@ export class ValidatedQueryExecutor {
       } else {
         const check = checkBudget(budget);
         if (check.tripped) return budgetTrip(check.reason, attempt);
+        const emitSkillSpan = (event: {
+          node: string;
+          type: string;
+          durationMs: number;
+          payload?: unknown;
+        }) =>
+          this.span({
+            node: event.node,
+            type: event.type,
+            attempt,
+            durationMs: event.durationMs,
+            payload: event.payload,
+          });
+        if (resolvedSkillContracts === null) {
+          resolvedSkillContracts =
+            input.skillContracts !== undefined
+              ? [...input.skillContracts]
+              : [this.loadSkillFn("text-to-sql", { emit: emitSkillSpan }).contract];
+        }
+        if (!piiSkillLoaded && needsPiiSafeSkill(described, input.question, repairFeedback)) {
+          piiSkillLoaded = true;
+          if (!resolvedSkillContracts.some((c) => /^#\s*pii-safe-query\b/m.test(c))) {
+            resolvedSkillContracts.push(
+              this.loadSkillFn("pii-safe-query", { emit: emitSkillSpan }).contract,
+            );
+          }
+        }
         const proposalStarted = Date.now();
         let proposal: SqlProposal;
         let usage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
         let usageModel: string | undefined;
-        const prompt = buildSqlProposalPrompt({
+        const prompt = buildSqlProposalPromptMessages({
           question: input.question,
           timeRange: input.timeRange,
           analysisContext: input.analysisContext,
           recentTurns: input.recentTurns,
           described,
           references: input.references,
+          skillContracts: resolvedSkillContracts,
           repair:
             repairFeedback === null
               ? null
@@ -991,7 +1043,7 @@ export class ValidatedQueryExecutor {
           budget,
           realTokens > 0
             ? realTokens
-            : estimateTokens(prompt, JSON.stringify(proposal)),
+            : estimateTokens(promptText(prompt), JSON.stringify(proposal)),
         );
         const proposalDurationMs = Date.now() - proposalStarted;
         const { estimatedCostUsd, pricingKnown } = estimateCostUsd(

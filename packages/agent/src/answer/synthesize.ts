@@ -11,7 +11,12 @@ import {
   type BudgetState,
   type BudgetTripReason,
 } from "../queryExecutor/budgets.js";
-import { invokeJsonWithUsage, unaccountedUsage, type PlainJsonModelLike } from "../telemetry/usage.js";
+import {
+  invokeJsonWithUsage,
+  promptText,
+  unaccountedUsage,
+  type PlainJsonModelLike,
+} from "../telemetry/usage.js";
 import { finalizeTurnMemory } from "../multiTurn.js";
 import { emitAnswerChunks, IncrementalClaimsExtractor } from "./stream.js";
 import {
@@ -24,8 +29,8 @@ import {
 import {
   AnswerClaimSchema,
   AnswerDraftSchema,
-  buildAnswerPrompt,
-  buildAnswerRepairPrompt,
+  buildAnswerPromptMessages,
+  buildAnswerRepairPromptMessages,
   prepareAnswerRows,
   verifyAnswerDraftDetailed,
   verifySingleAnswerClaim,
@@ -288,7 +293,7 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
             update = budgetTripUpdate(state, budget, pre.reason, startCalls, startTokens);
             mode = "budget_trip";
           } else {
-            const prompt = buildAnswerPrompt(state, prepared);
+            const prompt = buildAnswerPromptMessages(state, prepared);
             const claimsExtractor = new IncrementalClaimsExtractor();
             let claimStreamAborted = false;
             try {
@@ -343,7 +348,7 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
               });
               const usage = unaccountedUsage(out);
               const tokens = usage.inputTokens + usage.outputTokens;
-              recordLlmCall(budget, tokens > 0 ? tokens : estimateTokens(prompt, JSON.stringify(out.parsed)));
+              recordLlmCall(budget, tokens > 0 ? tokens : estimateTokens(promptText(prompt), JSON.stringify(out.parsed)));
 
               let activeDraft = out.parsed;
               let evaluation = verifyAnswerDraftDetailed(activeDraft, state, prepared);
@@ -355,7 +360,7 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
                 !checkBudget(budget).tripped &&
                 Date.now() < budget.deadlineMs
               ) {
-                const repairPrompt = buildAnswerRepairPrompt(prompt, evaluation.failures);
+                const repairPrompt = buildAnswerRepairPromptMessages(prompt, evaluation.failures);
                 try {
                   const repairedOut = await invokeJsonWithUsage(model, AnswerDraftSchema, repairPrompt, {
                     budget,
@@ -377,7 +382,7 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
                     budget,
                     repairTokens > 0
                       ? repairTokens
-                      : estimateTokens(repairPrompt, JSON.stringify(repairedOut.parsed)),
+                      : estimateTokens(promptText(repairPrompt), JSON.stringify(repairedOut.parsed)),
                   );
                   totalInputTokens += repairedOut.inputTokens;
                   totalOutputTokens += repairedOut.outputTokens;

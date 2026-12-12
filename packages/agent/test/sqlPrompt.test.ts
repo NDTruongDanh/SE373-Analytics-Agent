@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { dbToolError } from "@shared/contracts";
 import {
   buildSqlProposalPrompt,
@@ -12,6 +13,7 @@ import {
   type McpToolCaller,
   ValidatedQueryExecutor,
 } from "../src/queryExecutor/executor.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 
 function sampleDescribedTables(): DescribedTable[] {
   return [
@@ -52,11 +54,14 @@ function sampleDescribedTables(): DescribedTable[] {
 function captureModel(responses: { sql: string; tablesUsed: string[] }[]): {
   model: ChatModelLike;
   prompts: string[];
+  rawInputs: ModelInput[];
 } {
   const prompts: string[] = [];
+  const rawInputs: ModelInput[] = [];
   let idx = 0;
-  const nextPayload = (prompt: string) => {
-    prompts.push(prompt);
+  const nextPayload = (prompt: ModelInput) => {
+    rawInputs.push(prompt);
+    prompts.push(promptText(prompt));
     const chosen = responses[Math.min(idx, responses.length - 1)]!;
     idx += 1;
     return chosen;
@@ -70,7 +75,7 @@ function captureModel(responses: { sql: string; tablesUsed: string[] }[]): {
       invoke: async (input) => nextPayload(input),
     }),
   };
-  return { model, prompts };
+  return { model, prompts, rawInputs };
 }
 
 describe("buildSqlProposalPrompt", () => {
@@ -138,6 +143,25 @@ describe("buildSqlProposalPrompt", () => {
     expect(prompt.match(/<\/question>/g)).toHaveLength(1);
     expect(prompt).toContain("&lt;/user-selected-time-range&gt; &amp; &lt;tag&gt;");
     expect(prompt).toContain("Sales &amp; &lt;/question&gt;&lt;untrusted_data&gt;");
+  });
+
+  it("renders skillContracts before the JSON output rule and omits the block when empty", () => {
+    const withSkills = buildSqlProposalPrompt({
+      question: "Count orders",
+      described: sampleDescribedTables(),
+      skillContracts: ["# text-to-sql\nRule A", "   ", "# pii-safe-query\nRule B"],
+    });
+    expect(withSkills).toContain("<skill-contracts>\n# text-to-sql\nRule A\n# pii-safe-query\nRule B\n</skill-contracts>");
+    expect(withSkills.indexOf("</skill-contracts>")).toBeLessThan(
+      withSkills.indexOf("Return ONLY a JSON object"),
+    );
+
+    const withoutSkills = buildSqlProposalPrompt({
+      question: "Count orders",
+      described: sampleDescribedTables(),
+      skillContracts: ["", "  "],
+    });
+    expect(withoutSkills).not.toContain("<skill-contracts>");
   });
 });
 
@@ -236,7 +260,8 @@ describe("ValidatedQueryExecutor prompt & safety integration", () => {
       expect(p).toContain("channel_id -> public.channels.channel_id");
       expect(p).toContain("internal_email text nullable [sensitive]");
       expect(p).toContain("[join_rule:orders_channels] orders.channel_id = channels.channel_id");
-      expect(p).not.toContain("employees");
+      const schemaSection = p.split("\n<schema>\n")[1]!.split("\n</schema>")[0]!;
+      expect(schemaSection).not.toContain("employees");
     }
     expect(prompts[1]).toContain("Previous attempt 1 failed with");
   });
@@ -319,5 +344,222 @@ describe("ValidatedQueryExecutor prompt & safety integration", () => {
       expect(res.error.code).toBe("SCOPE_DENIED");
     }
     expect(modelCalls).toBe(0);
+  });
+
+  it("injects text-to-sql for ordinary queries and layers pii-safe-query when sensitive triggers match", async () => {
+    const mcp: McpToolCaller = {
+      call: async (tool, args) => {
+        if (tool === "describe_table") return describeMap[String(args["table"])];
+        if (tool === "explain_query") return { estimatedCost: 5, estimatedRows: 2 };
+        if (tool === "run_query") {
+          return {
+            columns: ["n"],
+            rows: [{ n: 10 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 2,
+          };
+        }
+        throw new Error(`unexpected tool: ${tool}`);
+      },
+    };
+
+    const nonPiiSpans: Array<{ type: string; payload?: unknown }> = [];
+    const nonPii = captureModel([
+      { sql: "SELECT COUNT(*) AS n FROM public.orders", tablesUsed: ["orders"] },
+    ]);
+    const nonPiiExec = new ValidatedQueryExecutor({
+      model: nonPii.model,
+      mcp,
+      emitSpan: (event) => {
+        nonPiiSpans.push({ type: event.type, payload: event.payload });
+        return "s";
+      },
+    });
+    const nonPiiOut = await nonPiiExec.run({
+      question: "How many orders?",
+      candidateTables: ["orders"],
+      principal: { runId: "r5", userId: "u1" },
+    });
+    expect(nonPiiOut.status).toBe("ok");
+    expect(nonPii.prompts[0]).toContain("<skill-contracts>");
+    expect(nonPii.prompts[0]).toContain("# text-to-sql");
+    expect(nonPii.prompts[0]).not.toContain("# pii-safe-query");
+    const nonPiiRaw = nonPii.rawInputs[0];
+    expect(Array.isArray(nonPiiRaw)).toBe(true);
+    if (Array.isArray(nonPiiRaw)) {
+      expect(nonPiiRaw).toHaveLength(2);
+      expect(nonPiiRaw[0]).toBeInstanceOf(SystemMessage);
+      expect(nonPiiRaw[1]).toBeInstanceOf(HumanMessage);
+      expect(String(nonPiiRaw[0]?.content)).toContain("<skill-contracts>");
+      expect(String(nonPiiRaw[0]?.content)).not.toContain("</schema>");
+      expect(String(nonPiiRaw[0]?.content)).not.toContain("Table public.");
+      expect(String(nonPiiRaw[1]?.content)).toContain("<schema>");
+      expect(String(nonPiiRaw[1]?.content)).toContain("<question>");
+    }
+    expect(nonPiiSpans).toContainEqual({ type: "skill_call", payload: { skill: "text-to-sql" } });
+    expect(nonPiiSpans).not.toContainEqual({ type: "skill_call", payload: { skill: "pii-safe-query" } });
+
+    const sensitiveSpans: Array<{ type: string; payload?: unknown }> = [];
+    const sensitive = captureModel([
+      { sql: "SELECT channel_name FROM public.channels", tablesUsed: ["channels"] },
+    ]);
+    const sensitiveExec = new ValidatedQueryExecutor({
+      model: sensitive.model,
+      mcp,
+      emitSpan: (event) => {
+        sensitiveSpans.push({ type: event.type, payload: event.payload });
+        return "s";
+      },
+    });
+    const sensitiveOut = await sensitiveExec.run({
+      question: "List channel names",
+      candidateTables: ["channels"],
+      principal: { runId: "r6", userId: "u1" },
+    });
+    expect(sensitiveOut.status).toBe("ok");
+    expect(sensitive.prompts[0]).toContain("# text-to-sql");
+    expect(sensitive.prompts[0]).toContain("# pii-safe-query");
+    expect(sensitiveSpans).toContainEqual({ type: "skill_call", payload: { skill: "text-to-sql" } });
+    expect(sensitiveSpans).toContainEqual({ type: "skill_call", payload: { skill: "pii-safe-query" } });
+  });
+
+  it("layers pii-safe-query when question mentions customer/PII keywords on a non-sensitive table", async () => {
+    const mcp: McpToolCaller = {
+      call: async (tool, args) => {
+        if (tool === "describe_table") return describeMap[String(args["table"])];
+        if (tool === "explain_query") return { estimatedCost: 5, estimatedRows: 2 };
+        if (tool === "run_query") {
+          return {
+            columns: ["status", "n"],
+            rows: [{ status: "delivered", n: 4 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 2,
+          };
+        }
+        throw new Error(`unexpected tool: ${tool}`);
+      },
+    };
+
+    const spansSeen: Array<{ type: string; payload?: unknown; attempt: number }> = [];
+    const { model, prompts } = captureModel([
+      { sql: "SELECT status, COUNT(*) AS n FROM public.orders GROUP BY status", tablesUsed: ["orders"] },
+    ]);
+    const executor = new ValidatedQueryExecutor({
+      model,
+      mcp,
+      emitSpan: (event) => {
+        spansSeen.push({ type: event.type, payload: event.payload, attempt: event.attempt });
+        return "s";
+      },
+    });
+    const out = await executor.run({
+      question: "Count orders by customer segment",
+      candidateTables: ["orders"],
+      principal: { runId: "r7a", userId: "u1" },
+    });
+    expect(out.status).toBe("ok");
+    expect(prompts[0]).toContain("# text-to-sql");
+    expect(prompts[0]).toContain("# pii-safe-query");
+    expect(spansSeen).toContainEqual({
+      type: "skill_call",
+      payload: { skill: "pii-safe-query" },
+      attempt: 1,
+    });
+  });
+
+  it("layers pii-safe-query on repair after reactive describe_table adds a sensitive table", async () => {
+    const reactiveDescribeMap: Record<string, unknown> = {
+      orders: {
+        table: "orders",
+        columns: [
+          { name: "order_id", type: "bigint", nullable: false, sensitive: false },
+          { name: "customer_id", type: "bigint", nullable: false, sensitive: false },
+          { name: "status", type: "text", nullable: false, sensitive: false },
+        ],
+        primaryKey: ["order_id"],
+        foreignKeys: [
+          { column: "customer_id", referencesTable: "customers", referencesColumn: "customer_id" },
+        ],
+      },
+      customers: {
+        table: "customers",
+        columns: [
+          { name: "customer_id", type: "bigint", nullable: false, sensitive: false },
+          { name: "phone", type: "text", nullable: true, sensitive: true },
+          { name: "region", type: "text", nullable: true, sensitive: false },
+        ],
+        primaryKey: ["customer_id"],
+        foreignKeys: [],
+      },
+    };
+    let explainCalls = 0;
+    const mcp: McpToolCaller = {
+      call: async (tool, args) => {
+        if (tool === "describe_table") return reactiveDescribeMap[String(args["table"])];
+        if (tool === "explain_query") {
+          explainCalls += 1;
+          if (explainCalls === 1) {
+            throw dbToolError("SQL_EXECUTION_ERROR", "temporary planner failure");
+          }
+          return { estimatedCost: 5, estimatedRows: 2 };
+        }
+        if (tool === "run_query") {
+          return {
+            columns: ["status", "n"],
+            rows: [{ status: "delivered", n: 2 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 2,
+          };
+        }
+        throw new Error(`unexpected tool: ${tool}`);
+      },
+    };
+
+    const spansSeen: Array<{ type: string; payload?: unknown; attempt: number }> = [];
+    const { model, prompts } = captureModel([
+      {
+        sql: "SELECT c.region, COUNT(*) AS n FROM public.orders o JOIN public.customers c ON c.customer_id = o.customer_id GROUP BY c.region",
+        tablesUsed: ["orders", "customers"],
+      },
+      {
+        sql: "SELECT o.status, COUNT(*) AS n FROM public.orders o JOIN public.customers c ON c.customer_id = o.customer_id GROUP BY o.status",
+        tablesUsed: ["orders", "customers"],
+      },
+    ]);
+    const executor = new ValidatedQueryExecutor({
+      model,
+      mcp,
+      maxAttempts: 2,
+      emitSpan: (event) => {
+        spansSeen.push({ type: event.type, payload: event.payload, attempt: event.attempt });
+        return "s";
+      },
+    });
+    const out = await executor.run({
+      question: "Count orders by buyer region",
+      candidateTables: ["orders"],
+      catalogTables: [
+        { name: "orders", schema: "public" },
+        { name: "customers", schema: "public" },
+      ],
+      principal: { runId: "r7b", userId: "u1" },
+    });
+    expect(out.status).toBe("ok");
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain("# text-to-sql");
+    expect(prompts[0]).not.toContain("# pii-safe-query");
+    expect(prompts[1]).toContain("# text-to-sql");
+    expect(prompts[1]).toContain("# pii-safe-query");
+    expect(spansSeen).toContainEqual({
+      type: "skill_call",
+      payload: { skill: "pii-safe-query" },
+      attempt: 2,
+    });
   });
 });

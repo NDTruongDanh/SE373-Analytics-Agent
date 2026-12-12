@@ -14,6 +14,7 @@ import {
 } from "../src/queryExecutor/executor.js";
 import { createBudgetState } from "../src/queryExecutor/budgets.js";
 import { escapedIlikePattern, isHighCardinalityDiagnosticColumn } from "../src/queryExecutor/diagnosticCardinality.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 
 const PRINCIPAL = {
   runId: "run-repair-1",
@@ -39,25 +40,25 @@ class RepairFakeModel implements ChatModelLike {
     this.inner = new FakeListChatModel({ responses });
   }
 
-  invoke(input: string, config?: { callbacks?: Callbacks }): Promise<unknown> {
+  invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<unknown> {
     return this.inner.invoke(input, config);
   }
 
   stream(
-    input: string,
+    input: ModelInput,
     config?: { callbacks?: Callbacks; signal?: AbortSignal; runName?: string },
   ): AsyncIterable<unknown> {
-    this.inputs.push(input);
+    this.inputs.push(promptText(input));
     return this.inner.stream(input, config);
   }
 
   withStructuredOutput(
     schema: typeof SqlProposalSchema,
-  ): { invoke(input: string): Promise<SqlProposal> } {
+  ): { invoke(input: ModelInput): Promise<SqlProposal> } {
     const runnable = this.inner.withStructuredOutput(schema);
     return {
-      invoke: async (input: string) => {
-        this.inputs.push(input);
+      invoke: async (input: ModelInput) => {
+        this.inputs.push(promptText(input));
         return SqlProposalSchema.parse(await runnable.invoke(input));
       },
     };

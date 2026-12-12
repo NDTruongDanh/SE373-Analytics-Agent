@@ -9,6 +9,7 @@ import {
 } from "../../../evals/uc03/grader.js";
 import type { VizModelLike } from "../src/subgraphs/uc03/synthesize.js";
 import type { Uc03VizSpec } from "../src/subgraphs/uc03/viz.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -72,7 +73,7 @@ function jsonModelFromPrompt(
 
   return {
     withStructuredOutput: () => ({
-      invoke: async (prompt: string) => buildDraft(prompt),
+      invoke: async (prompt: ModelInput) => buildDraft(promptText(prompt)),
     }),
   };
 }

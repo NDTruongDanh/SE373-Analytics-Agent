@@ -11,6 +11,7 @@ import {
 } from "../src/multiTurn.js";
 import type { AgentState } from "../src/state.js";
 import { buildIntentPrompt } from "../src/subgraphs/tableResolver.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 
 const prior: AnalysisState = {
   metric: "net_revenue",
@@ -144,8 +145,8 @@ describe("multi-turn intent and checkpoint memory", () => {
         requestedMetrics: ["new_customers"], schemaEntities: ["customers"] }),
     ];
     let call = 0;
-    const intentModel = { withStructuredOutput: () => ({ invoke: async (prompt: string) => {
-      prompts.push(prompt);
+    const intentModel = { withStructuredOutput: () => ({ invoke: async (prompt: ModelInput) => {
+      prompts.push(promptText(prompt));
       return proposals[Math.min(call++, proposals.length - 1)];
     } }) };
     const chunks = [

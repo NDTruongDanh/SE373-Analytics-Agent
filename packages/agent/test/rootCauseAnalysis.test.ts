@@ -43,6 +43,7 @@ import { createChatModel } from "../src/models/factory.js";
 import { buildRootGraph } from "../src/graph.js";
 import { pauseForApproval, resumeDecision, makeThreadId } from "../src/hitl.js";
 import { AgentStateSchema, type AgentState, type RootRuntime } from "../src/state.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 import type { AnalysisPlan, PlanStep } from "@shared/contracts";
 
 describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
@@ -127,10 +128,12 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
 
   it("injects skill contract into intentModel prompt and uses structured output", async () => {
     let capturedPrompt = "";
+    let capturedInput: ModelInput = "";
     const fakeIntentModel = {
       withStructuredOutput: () => ({
-        invoke: async (prompt: string) => {
-          capturedPrompt = prompt;
+        invoke: async (prompt: ModelInput) => {
+          capturedInput = prompt;
+          capturedPrompt = promptText(prompt);
           return {
             metricName: "net_revenue",
             metricType: "additive" as const,
@@ -160,6 +163,13 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     await runtime.entry(mockState, mockRt as never);
     expect(capturedPrompt).toContain("Skill contract:");
     expect(capturedPrompt).toContain("root-cause-analysis");
+    expect(Array.isArray(capturedInput)).toBe(true);
+    if (Array.isArray(capturedInput)) {
+      expect(capturedInput.map((m) => m.type)).toEqual(["system", "human"]);
+      expect(String(capturedInput[0]?.content)).toContain("Skill contract:");
+      expect(String(capturedInput[0]?.content)).not.toContain(mockState.question);
+      expect(String(capturedInput[1]?.content)).toBe(`Question: ${mockState.question}`);
+    }
   });
 
   it("emits intent_model_error and rethrows when injected intentModel fails", async () => {

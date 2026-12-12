@@ -6,6 +6,7 @@
 // Canary literals below are invented for this proof (never seed data) so the
 // DB-07 seed-hiding scan stays green.
 import { describe, expect, it } from "vitest";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { FakeListChatModel } from "@langchain/core/utils/testing";
 import { dbToolError } from "@shared/contracts";
 import { SqlProposalSchema } from "../src/queryExecutor/executor.js";
@@ -29,6 +30,7 @@ import {
   invokeWithUsage,
   modelFromMessage,
   resolveDefaultStreamIdleMs,
+  type ModelInput,
   type PlainJsonModelLike,
   unaccountedUsage,
   usageFromMessage,
@@ -960,5 +962,66 @@ describe("executor real-token llm_call plus masking run_query span", () => {
     expect(llmPayload["estimatedCostUsd"]).toBe(0);
     // Estimate fallback still charges the budget instead of zeroing it.
     expect(budget.tokensUsed).toBeGreaterThan(0);
+  });
+
+  it("sends [SystemMessage, HumanMessage] for PromptMessages and preserves system on format re-ask", async () => {
+    const seenJson: ModelInput[] = [];
+    let jsonCalls = 0;
+    const jsonModel = {
+      invoke: async () => ({ content: "{}" }),
+      stream: async function* (input: ModelInput) {
+        seenJson.push(input);
+        jsonCalls += 1;
+        if (jsonCalls === 1) {
+          yield { content: "not json" };
+          return;
+        }
+        yield { content: JSON.stringify({ sql: "SELECT 1", tablesUsed: ["orders"] }) };
+      },
+    };
+    const jsonOut = await invokeJsonWithUsage(
+      jsonModel,
+      SqlProposalSchema,
+      { system: "SYS_RULES", user: "USER_QUESTION" },
+    );
+    expect(jsonOut.parsed.sql).toBe("SELECT 1");
+    expect(seenJson).toHaveLength(2);
+    for (const call of seenJson) {
+      expect(Array.isArray(call)).toBe(true);
+      if (Array.isArray(call)) {
+        expect(call).toHaveLength(2);
+        expect(call[0]).toBeInstanceOf(SystemMessage);
+        expect(call[1]).toBeInstanceOf(HumanMessage);
+        expect(call[0]?.content).toBe("SYS_RULES");
+      }
+    }
+    if (Array.isArray(seenJson[0]) && Array.isArray(seenJson[1])) {
+      expect(seenJson[0][1]?.content).toBe("USER_QUESTION");
+      expect(String(seenJson[1][1]?.content)).toContain("USER_QUESTION");
+      expect(String(seenJson[1][1]?.content)).toContain("did not match the required output format");
+    }
+
+    const seenStruct: ModelInput[] = [];
+    const structModel = {
+      withStructuredOutput: () => ({
+        invoke: async (input: ModelInput) => {
+          seenStruct.push(input);
+          return { sql: "SELECT 1", tablesUsed: [] };
+        },
+      }),
+    };
+    const structOut = await invokeWithUsage(
+      structModel,
+      SqlProposalSchema,
+      { system: "STRUCT_SYS", user: "STRUCT_USER" },
+    );
+    expect(structOut.parsed.sql).toBe("SELECT 1");
+    expect(seenStruct).toHaveLength(1);
+    if (Array.isArray(seenStruct[0])) {
+      expect(seenStruct[0][0]).toBeInstanceOf(SystemMessage);
+      expect(seenStruct[0][1]).toBeInstanceOf(HumanMessage);
+      expect(seenStruct[0][0]?.content).toBe("STRUCT_SYS");
+      expect(seenStruct[0][1]?.content).toBe("STRUCT_USER");
+    }
   });
 });
