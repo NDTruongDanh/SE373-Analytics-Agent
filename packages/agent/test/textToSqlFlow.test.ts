@@ -268,7 +268,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
       textToSql: {
         listTables: async () => [...BASE_CATALOG, { name: "customers", schema: "public", description: "Customers" }, { name: "regions", schema: "public", description: "Regions" }],
         semanticSearch: async () => chunks,
-        intentModel: makeIntentModel({ metric: "doanh thu thuần", dimensions: ["regions.province"], filters: [], timeRange: "Q4 2025", requestedMetrics: ["doanh thu thuần"], schemaEntities: ["orders", "order_items", "customers", "regions"], queryMode: "standard_query" }).model,
+        intentModel: makeIntentModel({ metric: "doanh thu thuần", dimensions: ["regions.province"], filters: [{ field: "order_date", operator: "quarter", value: "Q4 2025" }], timeRange: "Q4 2025", requestedMetrics: ["doanh thu thuần"], schemaEntities: ["orders", "order_items", "customers", "regions"], queryMode: "standard_query" }).model,
         executor: { run },
       },
     });

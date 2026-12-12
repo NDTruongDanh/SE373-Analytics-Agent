@@ -34,3 +34,22 @@ export function isCompiledQuarterlyTopProvince(question: string, sql: string | n
     .replace(/\s+/g, " ").trim().toLowerCase();
   return normalize(compiled.sql) === normalize(sql);
 }
+
+export function hasOnlyMatchingTopQuarterFilters(
+  question: string,
+  filters: ReadonlyArray<{ field: string; operator: string; value: unknown }>,
+): boolean {
+  if (filters.length === 0) return true;
+  if (!compileQuarterlyTopProvince(question)) return false;
+  const fold = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const period = /\bquy ([1-4]) (?:nam )?(\d{4})$/.exec(fold(question));
+  if (!period) return false;
+  return filters.every((filter) => {
+    if (!/^(?:orders\.)?(?:order_date|purchase_date)$/i.test(filter.field) ||
+        filter.operator.toLowerCase() !== "quarter" || typeof filter.value !== "string") return false;
+    const value = fold(filter.value);
+    return value === `q${period[1]} ${period[2]}` ||
+      value === `quy ${period[1]} ${period[2]}` || value === `quarter ${period[1]} ${period[2]}`;
+  });
+}

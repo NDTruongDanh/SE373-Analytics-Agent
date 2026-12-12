@@ -40,7 +40,7 @@ import {
 import { buildGovernedQueryFromIntent } from "../queryExecutor/index.js";
 import { normalizeMetricName } from "../queryExecutor/semanticCompiler.js";
 import { compileQuarterlyCategoryMom } from "../queryExecutor/quarterlyCategoryMom.js";
-import { compileQuarterlyTopProvince } from "../queryExecutor/quarterlyTopProvince.js";
+import { compileQuarterlyTopProvince, hasOnlyMatchingTopQuarterFilters } from "../queryExecutor/quarterlyTopProvince.js";
 import { setTransientQueryBuffer } from "../queryExecutor/transientBuffer.js";
 import {
   callMcpTool,
@@ -1958,7 +1958,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     const momQuery = momCandidate && momCandidate.tables.every((name) => publicTables.some((table) => table.name === name))
       ? momCandidate : undefined;
     const topCandidate = (!activeState.analysisState || activeState.analysisTopicChanged) &&
-      activeState.intent.filters.length === 0 && requestedMetrics.length > 0 &&
+      hasOnlyMatchingTopQuarterFilters(activeState.question, activeState.intent.filters) && requestedMetrics.length > 0 &&
       requestedMetrics.every((metric) => normalizeMetricName(metric) === "net_revenue") &&
       activeState.intent.dimensions.length === 1 && /(?:province|tinh)/i.test(activeState.intent.dimensions[0]!) &&
       retrievedIds.has("metric:net_revenue") && retrievedIds.has("join_rule:orders_customers_regions")

@@ -9,7 +9,7 @@ import {
 } from "../src/queryExecutor/semanticCompiler.js";
 import { localQuerySafetyGate } from "../src/queryExecutor/safetyGate.js";
 import { compileQuarterlyCategoryMom } from "../src/queryExecutor/quarterlyCategoryMom.js";
-import { compileQuarterlyTopProvince } from "../src/queryExecutor/quarterlyTopProvince.js";
+import { compileQuarterlyTopProvince, hasOnlyMatchingTopQuarterFilters } from "../src/queryExecutor/quarterlyTopProvince.js";
 
 const testCatalog: SchemaCatalog = {
   tables: [
@@ -232,6 +232,10 @@ describe("GovernedQueryCompiler", () => {
     expect(query!.sql).toContain("DATE '2024-12-01'");
     expect(query!.sql).toContain("DATE '2025-04-01'");
     expect(query!.sql).toContain("LIMIT 4");
+    const question = "Top 4 tỉnh có doanh thu thuần cao nhất quý 4/2025?";
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "order_date", operator: "quarter", value: "Q4 2025" }])).toBe(true);
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "order_date", operator: "quarter", value: "Q3 2025" }])).toBe(false);
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "status", operator: "=", value: "delivered" }])).toBe(false);
     expect(query!.sql).toContain("NULLIF(previous_month, 0)");
     expect(compileQuarterlyCategoryMom("So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 4 ở miền Bắc?")).toBeUndefined();
     expect(compileQuarterlyCategoryMom("So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 99?")).toBeUndefined();
@@ -255,6 +259,10 @@ describe("GovernedQueryCompiler", () => {
     expect(query!.sql).toContain("DATE '2026-01-01'");
     expect(query!.sql).toContain("ORDER BY net_revenue_vnd DESC, c.province ASC");
     expect(query!.sql).toContain("LIMIT 4");
+    const question = "Top 4 tỉnh có doanh thu thuần cao nhất quý 4/2025?";
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "order_date", operator: "quarter", value: "Q4 2025" }])).toBe(true);
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "order_date", operator: "quarter", value: "Q3 2025" }])).toBe(false);
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "status", operator: "=", value: "delivered" }])).toBe(false);
     expect(query!.sql).toContain("'returned'");
     expect(compileQuarterlyTopProvince("Top 4 tỉnh có doanh thu thuần cao nhất quý 4/2025 ở miền Bắc?")).toBeUndefined();
     expect(compileQuarterlyTopProvince("Top 4 tỉnh có doanh thu thuần thấp nhất quý 4/2025?")).toBeUndefined();
