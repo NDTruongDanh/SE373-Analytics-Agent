@@ -509,6 +509,68 @@ describe("root graph seam", () => {
     expect(questions[2]).toContain(`Clarification (timeRange): ${selected}`);
   });
 
+  it("resumes a line-item count with the selected range and the orders join", async () => {
+    const runs: ExecutorRunInput[] = [];
+    const graph = buildRootGraph({
+      retrieve: async () => ({}),
+      textToSql: {
+        listTables: async () => [{ name: "orders", schema: "public" }, { name: "order_items", schema: "public" }],
+        intentModel: { withStructuredOutput: () => ({ invoke: async () => ({
+          metric: null, dimensions: [], filters: [], timeRange: null, requestedMetrics: [],
+          schemaEntities: ["order_items"], queryMode: "standard_query" as const,
+        }) }) },
+        executor: {
+          timeRangeOptions: async () => ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"],
+          run: async (input) => {
+            runs.push(input);
+            if (!input.timeRange) return { status: "needs_clarification" as const, reason: "time required", table: "order_items", sql: null, attempts: 1 };
+            return { status: "ok" as const, sql: "SELECT 1 AS n", tablesUsed: ["orders", "order_items"], columns: ["n"], rows: [{ n: 1 }], maskedColumns: [], attempts: 1 };
+          },
+        },
+      },
+    });
+    const config = { configurable: { thread_id: "thread-item-count", runId: "run-item-count", userId: "u" } };
+    const paused = await graph.invoke({ question: "Số lượng dòng hàng trong đơn?" }, config);
+    expect(pendingFromInterrupt(paused)?.field).toBe("timeRange");
+    const out = await graph.invoke(resumeDecision("2026-07-01/2026-10-01"), config);
+    expect(out.status).toBe("ok");
+    const resumed = runs.find((run) => run.timeRange === "2026-07-01/2026-10-01");
+    expect(resumed?.candidateTables).toEqual(expect.arrayContaining(["orders", "order_items"]));
+    expect(resumed?.governedQuery?.metrics).toContain("order_item_count");
+  });
+
+  it("asks for time before counting orphan channels and resumes without a fabricated channel list", async () => {
+    const runs: ExecutorRunInput[] = [];
+    const graph = buildRootGraph({
+      retrieve: async () => ({}),
+      textToSql: {
+        listTables: async () => [{ name: "orders", schema: "public" }, { name: "channels", schema: "public" }],
+        intentModel: { withStructuredOutput: () => ({ invoke: async () => ({
+          metric: null, dimensions: [], filters: [{ field: "channel_id", operator: "not_in", value: ["web"] }],
+          timeRange: null, requestedMetrics: [], schemaEntities: ["channels"], queryMode: "standard_query" as const,
+        }) }) },
+        executor: {
+          timeRangeOptions: async () => ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"],
+          run: async (input) => {
+            runs.push(input);
+            if (!input.timeRange) return { status: "needs_clarification" as const, reason: "time required", table: "orders", sql: null, attempts: 1 };
+            return { status: "ok" as const, sql: "SELECT 0 AS n", tablesUsed: ["orders", "channels"], columns: ["n"], rows: [{ n: 0 }], maskedColumns: [], attempts: 1 };
+          },
+        },
+      },
+    });
+    const config = { configurable: { thread_id: "thread-orphans", runId: "run-orphans", userId: "u" } };
+    const paused = await graph.invoke({ question: "Có bao nhiêu đơn có kênh bán hàng không tồn tại?" }, config);
+    expect(pendingFromInterrupt(paused)?.field).toBe("timeRange");
+    const out = await graph.invoke(resumeDecision("2026-07-01/2026-10-01"), config);
+    expect(out.status).toBe("ok");
+    for (const run of runs) {
+      expect(run.candidateTables).toEqual(expect.arrayContaining(["orders", "channels"]));
+      expect(run.governedQuery?.metrics).toContain("orphan_channel_order_count");
+      expect(run.governedQuery?.filters).toEqual([]);
+    }
+  });
+
   it("pauses before the executor when intent has multiple KPI candidates", async () => {
     let executorCalled = false;
     const graph = buildRootGraph({

@@ -90,10 +90,12 @@ import {
 } from "./tableResolver.js";
 import {
   deriveCitations,
+  parseCitationHeader,
   repairCitations,
   validateCitations,
 } from "../validators/citationValidator.js";
 import { BUDGET_LIMITS } from "../constants.js";
+import { normalizeReconciliationIntent, reconciliationMonthRange } from "./orderReconciliation.js";
 import {
   DeltaOpSchema,
   buildGroundedSearchQuery,
@@ -488,6 +490,10 @@ function withCitationHeader(
   const retrievedIds = state.semanticChunks.map((chunk) => chunk.chunkId);
   if (retrievedIds.length === 0) return sql;
   const citations = deriveCitations(retrievedIds);
+  const joinRule = "join_rule:orders_items_payments";
+  if (parseCitationHeader(sql).includes(joinRule) && retrievedIds.includes(joinRule)) {
+    citations.push(joinRule);
+  }
   if (citations.length === 0) return sql;
   const input = {
     citations,
@@ -510,6 +516,25 @@ const KNOWN_TOOL_NAMES = new Set([
   "sample_rows",
 ]);
 
+function orderCountScope(question: string) {
+  const match = /^(?:co bao nhieu|dem|tong so) (don(?: hang)?|dong hang trong don|dong don hang|chi tiet don hang)(?: (?:o )?trang thai ([a-z][a-z0-9]*))?$/
+    .exec(foldAscii(question));
+  if (!match) return undefined;
+  const table = match[1] === "don" || match[1] === "don hang" ? "orders" : "order_items";
+  if (table === "order_items" && match[2]) return undefined;
+  return { table, status: match[2] };
+}
+
+function scopedOrderCountSql(scope: NonNullable<ReturnType<typeof orderCountScope>>, range: string) {
+  const dates = /^(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})$/.exec(range);
+  if (!dates || dates[1]! >= dates[2]!) return undefined;
+  const from = scope.table === "order_items"
+    ? "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id"
+    : "public.orders o";
+  const status = scope.status ? ` AND o.status = '${scope.status}'` : "";
+  return `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '${dates[1]}' AND o.purchase_date < DATE '${dates[2]}'${status}`;
+}
+
 function clarificationForLargeQuery(table: string | undefined, options: string[], attempts: number) {
   return requestClarification({
     field: "timeRange",
@@ -520,6 +545,32 @@ function clarificationForLargeQuery(table: string | undefined, options: string[]
     attempts,
     ...(table ? { table } : {}),
   });
+}
+
+function selectedRangeTables(tables: string[], state: AgentState, catalog: readonly CatalogTable[]): string[] {
+  if (!state.intent.timeRange || !tables.includes("order_items") || tables.includes("orders") ||
+      !catalog.some((table) => table.name.toLowerCase() === "orders" && table.schema === "public")) return tables;
+  return [...tables, "orders"];
+}
+
+function isOrphanChannelCount(question: string): boolean {
+  const normalized = foldAscii(question);
+  return /\b(?:bao nhieu|dem|so luong)\b/.test(normalized) && /\bdon\b/.test(normalized) &&
+    /\bkenh\b/.test(normalized) && /\bkhong ton tai\b/.test(normalized);
+}
+
+function selectedRangeCountIntent(state: AgentState): AgentState["intent"] {
+  const question = foldAscii(state.question);
+  if (isOrphanChannelCount(state.question) && state.intent.dimensions.length === 0 &&
+      state.intent.schemaEntities.includes("orders") && state.intent.schemaEntities.includes("channels")) {
+    return { ...state.intent, metric: "orphan_channel_order_count", requestedMetrics: [],
+      filters: state.intent.filters.filter((filter) => !/(?:^|\.)channel_id$/.test(filter.field.toLowerCase())) };
+  }
+  if (!state.intent.timeRange || state.intent.metric !== null || state.intent.requestedMetrics.length > 0 ||
+      state.intent.dimensions.length > 0 || !/\b(?:bao nhieu|dem|so luong)\b/.test(question)) return state.intent;
+  if (state.intent.filters.length > 0 || !state.intent.schemaEntities.includes("order_items") ||
+      !/\b(?:dong hang|chi tiet don|order items)\b/.test(question)) return state.intent;
+  return { ...state.intent, metric: "order_item_count" };
 }
 
 function clarificationForAmbiguousMetric(
@@ -1157,6 +1208,19 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     });
     const failedCalls = budget.llmCalls - startCalls;
     const resolvedIntent = resolveMultiTurnIntent(state, intent);
+    if (resolvedIntent.kind === "intent" && !resolvedIntent.followUp && isOrphanChannelCount(state.question)) {
+      resolvedIntent.intent = {
+        ...resolvedIntent.intent,
+        metric: null,
+        requestedMetrics: [],
+        schemaEntities: [...new Set([...resolvedIntent.intent.schemaEntities, "orders", "channels"])],
+        filters: resolvedIntent.intent.filters.filter((filter) => !/(?:^|\.)channel_id$/.test(filter.field.toLowerCase())),
+      };
+    }
+    const reconciliationRange = reconciliationMonthRange(state.question);
+    if (resolvedIntent.kind === "intent" && reconciliationRange && !resolvedIntent.followUp) {
+      resolvedIntent.intent = normalizeReconciliationIntent(resolvedIntent.intent, reconciliationRange);
+    }
     const restrictedColumn = findRestrictedColumnMention(state.question);
     const groundedQuery = resolvedIntent.kind === "intent" && resolvedIntent.followUp
       ? buildGroundedSearchQuery(state.question, resolvedIntent.intent)
@@ -1743,7 +1807,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       resolved = resolveCurrent(activeState, workingChunks);
     }
 
-    const candidateTables = resolved.tables;
+    const candidateTables = selectedRangeTables(resolved.tables, activeState, effectiveCatalogTables);
     const governedRequiredTables =
       resolved.requiredTables.length > 0 ? resolved.requiredTables : candidateTables;
     rt.emit({
@@ -1807,30 +1871,60 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       ? (data: SseThoughtSummaryData) =>
           rt.stream?.({ type: "thought_summary", node: "propose", data })
       : undefined;
-    const governedQuery = buildGovernedQueryFromIntent(
-      activeState.intent,
-      governedRequiredTables,
-    );
-    let result = await executor.run({
-      question: activeState.question,
-      ...(governedQuery ? { governedQuery } : {}),
-      timeRange: activeState.intent.timeRange,
-      intent: activeState.intent,
-      analysisContext: {
-        metric: activeState.intent.metric,
-        dimensions: activeState.intent.dimensions,
-        filters: activeState.intent.filters,
-        timeRange: activeState.intent.timeRange,
-      },
-      recentTurns: activeState.turnHistory,
-      candidateTables,
-      catalogTables: effectiveCatalogTables,
-      references,
-      principal: identity,
-      budget,
-      callbacks: rt.config.callbacks,
-      ...(onThoughtSummary ? { onThoughtSummary } : {}),
-    });
+    const scope = !activeState.analysisState || activeState.analysisTopicChanged
+      ? orderCountScope(activeState.question)
+      : undefined;
+    const publicTables = effectiveCatalogTables.filter(({ schema }) => schema === "public");
+    const scopedTables = scope?.table === "order_items" ? ["order_items", "orders"] : ["orders"];
+    const countScope = scope && scopedTables.every((name) => publicTables.some((table) => table.name === name))
+      ? scope
+      : undefined;
+    if (countScope && activeState.intent.timeRange !== null) {
+      const intent = { ...activeState.intent, timeRange: null };
+      activeState = { ...activeState, intent };
+      clarificationUpdate = { ...clarificationUpdate, intent };
+    }
+    const reconciliationRange = reconciliationMonthRange(activeState.question);
+    const runQuery = (initialSql?: string) => {
+      const { intent } = activeState;
+      const governedIntent = reconciliationRange && intent.timeRange === reconciliationRange
+        ? { ...intent, requestedMetrics: [...intent.requestedMetrics, "payment_total"] }
+        : selectedRangeCountIntent(activeState);
+      const governedQuery = initialSql
+        ? undefined
+        : buildGovernedQueryFromIntent(governedIntent, governedRequiredTables);
+      const tables = initialSql ? scopedTables : candidateTables;
+      const includeOrders = Boolean(
+        intent.timeRange &&
+        tables.includes("order_items") &&
+        !tables.includes("orders") &&
+        publicTables.some(({ name }) => name.toLowerCase() === "orders"),
+      );
+      return executor.run({
+        question: activeState.question,
+        ...(initialSql ? { initialSql, maxAttempts: 1 } : {}),
+        ...(governedQuery ? { governedQuery } : {}),
+        timeRange: intent.timeRange,
+        intent,
+        analysisContext: {
+          metric: intent.metric,
+          dimensions: intent.dimensions,
+          filters: intent.filters,
+          timeRange: intent.timeRange,
+        },
+        recentTurns: activeState.turnHistory,
+        candidateTables: includeOrders ? [...tables, "orders"] : tables,
+        catalogTables: effectiveCatalogTables,
+        references,
+        principal: identity,
+        budget,
+        callbacks: rt.config.callbacks,
+        ...(onThoughtSummary ? { onThoughtSummary } : {}),
+      });
+    };
+    let result: ExecutorResult = countScope
+      ? { status: "needs_clarification", reason: "Choose an order purchase date range.", table: countScope.table, sql: null, attempts: 0 }
+      : await runQuery();
     if (result.status === "needs_clarification") {
       if (activeState.clarificationAttempts >= 2) {
         return {
@@ -1889,32 +1983,16 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       const applied = applyClarification(activeState, clarification.pendingClarification, selected.value);
       activeState = applied.state;
       clarificationUpdate = { ...clarificationUpdate, ...applied.update };
-      const postClarificationGovernedQuery = buildGovernedQueryFromIntent(
-        activeState.intent,
-        governedRequiredTables,
-      );
-      result = await executor.run({
-        question: activeState.question,
-        ...(postClarificationGovernedQuery
-          ? { governedQuery: postClarificationGovernedQuery }
-          : {}),
-        timeRange: activeState.intent.timeRange,
-        intent: activeState.intent,
-        analysisContext: {
-          metric: activeState.intent.metric,
-          dimensions: activeState.intent.dimensions,
-          filters: activeState.intent.filters,
-          timeRange: activeState.intent.timeRange,
-        },
-        recentTurns: activeState.turnHistory,
-        candidateTables,
-        catalogTables: effectiveCatalogTables,
-        references,
-        principal: identity,
-        budget,
-        callbacks: rt.config.callbacks,
-        ...(onThoughtSummary ? { onThoughtSummary } : {}),
-      });
+      const initialSql = countScope && scopedOrderCountSql(countScope, selected.value);
+      if (countScope && !initialSql) {
+        return {
+          ...clarificationUpdate,
+          status: "needs_clarification",
+          pendingClarification: null,
+          answerText: "A valid time range could not be derived from the available data.",
+        };
+      }
+      result = await runQuery(initialSql);
     }
     const update = updateFromExecutor(result, activeState, catalogIds);
     const isOkLike = result.status === "ok" || result.status === "no_data";

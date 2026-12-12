@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { sqlGuard, warmupSqlGuard, type GuardSuccess } from "@shared/access-policy";
+import { ColumnScopePolicy, sqlGuard, warmupSqlGuard, type GuardSuccess } from "@shared/access-policy";
 import type { SchemaCatalog } from "@shared/contracts";
 import {
   GovernedQueryCompiler,
@@ -37,6 +37,12 @@ const testCatalog: SchemaCatalog = {
       columns: [
         { name: "order_id", type: "text", nullable: false, sensitive: false, large: false },
         { name: "value_vnd", type: "numeric", nullable: false, sensitive: false, large: false },
+      ],
+    },
+    {
+      name: "channels",
+      columns: [
+        { name: "channel_id", type: "text", nullable: false, sensitive: false, large: false },
       ],
     },
     {
@@ -114,6 +120,53 @@ describe("GovernedQueryCompiler", () => {
     expect(guard.ok).toBe(true);
     const gate = localQuerySafetyGate(compiled.sql, guard as GuardSuccess, testCatalog);
     expect(gate.verdict).toBe("pass");
+  });
+
+  it("passes the SQL guard and safety gate for per-order revenue and payment reconciliation", async () => {
+    const query: GovernedQuery = {
+      metrics: ["net_revenue", "payment_total"],
+      dimensions: ["orders.order_id"],
+      filters: [],
+      timeRange: "o.purchase_date >= DATE '2026-07-01' AND o.purchase_date < DATE '2026-08-01'",
+    };
+    const compiled = compiler.compile(query);
+    const guard = await sqlGuard(compiled.sql, testCatalog);
+    expect(guard.ok).toBe(true);
+    if (guard.ok) {
+      expect(localQuerySafetyGate(compiled.sql, guard, testCatalog).verdict).toBe("pass");
+      const policy = await new ColumnScopePolicy().check({ ast: guard.ast, sql: compiled.sql, catalog: testCatalog, principal: { userId: "u", scopes: ["schema:read", "data:read"] } });
+      expect(policy.allowed, JSON.stringify(policy)).toBe(true);
+    }
+  });
+
+  it("counts order items in the selected period without adding an order-status filter", async () => {
+    const compiled = compiler.compile({ metrics: ["order_item_count"], dimensions: [], filters: [],
+      timeRange: "o.purchase_date >= DATE '2026-07-01' AND o.purchase_date < DATE '2026-10-01'" });
+    expect(compiled.sql).toContain("COUNT(oi.order_item_id) AS order_item_count");
+    expect(compiled.sql).toContain("JOIN public.order_items oi USING (order_id)");
+    expect(compiled.sql).not.toContain("o.status");
+    const guard = await sqlGuard(compiled.sql, testCatalog);
+    expect(guard.ok).toBe(true);
+    if (guard.ok) {
+      expect(localQuerySafetyGate(compiled.sql, guard, testCatalog).verdict).toBe("pass");
+      const policy = await new ColumnScopePolicy().check({ ast: guard.ast, sql: compiled.sql, catalog: testCatalog, principal: { userId: "u", scopes: ["schema:read", "data:read"] } });
+      expect(policy.allowed, JSON.stringify(policy)).toBe(true);
+    }
+  });
+
+  it("counts orphan channel references using an anti-join, not a hard-coded list", async () => {
+    const compiled = compiler.compile({ metrics: ["orphan_channel_order_count"], dimensions: [], filters: [],
+      timeRange: "o.purchase_date >= DATE '2026-07-01' AND o.purchase_date < DATE '2026-10-01'" });
+    expect(compiled.sql).toContain("LEFT JOIN public.channels ch USING (channel_id)");
+    expect(compiled.sql).toContain("ch.channel_id IS NULL");
+    expect(compiled.sql).not.toContain("NOT IN");
+    const guard = await sqlGuard(compiled.sql, testCatalog);
+    expect(guard.ok).toBe(true);
+    if (guard.ok) {
+      expect(localQuerySafetyGate(compiled.sql, guard, testCatalog).verdict).toBe("pass");
+      const policy = await new ColumnScopePolicy().check({ ast: guard.ast, sql: compiled.sql, catalog: testCatalog, principal: { userId: "u", scopes: ["schema:read", "data:read"] } });
+      expect(policy.allowed, JSON.stringify(policy)).toBe(true);
+    }
   });
 
   it("compiles a grain dimension using date_trunc", async () => {

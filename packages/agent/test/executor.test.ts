@@ -260,6 +260,19 @@ describe("ValidatedQueryExecutor core path", () => {
     expect(runCall?.args["maxRows"]).toBe(1000);
   });
 
+  it("marks a full safety-capped detail result as potentially truncated", async () => {
+    const model = new FakeChatModel([proposalFor("SELECT id, status FROM orders", ["orders"])]);
+    const rows = Array.from({ length: 200 }, (_, index) => ({ id: index + 1, status: "completed" }));
+    const mcp = new StubMcpCaller({
+      describe_table: describeHandler,
+      explain_query: () => ({ estimatedCost: 12.5, estimatedRows: 300 }),
+      run_query: () => ({ columns: ["id", "status"], rows, rowCount: rows.length, truncated: false, maskedColumns: [], durationMs: 4 }),
+    });
+    const result = await new ValidatedQueryExecutor({ model, mcp }).run({ question: "show orders", candidateTables: ["orders"], principal: PRINCIPAL });
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") expect(result.truncated).toBe(true);
+  });
+
   it("makes zero MCP run calls when the pre-check denies the proposal", async () => {
     const model = new FakeChatModel([
       proposalFor("SELECT * FROM orders, customers", ["orders", "customers"]),

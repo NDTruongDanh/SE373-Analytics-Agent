@@ -194,6 +194,23 @@ describe("UC-02 text-to-SQL entry", () => {
     expect(checked.ok).toBe(true);
   });
 
+  it("preserves a retrieved reconciliation join rule alongside the metric citation", async () => {
+    const { entry } = createTextToSqlRuntime({
+      executor: { run: async () => ({ status: "ok", sql: "-- @citations: join_rule:orders_items_payments, metric:net_revenue\nSELECT 1", tablesUsed: ["orders"], columns: ["n"], rows: [{ n: 1 }], maskedColumns: [], attempts: 1 }) },
+    });
+    const state = stateWith({
+      intent: { metric: "net_revenue", dimensions: [], filters: [], timeRange: null, requestedMetrics: ["net_revenue"], schemaEntities: ["orders"], queryMode: "standard_query" },
+      semanticChunks: [
+        { chunkId: "metric:net_revenue", text: "net_revenue", aliasMatched: true, denseScore: 0.95 },
+        { chunkId: "join_rule:orders_items_payments", text: "orders items payments", aliasMatched: true, denseScore: 0.95 },
+      ],
+    });
+    const out = await entry(state, fakeRuntime());
+    expect(out.status).toBe("ok");
+    expect(out.sql?.split("\n")[0]).toContain("metric:net_revenue");
+    expect(out.sql?.split("\n")[0]).toContain("join_rule:orders_items_payments");
+  });
+
   it("fails closed to cannot_answer when metrics present but no chunks retrieved", async () => {
     let executorCalls = 0;
     const { entry } = createTextToSqlRuntime({
