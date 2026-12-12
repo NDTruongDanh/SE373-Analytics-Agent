@@ -20,7 +20,6 @@ import {
   Tag,
 } from "@openuidev/react-ui";
 import {
-  BookOpen,
   ChevronDown,
   ChevronRight,
   Database,
@@ -354,15 +353,6 @@ export function DictionaryPage() {
     <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2">
-            <Tag
-              variant="info"
-              size="sm"
-              className="w-fit"
-              icon={<BookOpen className="size-3" aria-hidden="true" />}
-              text="UC-02 · Context Hub & Semantic Layer"
-            />
-          </div>
           <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
             Từ điển dữ liệu &amp; Chỉ số
           </h1>
