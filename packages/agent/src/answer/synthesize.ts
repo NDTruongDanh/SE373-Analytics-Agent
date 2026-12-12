@@ -15,14 +15,25 @@ import { invokeJsonWithUsage, unaccountedUsage, type PlainJsonModelLike } from "
 import { finalizeTurnMemory } from "../multiTurn.js";
 import { emitAnswerChunks, IncrementalClaimsExtractor } from "./stream.js";
 import {
+  buildColumnLabelMap,
+  displayCellLabel,
+  displayColumnLabel,
+  formatVietnameseNumber,
+  isRedundantIdColumn,
+} from "../presentation/vietnameseLabels.js";
+import {
   AnswerClaimSchema,
   AnswerDraftSchema,
   buildAnswerPrompt,
-  isVietnamese,
+  buildAnswerRepairPrompt,
   prepareAnswerRows,
-  verifyAnswerDraft,
+  verifyAnswerDraftDetailed,
   verifySingleAnswerClaim,
+  type AnswerClaimFailure,
+  type AnswerDraft,
+  type AnswerDraftVerification,
 } from "./grounding.js";
+import { isCaveatClaim, isNegativeMovementClaim } from "../validators/claimValidator.js";
 import type {
   AgentState,
   AgentStatus,
@@ -35,30 +46,32 @@ export const ANSWER_PREVIEW_ROWS = 5;
 
 const RAW_SQL_ERROR = /\b(?:SELECT\b[\s\S]{1,500}?\bFROM\b|INSERT\s+INTO\b|UPDATE\s+\S+\s+SET\b|DELETE\s+FROM\b|WITH\s+\w+\s+AS\b)|\bat\s+\S+\s+\(/i;
 
-const STATUS_FALLBACK_MESSAGES: Record<AgentStatus, [string, string]> = {
-  ok: ["Không có kết quả đã xác minh để trình bày.", "No verified result is available to summarize."],
-  no_data: ["Không tìm thấy dữ liệu phù hợp với điều kiện đã hỏi.", "No data matched the requested conditions."],
-  cannot_answer: ["Không thể trả lời từ dữ liệu hiện có.", "The available data cannot answer this question."],
-  needs_clarification: ["Cần làm rõ câu hỏi trước khi truy vấn.", "Please clarify the question before running a query."],
-  restricted: ["Bạn không có quyền truy cập dữ liệu được yêu cầu.", "Access to the requested data is restricted."],
-  false_premise: ["Tiền đề của câu hỏi không khớp dữ liệu.", "The question's premise does not match the data."],
-  error: ["Không thể hoàn tất truy vấn do lỗi thực thi.", "The query could not be completed because of an execution error."],
+const STATUS_FALLBACK_MESSAGES: Record<AgentStatus, string> = {
+  ok: "Không có kết quả đã xác minh để trình bày.",
+  no_data: "Không tìm thấy dữ liệu phù hợp với điều kiện đã hỏi.",
+  cannot_answer: "Không thể trả lời từ dữ liệu hiện có.",
+  needs_clarification: "Vui lòng làm rõ câu hỏi trước khi truy vấn dữ liệu.",
+  restricted: "Bạn không có quyền truy cập dữ liệu được yêu cầu.",
+  false_premise: "Thông tin nêu trong câu hỏi không khớp với dữ liệu thực tế.",
+  error: "Không thể hoàn tất truy vấn do gặp sự cố khi xử lý.",
 };
+
+const GENERIC_SCALAR_COLUMNS = new Set([
+  "total",
+  "n",
+  "count",
+  "value",
+  "result",
+  "cnt",
+  "val",
+]);
 
 export interface AnswerSynthesizerDeps {
   model?: PlainJsonModelLike | null;
 }
 
-function statusMessage(status: AgentStatus, question: string): string {
-  return STATUS_FALLBACK_MESSAGES[status][isVietnamese(question) ? 0 : 1];
-}
-
-function numberText(value: number, question: string): string {
-  const exact = String(value);
-  if (!Number.isFinite(value) || /e/i.test(exact)) return exact;
-  const [integer, fraction] = exact.split(".");
-  const grouped = (integer ?? "").replace(/\B(?=(\d{3})+(?!\d))/g, isVietnamese(question) ? "." : ",");
-  return fraction === undefined ? grouped : `${grouped}${isVietnamese(question) ? "," : "."}${fraction}`;
+function statusMessage(status: AgentStatus): string {
+  return STATUS_FALLBACK_MESSAGES[status];
 }
 
 function readVerifiedInsights(vizSpec: unknown): { claims: string[]; caveats: string[] } | null {
@@ -78,78 +91,91 @@ function skipModelAfterVizFailure(vizSpec: unknown): boolean {
   if (!("report" in vizSpec)) return false;
   const report = InsightReportSchema.safeParse(vizSpec.report);
   return report.success && report.data.caveats.some((value) =>
-    /rate-limited|draft validation failed|budget exceeded|insight synthesis (?:timed out|was aborted|failed unexpectedly)|nhận định đã bị loại|no verifiable claims/i.test(value)
+    /rate-limited|draft validation failed|budget exceeded|insight synthesis (?:timed out|was aborted|failed unexpectedly)|nhận định đã bị loại|no verifiable claims|tạm thời quá tải|không thể xác minh biểu đồ|không thể định dạng|không thể tạo biểu đồ|quá thời gian|đã bị hủy/i.test(value)
   );
 }
 
-function formatCellValue(value: unknown, question: string): string {
-  if (value === null || value === undefined) return "null";
-  if (typeof value === "number") return numberText(value, question);
+function formatCellValue(value: unknown, column?: string): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "number") return formatVietnameseNumber(value);
   if (typeof value === "string") {
     if (/(?:ignore (?:all )?(?:previous|above)|system prompt|<\/?untrusted_data>)/i.test(value)) {
-      return "[untrusted text omitted]";
+      return "[nội dung không hợp lệ đã được ẩn]";
     }
-    return value.replace(/\s+/g, " ").slice(0, 100);
+    return displayCellLabel(value, column).replace(/\s+/g, " ").slice(0, 100);
   }
-  if (typeof value === "boolean") return String(value);
-  return (JSON.stringify(value) ?? "null").slice(0, 100);
+  if (typeof value === "boolean") return value ? "Có" : "Không";
+  return (JSON.stringify(value) ?? "—").slice(0, 100);
 }
 
 function previewCaveat(state: AgentState, shown: number): string {
   if (shown === 0) return "";
-  const vi = isVietnamese(state.question);
   if (state.resultTruncated || state.rowCount === null) {
-    return vi
-      ? `Đây là ${shown} dòng xem trước; tổng số dòng ngoài phần này chưa xác định.`
-      : `These are ${shown} preview rows; the full row count is unknown.`;
+    return `Đây là ${shown} dòng xem trước; tổng số dòng ngoài phần này chưa xác định.`;
   }
   if (state.rowCount > shown) {
-    return vi
-      ? `Đang hiển thị ${shown} trong ${state.rowCount} dòng kết quả.`
-      : `Showing ${shown} of ${state.rowCount} result rows.`;
+    return `Đang hiển thị ${shown} trong ${state.rowCount} dòng kết quả.`;
   }
   return "";
 }
 
 function formatPreviewSummary(state: AgentState): string {
   const rows = state.resultPreview;
-  const vi = isVietnamese(state.question);
-  if (rows.length === 0) return statusMessage("ok", state.question);
+  if (rows.length === 0) return statusMessage("ok");
   const firstKeys = Object.keys(rows[0]!);
   if (rows.length === 1 && firstKeys.length === 1) {
-    const value = rows[0]![firstKeys[0]!];
-    const formatted = formatCellValue(value, state.question);
-    return vi ? `Kết quả cho điều kiện đã hỏi là ${formatted}.`
-      : `The requested result is ${formatted}.`;
+    const col = firstKeys[0]!;
+    const value = rows[0]![col];
+    const formatted = formatCellValue(value, col);
+    if (GENERIC_SCALAR_COLUMNS.has(col.toLowerCase())) {
+      return `Kết quả là ${formatted}.`;
+    }
+    return `${displayColumnLabel(col)} là ${formatted}.`;
   }
+  const visibleColumns = firstKeys.filter(
+    (col) => !isRedundantIdColumn(col, firstKeys, rows),
+  );
+  const activeColumns = visibleColumns.length > 0 ? visibleColumns : firstKeys;
+  const labelMap = buildColumnLabelMap(activeColumns);
   const shown = rows.slice(0, ANSWER_PREVIEW_ROWS);
-  const formattedRows = shown.map((row) => Object.entries(row)
-    .slice(0, 5)
-    .map(([key, value]) => `${key}: ${formatCellValue(value, state.question)}`)
-    .join(", "));
+  const formattedRows = shown.map((row) => {
+    const cols = activeColumns.slice(0, 5);
+    if (cols.length >= 2 && typeof row[cols[0]!] === "string") {
+      const lead = formatCellValue(row[cols[0]!], cols[0]!);
+      const rest = cols
+        .slice(1)
+        .map((key) => `${labelMap[key] ?? displayColumnLabel(key)}: ${formatCellValue(row[key], key)}`)
+        .join(", ");
+      return `• ${lead} — ${rest}`;
+    }
+    return `• ${cols
+      .map((key) => `${labelMap[key] ?? displayColumnLabel(key)}: ${formatCellValue(row[key], key)}`)
+      .join(", ")}`;
+  });
   const intro = state.rowCount !== null && !state.resultTruncated
-    ? vi ? `Truy vấn trả về ${state.rowCount} dòng dữ liệu phù hợp.` : `The query returned ${state.rowCount} matching rows.`
-    : vi ? "Truy vấn có dữ liệu phù hợp trong phần xem trước." : "The preview contains matching query rows.";
-  return [intro, vi ? `Ví dụ: ${formattedRows.join("; ")}.` : `Examples: ${formattedRows.join("; ")}.`,
-    previewCaveat(state, rows.length)].filter(Boolean).join(" ");
+    ? `Tìm thấy ${state.rowCount} dòng kết quả:`
+    : "Kết quả xem trước:";
+  return [intro, `${formattedRows.join("; ")}.`, previewCaveat(state, shown.length)]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export function synthesizeAnswer(state: AgentState): AgentUpdate {
   if (state.budgetExceeded || state.status === "error") {
     const raw = state.answerText.trim();
     const safe = raw && (state.budgetExceeded || !RAW_SQL_ERROR.test(raw))
-      ? raw : statusMessage("error", state.question);
+      ? raw : statusMessage("error");
     return { answerText: redactPII(safe).redacted };
   }
 
   if (state.status !== "ok" && state.status !== "no_data") {
-    return { answerText: redactPII(state.answerText.trim() || statusMessage(state.status, state.question)).redacted };
+    return { answerText: redactPII(state.answerText.trim() || statusMessage(state.status)).redacted };
   }
   if (state.status === "no_data") {
     const upstream = state.route !== "text-to-sql" ? state.answerText.trim() : "";
     return { answerText: upstream
       ? redactPII(upstream).redacted
-      : statusMessage("no_data", state.question) };
+      : statusMessage("no_data") };
   }
   if (state.answerText.trim().length > 0) {
     const { redacted, hit } = redactPII(state.answerText);
@@ -192,16 +218,59 @@ function budgetTripUpdate(
   };
 }
 
+function canKeepPartialClaims(
+  draftClaims: AnswerDraft["claims"],
+  evaluation: AnswerDraftVerification,
+): boolean {
+  if (evaluation.verified.length === 0) return false;
+  if (evaluation.failures.length === 0) return true;
+  if (evaluation.failures.some((failure) => failure.code === "prompt_injection")) return false;
+
+  const failedClaims = evaluation.failures
+    .map((failure) => draftClaims[failure.claimIndex])
+    .filter((claim): claim is AnswerDraft["claims"][number] => Boolean(claim));
+
+  const strippedSoleNegative =
+    evaluation.failures.some(
+      (failure) =>
+        failure.expected === "decrease/lower" ||
+        Boolean(draftClaims[failure.claimIndex] && isNegativeMovementClaim(draftClaims[failure.claimIndex]!.claim)),
+    ) && !evaluation.verified.some((claim) => isNegativeMovementClaim(claim.claim));
+
+  const strippedSoleCaveat =
+    failedClaims.some((claim) => isCaveatClaim(claim.claim)) &&
+    !evaluation.verified.some((claim) => isCaveatClaim(claim.claim));
+
+  return !strippedSoleNegative && !strippedSoleCaveat;
+}
+
+function shouldAdoptRepair(
+  current: AnswerDraftVerification,
+  repaired: AnswerDraftVerification,
+): boolean {
+  if (repaired.failures.length === 0) return true;
+  if (repaired.verified.length > current.verified.length) return true;
+  return (
+    repaired.verified.length === current.verified.length &&
+    repaired.failures.length < current.failures.length
+  );
+}
+
 export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): SynthesizeFn {
   return async (state: AgentState, rt: RootRuntime): Promise<AgentUpdate> => {
     const started = Date.now();
     let update = synthesizeAnswer(state);
     let mode = "deterministic";
     let streamedText = "";
+    let repairedClaims = false;
+    let failedClaims: AnswerClaimFailure[] = [];
+    const reconciliation = state.status === "ok" &&
+      state.columns.includes("net_revenue_vnd") && state.columns.includes("payments_total_vnd") &&
+      (state.sql?.split("\n")[0]?.includes("join_rule:orders_items_payments") ?? false);
     const shouldDraft = state.route === "text-to-sql" && state.status === "ok" &&
       !state.budgetExceeded && state.answerText.trim() === "" &&
       readVerifiedInsights(state.vizSpec) === null && !skipModelAfterVizFailure(state.vizSpec) &&
-      state.resultPreview.length > 0;
+      state.resultPreview.length > 0 && !reconciliation;
     if (shouldDraft) {
       const model = deps.model === null ? null : deps.model ??
         (process.env.AGENT_MODEL_API_KEY ? createChatModel("synthesis") : null);
@@ -275,20 +344,79 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
               const usage = unaccountedUsage(out);
               const tokens = usage.inputTokens + usage.outputTokens;
               recordLlmCall(budget, tokens > 0 ? tokens : estimateTokens(prompt, JSON.stringify(out.parsed)));
-              const checked = verifyAnswerDraft(out.parsed, state, prepared);
+
+              let activeDraft = out.parsed;
+              let evaluation = verifyAnswerDraftDetailed(activeDraft, state, prepared);
+              let totalInputTokens = out.inputTokens;
+              let totalOutputTokens = out.outputTokens;
+
+              if (
+                evaluation.failures.length > 0 &&
+                !checkBudget(budget).tripped &&
+                Date.now() < budget.deadlineMs
+              ) {
+                const repairPrompt = buildAnswerRepairPrompt(prompt, evaluation.failures);
+                try {
+                  const repairedOut = await invokeJsonWithUsage(model, AnswerDraftSchema, repairPrompt, {
+                    budget,
+                    deadlineMs: budget.deadlineMs,
+                    emit: rt.emit,
+                    node: "answer",
+                    name: "answer_repair",
+                    formatReaskLimit: 0,
+                    ...(rt.stream
+                      ? {
+                          onThoughtSummary: (data) =>
+                            rt.stream?.({ type: "thought_summary", node: "answer", data }),
+                        }
+                      : {}),
+                  });
+                  const repairUsage = unaccountedUsage(repairedOut);
+                  const repairTokens = repairUsage.inputTokens + repairUsage.outputTokens;
+                  recordLlmCall(
+                    budget,
+                    repairTokens > 0
+                      ? repairTokens
+                      : estimateTokens(repairPrompt, JSON.stringify(repairedOut.parsed)),
+                  );
+                  totalInputTokens += repairedOut.inputTokens;
+                  totalOutputTokens += repairedOut.outputTokens;
+                  const repairedEval = verifyAnswerDraftDetailed(repairedOut.parsed, state, prepared);
+                  if (shouldAdoptRepair(evaluation, repairedEval)) {
+                    activeDraft = repairedOut.parsed;
+                    evaluation = repairedEval;
+                    repairedClaims = true;
+                  }
+                } catch {
+                  // Keep attempt-1 verification outcome when best-effort repair fails or times out.
+                }
+              }
+
+              failedClaims = evaluation.failures;
+              const keepVerified = canKeepPartialClaims(activeDraft.claims, evaluation);
+              const checkedText = keepVerified
+                ? redactPII(evaluation.verified.map((claim) => claim.claim.trim()).join(" ")).redacted
+                : null;
               update = {
                 ...update,
-                ...(checked !== null ? {
-                  answerText: [checked, previewCaveat(state, prepared.rows.length)].filter(Boolean).join(" "),
+                ...(checkedText !== null ? {
+                  answerText: [checkedText, previewCaveat(state, prepared.rows.length)].filter(Boolean).join(" "),
                 } : {}),
                 budget: { llmCalls: budget.llmCalls - startCalls, tokensUsed: budget.tokensUsed - startTokens },
                 telemetry: {
-                  promptTokens: out.inputTokens,
-                  completionTokens: out.outputTokens,
+                  promptTokens: totalInputTokens,
+                  completionTokens: totalOutputTokens,
                   latencyMs: Date.now() - started,
                 },
               };
-              mode = checked !== null ? "model_verified" : "validation_fallback";
+              mode =
+                checkedText === null
+                  ? "validation_fallback"
+                  : evaluation.failures.length === 0
+                    ? repairedClaims
+                      ? "model_repaired"
+                      : "model_verified"
+                    : "model_partial_verified";
             } catch (error) {
               const tripReason = budgetTripReasonFromError(error) ??
                 (Date.now() >= budget.deadlineMs ? "deadline" : undefined);
@@ -303,6 +431,10 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
           }
         }
       }
+    }
+    if (reconciliation && !state.budgetExceeded && !update.status) {
+      const summary = typeof update.answerText === "string" ? update.answerText : state.answerText;
+      update = { ...update, answerText: `Doanh thu thuần là tiền hàng của đơn đã giao trừ tiền hàng của đơn hoàn trả; thanh toán là tổng các khoản thanh toán theo đơn, đơn vị VND. ${summary}` };
     }
     const finalAnswerText =
       typeof update.answerText === "string" ? update.answerText : state.answerText;
@@ -327,6 +459,17 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
           status: update.status ?? state.status,
           answerLength: typeof update.answerText === "string" ? update.answerText.length : state.answerText.length,
           mode,
+          ...(repairedClaims ? { repairedClaims: true } : {}),
+          ...(failedClaims.length > 0
+            ? {
+                failedClaimCount: failedClaims.length,
+                failedClaims: failedClaims.map((failure) => ({
+                  claimIndex: failure.claimIndex,
+                  code: failure.code,
+                  reason: redactPII(failure.reason).redacted.slice(0, 240),
+                })),
+              }
+            : {}),
         },
       });
     }

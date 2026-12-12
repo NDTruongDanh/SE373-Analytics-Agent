@@ -248,4 +248,22 @@ describe("UC-03 chart selector ISO timestamps", () => {
     expect(isTimeValue("Q1 2026")).toBe(true);
     expect(isTimeValue("January 2026")).toBe(true);
   });
+
+  it("ignores redundant *_id columns paired 1:1 with display names and writes Vietnamese reasons", () => {
+    const out = selectChartType(
+      {
+        columns: ["channel_id", "channel_name", "net_revenue_vnd"],
+        rows: [
+          { channel_id: "lazada", channel_name: "Lazada", net_revenue_vnd: 2340681000 },
+          { channel_id: "shopee", channel_name: "Shopee", net_revenue_vnd: 1867508000 },
+          { channel_id: "tiktok", channel_name: "TikTok Shop", net_revenue_vnd: 1798514000 },
+        ],
+      },
+      "ok",
+    );
+    expect(out.chartType).toBe("bar");
+    expect(out.reason).not.toContain("channel_id");
+    expect(out.reason).not.toContain("channel_name");
+    expect(out.reason).toContain("kênh bán hàng");
+  });
 });

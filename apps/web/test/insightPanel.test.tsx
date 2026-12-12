@@ -256,17 +256,20 @@ describe("InsightPanel (verified claims, evidence badges & caveats)", () => {
 
     fireEvent.click(badges[0]!);
     expect(badges[0]).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByTestId("active-evidence-status").textContent).toContain("revenue");
+    expect(screen.getByTestId("active-evidence-status").textContent).toContain("Doanh thu (VNĐ)");
     expect(screen.getByTestId("active-evidence-status").textContent).toContain("Nam");
+    expect(screen.getByTestId("active-evidence-status").textContent).toContain("5.200");
 
     const table = screen.getByTestId("insight-preview-table");
+    expect(within(table).getByText("Vùng miền")).toBeInTheDocument();
+    expect(within(table).getByText("Doanh thu (VNĐ)")).toBeInTheDocument();
     const highlightedRows = table.querySelectorAll('tr[data-highlighted-row="true"]');
     expect(highlightedRows).toHaveLength(1);
-    expect(highlightedRows[0]).toHaveTextContent("Nam");
+    expect(highlightedRows[0]).toHaveTextContent("Miền Nam");
 
     const highlightedCells = table.querySelectorAll('td[data-highlighted-cell="true"]');
     expect(highlightedCells).toHaveLength(1);
-    expect(highlightedCells[0]).toHaveTextContent("5200");
+    expect(highlightedCells[0]).toHaveTextContent("5.200");
 
     // Clicking the same badge again clears the highlight.
     fireEvent.click(badges[0]!);
@@ -301,6 +304,29 @@ describe("InsightPanel (verified claims, evidence badges & caveats)", () => {
     expect(within(caveatsBox).getByText(/6 ngày đầu tháng/)).toBeInTheDocument();
     expect(within(caveatsBox).getByText(/1 nhận định đã bị loại/)).toBeInTheDocument();
     expect(within(caveatsBox).getByText(/Toàn bộ nhận định đã bị ẩn/)).toBeInTheDocument();
-    expect(within(caveatsBox).getByText(/truncated/i)).toBeInTheDocument();
+    expect(within(caveatsBox).getByText(/đã bị cắt bớt/i)).toBeInTheDocument();
+    expect(screen.getByText("Biểu đồ cột")).toBeInTheDocument();
+  });
+
+  it("formats BIGINT numeric string cells with Vietnamese thousands separators in the preview table", () => {
+    render(
+      <InsightPanel
+        report={{
+          chartType: "bar",
+          chartSpec: BAR_REPORT.chartSpec,
+          chartReason: "So sánh doanh thu theo kênh.",
+          insights: [],
+          caveats: [],
+        }}
+        resultPreview={[
+          { channel_name: "Lazada", net_revenue_vnd: "2340681000" },
+        ]}
+      />,
+    );
+
+    const table = screen.getByTestId("insight-preview-table");
+    expect(within(table).getByText("Kênh bán hàng")).toBeInTheDocument();
+    expect(within(table).getByText("Doanh thu thuần (VNĐ)")).toBeInTheDocument();
+    expect(within(table).getByText("2.340.681.000")).toBeInTheDocument();
   });
 });

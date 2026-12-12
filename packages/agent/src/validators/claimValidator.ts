@@ -53,6 +53,18 @@ const TRAILING_RE = new RegExp(
     String.raw`(\s*(₫|vnd|đồng|dong))?`,
   "iu",
 );
+const RANK_ONE_DESC_RE = new RegExp(
+  `${PREV_NOT_LETTER}(?:highest|largest|biggest|greatest|most|leading|leads|first|top(?!\\s*\\d)|dẫn\\s+đầu|đứng\\s+đầu|cao\\s+nhất|lớn\\s+nhất|nhiều\\s+nhất|mạnh\\s+nhất|tốt\\s+nhất|đầu\\s+bảng)${NOT_LETTER}`,
+  "iu",
+);
+const RANK_ONE_ASC_RE = new RegExp(
+  `${PREV_NOT_LETTER}(?:lowest|bottom|smallest|worst|least|fewest|thấp\\s+nhất|ít\\s+nhất|nhỏ\\s+nhất|cuối\\s+bảng|cuối\\s+cùng|xếp\\s+cuối|đứng\\s+cuối)${NOT_LETTER}`,
+  "iu",
+);
+const EXPLICIT_RANK_NUM_RE = new RegExp(
+  `(?:${PREV_NOT_LETTER}(?:hạng|xếp\\s+hạng|đứng\\s+thứ|vị\\s+trí\\s+thứ|thứ|rank(?:ed)?|top)|#)\\s*(\\d+)(?![\\d.,])`,
+  "giu",
+);
 
 // Exclude date spans from numeric extraction; dates ground through rowKeys/label cells instead.
 const PERIOD_YEAR = String.raw`(?:19\d{2}|20\d{2}|2100)`;
@@ -200,20 +212,45 @@ function pointerValueMatches(
   return false;
 }
 
+function rowKeyParts(rowKey: string): string[] {
+  if (!rowKey.includes("|")) return [rowKey];
+  return rowKey.split("|").map((part) => part.trim()).filter(Boolean);
+}
+
+export function rowMatchesRowKey(
+  row: Record<string, unknown>,
+  rowKey: string,
+  columns?: readonly string[],
+): boolean {
+  const keys = columns ?? Object.keys(row);
+  for (const column of keys) {
+    const cell = row[column];
+    if (cell === rowKey || (cell !== null && cell !== undefined && String(cell) === rowKey)) {
+      return true;
+    }
+  }
+  if (!rowKey.includes("|")) return false;
+  const parts = rowKey.split("|").map((part) => part.trim());
+  if (parts.length < 2 || parts.some((part) => part.length === 0)) return false;
+  const used = new Set<string>();
+  for (const part of parts) {
+    const matchedCol = keys.find((column) => {
+      if (used.has(column)) return false;
+      const cell = row[column];
+      return cell !== null && cell !== undefined && String(cell) === part;
+    });
+    if (!matchedCol) return false;
+    used.add(matchedCol);
+  }
+  return true;
+}
+
 function rowKeyPresent(
   rowKey: string,
   rows: Record<string, unknown>[],
   columns: string[],
 ): boolean {
-  for (const row of rows) {
-    for (const column of columns) {
-      const cell = row[column];
-      if (cell === rowKey || (cell !== null && cell !== undefined && String(cell) === rowKey)) {
-        return true;
-      }
-    }
-  }
-  return false;
+  return rows.some((row) => rowMatchesRowKey(row, rowKey, columns));
 }
 
 /** Exempt structural label integers (years, ranks, quarters) cited in rowKeys, columns, or label cells. */
@@ -297,6 +334,13 @@ function numericPointersOf(evidence: EvidencePointer[]): NumericPointer[] {
   return out;
 }
 
+function extractTimePart(rowKey: string): string | null {
+  if (isTimeValue(rowKey)) return rowKey;
+  if (!rowKey.includes("|")) return null;
+  const timeParts = rowKeyParts(rowKey).filter((part) => isTimeValue(part));
+  return timeParts.length === 1 ? timeParts[0]! : null;
+}
+
 function resolveCurrBase(
   evidence: EvidencePointer[],
 ): { curr: NumericPointer; base: NumericPointer } | null {
@@ -304,12 +348,14 @@ function resolveCurrBase(
   if (nums.length < 2) return null;
   const first = nums[0];
   const second = nums[1];
+  const firstTime = extractTimePart(first.pointer.rowKey);
+  const secondTime = extractTimePart(second.pointer.rowKey);
   if (
-    isTimeValue(first.pointer.rowKey) &&
-    isTimeValue(second.pointer.rowKey) &&
-    first.pointer.rowKey !== second.pointer.rowKey
+    firstTime !== null &&
+    secondTime !== null &&
+    firstTime !== secondTime
   ) {
-    if (first.pointer.rowKey > second.pointer.rowKey) {
+    if (firstTime > secondTime) {
       return { curr: first, base: second };
     }
     return { curr: second, base: first };
@@ -390,7 +436,7 @@ function causalGrounded(
     if (claim.includes(eventId)) return true;
   }
   for (const pointer of evidence) {
-    const candidates = [pointer.rowKey, String(pointer.value)];
+    const candidates = [...rowKeyParts(pointer.rowKey), String(pointer.value)];
     for (const candidate of candidates) {
       if (isTimeValue(candidate)) continue;
       // Skip numeric magnitudes so a metric cell cannot self-ground a causal claim.
@@ -519,6 +565,96 @@ function checkTruncationGate(
     }
   }
   return null;
+}
+
+function rankInRows(
+  rows: Record<string, unknown>[],
+  column: string,
+  targetValue: number,
+  asc: boolean,
+): number {
+  const values = columnNumericValues(rows, column);
+  const eps = Math.max(Math.abs(targetValue) * 1e-9, 1e-9);
+  return 1 + values.filter((v) => (asc ? v < targetValue - eps : v > targetValue + eps)).length;
+}
+
+function rankMatchesClaim(
+  expectedRank: number,
+  numbers: ExtractedNumber[],
+  explicitRanks: number[],
+  asc: boolean,
+  claim: string,
+): { matched: boolean; rankToken: ExtractedNumber | undefined } {
+  const rankToken = numbers.find(
+    (n) => !n.isPercent && !n.isPercentagePoint && Number.isInteger(n.bare) && n.bare === expectedRank,
+  );
+  const hasConflictingExplicitRank = explicitRanks.some((r) => r !== expectedRank);
+  const implicitRankOne =
+    !rankToken &&
+    !hasConflictingExplicitRank &&
+    expectedRank === 1 &&
+    (asc ? RANK_ONE_ASC_RE : RANK_ONE_DESC_RE).test(claim);
+  return { matched: Boolean(rankToken || implicitRankOne), rankToken };
+}
+
+function resolvePeerSubgroupRows(
+  evidence: EvidencePointer[],
+  rankedColumn: string,
+  buffer: ClaimBuffer,
+): Record<string, unknown>[] | null {
+  const ptrs = numericPointersOf(evidence).filter(
+    (item) => item.pointer.column === rankedColumn,
+  );
+  if (ptrs.length < 2) return null;
+
+  const usedIndices = new Set<number>();
+  const resolvedIndices: number[] = [];
+  for (const { pointer, value } of ptrs) {
+    let matchedIdx = -1;
+    for (let i = 0; i < buffer.rows.length; i += 1) {
+      const row = buffer.rows[i]!;
+      const cellVal = toNumberCell(row[rankedColumn]);
+      if (cellVal === null || !approxEqual(value, cellVal)) continue;
+      if (!rowMatchesRowKey(row, pointer.rowKey, buffer.columns)) continue;
+      if (!usedIndices.has(i)) {
+        matchedIdx = i;
+        break;
+      }
+      if (matchedIdx === -1) matchedIdx = i;
+    }
+    if (matchedIdx === -1) return null;
+    usedIndices.add(matchedIdx);
+    resolvedIndices.push(matchedIdx);
+  }
+
+  if (new Set(resolvedIndices).size < 2) return null;
+  const citedRows = resolvedIndices.map((idx) => buffer.rows[idx]!);
+
+  const sharedDims: Array<{ col: string; value: string }> = [];
+  for (const col of buffer.columns) {
+    if (col === rankedColumn) continue;
+    const first = citedRows[0]![col];
+    if (first === null || first === undefined) continue;
+    const firstStr = String(first);
+    if (
+      citedRows.every(
+        (row) => row[col] !== null && row[col] !== undefined && String(row[col]) === firstStr,
+      )
+    ) {
+      sharedDims.push({ col, value: firstStr });
+    }
+  }
+  if (sharedDims.length === 0) return null;
+
+  // Filter the full buffer rather than citedRows so selective evidence cannot spoof rank.
+  const subgroupRows = buffer.rows.filter((row) =>
+    sharedDims.every(
+      ({ col, value }) => row[col] !== null && row[col] !== undefined && String(row[col]) === value,
+    ),
+  );
+  if (subgroupRows.length < 2 || subgroupRows.length >= buffer.rows.length) return null;
+  if (!citedRows.every((row) => subgroupRows.includes(row))) return null;
+  return subgroupRows;
 }
 
 function verifyDeclaredDerivation(
@@ -884,32 +1020,45 @@ function verifyDeclaredDerivation(
           reason: "rank requires a numeric evidence pointer from the ranked column.",
         };
       }
-      const asc = /(lowest|bottom|smallest|worst|thấp nhất|ít nhất|nhỏ nhất|cuối)/iu.test(
-        insight.claim,
-      );
-      const values = columnNumericValues(buffer.rows, ptr.pointer.column);
-      const eps = Math.max(Math.abs(ptr.value) * 1e-9, 1e-9);
-      const expectedRank =
-        1 +
-        values.filter((v) => (asc ? v < ptr.value - eps : v > ptr.value + eps)).length;
+      const asc = RANK_ONE_ASC_RE.test(insight.claim);
+      const explicitRanks: number[] = [];
+      EXPLICIT_RANK_NUM_RE.lastIndex = 0;
+      let rankMatch: RegExpExecArray | null;
+      while ((rankMatch = EXPLICIT_RANK_NUM_RE.exec(insight.claim)) !== null) {
+        const parsed = Number(rankMatch[1]);
+        if (Number.isInteger(parsed)) explicitRanks.push(parsed);
+      }
 
-      const truncIssue = checkTruncationGate(insight, buffer, truncated, expectedRank);
+      const globalRank = rankInRows(buffer.rows, ptr.pointer.column, ptr.value, asc);
+      let matchedRank = globalRank;
+      let rankCheck = rankMatchesClaim(globalRank, numbers, explicitRanks, asc, insight.claim);
+
+      if (!rankCheck.matched) {
+        const subgroupRows = resolvePeerSubgroupRows(insight.evidence, ptr.pointer.column, buffer);
+        if (subgroupRows) {
+          const subgroupRank = rankInRows(subgroupRows, ptr.pointer.column, ptr.value, asc);
+          const subgroupCheck = rankMatchesClaim(subgroupRank, numbers, explicitRanks, asc, insight.claim);
+          if (subgroupCheck.matched) {
+            matchedRank = subgroupRank;
+            rankCheck = subgroupCheck;
+          }
+        }
+      }
+
+      const truncIssue = checkTruncationGate(insight, buffer, truncated, matchedRank);
       if (truncIssue) return { ...truncIssue, claimIndex };
 
-      const rankToken = numbers.find(
-        (n) => !n.isPercent && !n.isPercentagePoint && Number.isInteger(n.bare) && n.bare === expectedRank,
-      );
-      if (!rankToken) {
+      if (!rankCheck.matched) {
         return {
           claimIndex,
           claim: insight.claim,
-          expected: `rank ${expectedRank}`,
+          expected: `rank ${globalRank}`,
           found: numbers.map((n) => n.raw.trim()).join(", ") || "none",
-          reason: `rank claim does not match recomputed rank ${expectedRank} in buffer.`,
+          reason: `rank claim does not match recomputed rank ${globalRank} in buffer.`,
         };
       }
       for (const number of numbers) {
-        if (number === rankToken) continue;
+        if (number === rankCheck.rankToken) continue;
         if (number.isPercent || !numberGroundedInBuffer(number, insight.evidence, buffer)) {
           return {
             claimIndex,

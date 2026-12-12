@@ -29,6 +29,7 @@ const ENV_KEYS = [
   "AGENT_MODEL_ID_INTENT",
   "AGENT_MODEL_ID_SQL",
   "AGENT_MODEL_ID_SYNTHESIS",
+  "AGENT_MODEL_ID_VIZ",
 ];
 
 let savedEnv: Record<string, string | undefined>;
@@ -60,7 +61,7 @@ function asReal(model: AnyChatModel): ChatOpenAI {
 
 describe("chat-model factory", () => {
   it("routes every profile to ChatOpenAI with maxRetries=0 by default (no hidden SDK retry)", () => {
-    for (const profile of ["intent", "sql", "synthesis"] as const) {
+    for (const profile of ["intent", "sql", "synthesis", "viz"] as const) {
       const model = asReal(createChatModel(profile));
       expect(model).toBeInstanceOf(ChatOpenAI);
       expect(model.caller.maxRetries).toBe(0);
@@ -85,14 +86,16 @@ describe("chat-model factory", () => {
     process.env.AGENT_MODEL_ID_SQL = "probe-sql";
     expect(asReal(createChatModel("sql")).model).toBe("probe-sql");
     expect(asReal(createChatModel("intent")).model).toBe("probe-shared");
+    process.env.AGENT_MODEL_ID_SYNTHESIS = "probe-synthesis";
+    expect(asReal(createChatModel("synthesis")).model).toBe("probe-synthesis");
+    expect(asReal(createChatModel("viz")).model).toBe("probe-shared");
+    process.env.AGENT_MODEL_ID_VIZ = "probe-viz";
+    expect(asReal(createChatModel("viz")).model).toBe("probe-viz");
   });
 
-  it("caps Nemotron reasoning on the NVIDIA endpoint", () => {
+  it("does not inject provider-specific reasoning_budget overrides", () => {
     process.env.AGENT_MODEL_BASE_URL = "https://integrate.api.nvidia.com/v1";
     process.env.AGENT_MODEL_ID = "nvidia/nemotron-3.5-lightning-30b-a3b";
-    expect(asReal(createChatModel("sql")).modelKwargs).toEqual({ reasoning_budget: 1024 });
-
-    process.env.AGENT_MODEL_BASE_URL = "https://example.com/v1";
     expect(asReal(createChatModel("sql")).modelKwargs).toEqual({});
   });
 

@@ -49,6 +49,30 @@ interface MetricDefinition {
 }
 
 const METRIC_DEFS: Record<string, MetricDefinition> = {
+  orphan_channel_order_count: {
+    metricName: "orphan_channel_order_count",
+    chunkId: "table:channels",
+    baseTable: "orders",
+    expression: "COUNT(DISTINCT o.order_id)",
+    alias: "orphan_channel_order_count",
+    requiredTables: ["orders", "channels"],
+  },
+  order_item_count: {
+    metricName: "order_item_count",
+    chunkId: "table:order_items",
+    baseTable: "order_items",
+    expression: "COUNT(oi.order_item_id)",
+    alias: "order_item_count",
+    requiredTables: ["orders", "order_items"],
+  },
+  payment_total: {
+    metricName: "payment_total",
+    chunkId: "column:payments.value_vnd",
+    baseTable: "payments",
+    expression: "COALESCE(SUM(p.value_vnd), 0)",
+    alias: "payments_total_vnd",
+    requiredTables: ["payments", "orders"],
+  },
   net_revenue: {
     metricName: "net_revenue",
     chunkId: "metric:net_revenue",
@@ -536,6 +560,9 @@ export class GovernedQueryCompiler {
     }
 
     const wherePredicates: string[] = [];
+    if (metricDefs.some((def) => def.metricName === "orphan_channel_order_count")) {
+      wherePredicates.push("ch.channel_id IS NULL");
+    }
 
     if (query.timeRange?.trim()) {
       let tr = query.timeRange.trim();
@@ -553,7 +580,7 @@ export class GovernedQueryCompiler {
     }
 
     for (const def of metricDefs) {
-      if (def.defaultFilter && !query.filters.some((f) => f.field.includes("status"))) {
+      if (def.defaultFilter && !(def.metricName === "net_revenue" && metricDefs.some((metric) => metric.metricName === "payment_total")) && !query.filters.some((f) => f.field.includes("status"))) {
         wherePredicates.push(def.defaultFilter);
       }
     }
@@ -566,6 +593,10 @@ export class GovernedQueryCompiler {
     if (needsAntiFanoutCte) {
       citations.add("join_rule:orders_items_payments");
       requiredTables.add("orders");
+      const perOrderReconciliation = metricDefs.length === 2 &&
+        metricDefs.some((def) => def.metricName === "net_revenue") &&
+        metricDefs.some((def) => def.metricName === "payment_total") &&
+        selectDimensions.length === 1 && selectDimensions[0]?.sql === "o.order_id";
       const ctes: string[] = [];
       const outerSelectCols: string[] = [];
       const outerJoins: string[] = [];
@@ -576,10 +607,12 @@ export class GovernedQueryCompiler {
 
       if (requiredTables.has("order_items")) {
         ctes.push(
-          `items_agg AS (\n  SELECT order_id, COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END), 0) AS net_revenue_vnd,\n         COALESCE(SUM(oi.price_vnd + oi.freight_vnd), 0) AS gmv_vnd\n  FROM public.order_items oi\n  JOIN public.orders o USING (order_id)\n  GROUP BY order_id\n)`,
+          `items_agg AS (\n  SELECT oi.order_id, COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END), 0) AS net_revenue_vnd,\n         COALESCE(SUM(oi.price_vnd + oi.freight_vnd), 0) AS gmv_vnd\n  FROM public.order_items oi\n  JOIN public.orders o USING (order_id)\n  GROUP BY oi.order_id\n)`,
         );
         outerJoins.push("LEFT JOIN items_agg i USING (order_id)");
-        outerSelectCols.push("COALESCE(SUM(i.net_revenue_vnd), 0) AS net_revenue_vnd");
+        outerSelectCols.push(perOrderReconciliation
+          ? "COALESCE(i.net_revenue_vnd, 0) AS net_revenue_vnd"
+          : "COALESCE(SUM(i.net_revenue_vnd), 0) AS net_revenue_vnd");
       }
 
       if (requiredTables.has("payments")) {
@@ -587,13 +620,15 @@ export class GovernedQueryCompiler {
           `payments_agg AS (\n  SELECT order_id, COALESCE(SUM(value_vnd), 0) AS payments_total_vnd\n  FROM public.payments\n  GROUP BY order_id\n)`,
         );
         outerJoins.push("LEFT JOIN payments_agg p USING (order_id)");
-        outerSelectCols.push("COALESCE(SUM(p.payments_total_vnd), 0) AS payments_total_vnd");
+        outerSelectCols.push(perOrderReconciliation
+          ? "COALESCE(p.payments_total_vnd, 0) AS payments_total_vnd"
+          : "COALESCE(SUM(p.payments_total_vnd), 0) AS payments_total_vnd");
       }
 
       const whereClause =
         wherePredicates.length > 0 ? `WHERE ${wherePredicates.join(" AND ")}` : "";
       const groupClause =
-        groupByExpressions.length > 0
+        groupByExpressions.length > 0 && !perOrderReconciliation
           ? `GROUP BY ${groupByExpressions.join(", ")}`
           : "";
 
@@ -699,7 +734,8 @@ export class GovernedQueryCompiler {
           !joinedTables.has(edge.toTable) &&
           requiredTables.has(edge.toTable)
         ) {
-          joins.push(edge.joinSql);
+          joins.push(edgeKey === "orders->channels" && metricDefs.some((def) => def.metricName === "orphan_channel_order_count")
+            ? "LEFT JOIN public.channels ch USING (channel_id)" : edge.joinSql);
           joinedTables.add(edge.toTable);
           progressed = true;
         } else if (

@@ -52,7 +52,7 @@ import {
   type QueryCostPolicy,
 } from "./costPolicy.js";
 import { escapeUntrustedText, serializeUntrusted } from "../untrusted.js";
-import { MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
+import { DETAIL_QUERY_LIMIT, MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
 import { findRestrictedColumnMention, loadSqlIdentifierAliases } from "../semantic/catalog.js";
 import {
   escapedIlikePattern,
@@ -1303,7 +1303,8 @@ export class ValidatedQueryExecutor {
         }
         columns = parsedRun.data.columns;
         rows = parsedRun.data.rows.slice(0, TRANSIENT_ROW_BUFFER_MAX);
-        truncated = parsedRun.data.truncated;
+        truncated = parsedRun.data.truncated ||
+          (finalSql !== sql && rows.length >= DETAIL_QUERY_LIMIT);
         maskedColumns = parsedRun.data.maskedColumns;
         partials.rowsFetched = rows.length;
         partials.rowCount = parsedRun.data.rowCount;

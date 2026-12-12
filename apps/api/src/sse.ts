@@ -239,8 +239,12 @@ export function vizPayload(state: AgentState): Record<string, unknown> | null {
   if (!report.success) return null;
   const openuiLang = "openuiLang" in spec && typeof spec.openuiLang === "string"
     ? spec.openuiLang.slice(0, 30000) : "";
+  const chartTitle =
+    "chartTitle" in spec && typeof spec.chartTitle === "string" && spec.chartTitle.trim().length > 0
+      ? spec.chartTitle.trim().slice(0, 200)
+      : "Kết quả phân tích";
   const payload = {
-    title: "Kết quả phân tích",
+    title: chartTitle,
     report: report.data,
     openuiLang,
     resultPreview: artifacts.resultPreview,

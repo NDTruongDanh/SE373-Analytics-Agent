@@ -129,7 +129,7 @@ describe("UC-03 VIZ seam", () => {
     expect(spec.kind).toBe("insight_report");
     expect(spec.report.chartType).toBe("bar");
     expect(spec.report.insights).toEqual([]);
-    expect(spec.report.caveats.join(" ")).toMatch(/no model key/);
+    expect(spec.report.caveats.join(" ")).toMatch(/Chưa cấu hình mô hình/);
     expect(spec.deterministic).toBe(true);
     expect(spec.openuiLang).toContain("chart = BarChart(labels, [s1]");
     // Never touches the answer seam's fields.
@@ -171,7 +171,8 @@ describe("UC-03 VIZ seam", () => {
     expect(seen.prompts).toHaveLength(1);
     expect(seen.prompts[0]).toContain(UNTRUSTED_DATA_OPEN);
     expect(seen.prompts[0]).toContain(UNTRUSTED_DATA_CLOSE);
-    expect(seen.prompts[0]).toContain("Write insights and caveats in the same language as the question");
+    expect(seen.prompts[0]).toContain("tiếng Việt tự nhiên");
+    expect(seen.prompts[0]).not.toContain('write "cause unknown"');
     expect(out.budget?.llmCalls).toBe(1);
   });
 
@@ -350,7 +351,7 @@ describe("UC-03 VIZ seam", () => {
       const failSpec = failOut.vizSpec as Uc03VizSpec;
       expect(failCalls).toBe(3);
       expect(failSpec.repairs).toBe(0);
-      expect(failSpec.report.caveats.join(" ")).toContain("rate-limited");
+      expect(failSpec.report.caveats.join(" ")).toContain("tạm thời quá tải");
       expect(failOut.budget).toEqual({ llmCalls: 3, tokensUsed: 0 });
     } finally {
       if (saved.max === undefined) delete process.env.AGENT_MODEL_MAX_RETRIES;
@@ -447,7 +448,7 @@ describe("UC-03 VIZ seam", () => {
       rtTrunc,
     );
     const truncSpec = truncated.vizSpec as Uc03VizSpec;
-    expect(truncSpec.report.caveats.join(" ")).toMatch(/truncated/i);
+    expect(truncSpec.report.caveats.join(" ")).toMatch(/bị cắt bớt/i);
   });
 
   it("validates claims against the 1,000-row transient buffer beyond the 50-row preview", async () => {
@@ -674,7 +675,7 @@ describe("UC-03 VIZ seam", () => {
     expect(timeoutSpec.report.chartType).toBe("table");
     expect(timeoutSpec.report.chartSpec.chart).toBe("Table");
     expect(timeoutSpec.report.caveats.join(" ")).toBe(
-      "Insight synthesis timed out; showing the result table instead.",
+      "Quá trình tạo nhận định vượt quá thời gian chờ; đang hiển thị bảng dữ liệu kết quả.",
     );
 
     const abortModel: VizModelLike = {
@@ -707,7 +708,7 @@ describe("UC-03 VIZ seam", () => {
     expect(abortSpec.report.chartType).toBe("table");
     expect(abortSpec.report.chartSpec.chart).toBe("Table");
     expect(abortSpec.report.caveats.join(" ")).toBe(
-      "Insight synthesis was aborted; showing the result table instead.",
+      "Quá trình tạo nhận định đã bị hủy; đang hiển thị bảng dữ liệu kết quả.",
     );
   });
 
@@ -809,7 +810,7 @@ describe("UC-03 VIZ seam", () => {
     expect(crashSpec.report.chartType).toBe("table");
     expect(crashSpec.report.chartSpec.chart).toBe("Table");
     expect(crashSpec.report.caveats.join(" ")).toBe(
-      "Insight synthesis failed unexpectedly; showing the result table instead.",
+      "Không thể tạo nhận định do gặp sự cố bất ngờ; đang hiển thị bảng dữ liệu kết quả.",
     );
 
     // Mismatched chartSpec.series values trigger chart validation repairs (3 attempts -> 2 repairs)
@@ -834,7 +835,7 @@ describe("UC-03 VIZ seam", () => {
     expect(barFailSpec.report.chartType).toBe("table");
     expect(barFailSpec.report.chartSpec.chart).toBe("Table");
     expect(barFailSpec.report.caveats.join(" ")).toBe(
-      "Draft validation failed after 2 chart repairs; showing the result table instead.",
+      "Không thể xác minh biểu đồ sau 2 lần chỉnh sửa; đang hiển thị bảng dữ liệu kết quả.",
     );
 
     const tableBuffer = {
@@ -865,7 +866,55 @@ describe("UC-03 VIZ seam", () => {
     expect(tableFailSpec.repairs).toBe(2);
     expect(tableFailSpec.report.chartType).toBe("table");
     expect(tableFailSpec.report.caveats.join(" ")).toBe(
-      "Draft validation failed after 2 chart repairs; showing the result table instead.",
+      "Không thể xác minh biểu đồ sau 2 lần chỉnh sửa; đang hiển thị bảng dữ liệu kết quả.",
     );
+  });
+
+  it("humanizes raw SQL column names, enum codes, ISO timestamps, and missing axis labels on LLM drafts", async () => {
+    const rawBuffer = {
+      columns: ["month", "order_count"],
+      rows: [
+        { month: "2026-01-01T00:00:00.000Z", order_count: 70230 },
+        { month: "2026-02-01T00:00:00.000Z", order_count: 68600 },
+      ],
+    };
+    const draft = {
+      chartType: "line",
+      chartSpec: {
+        chart: "LineChart",
+        labels: ["2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z"],
+        series: [{ category: "order_count", values: [70230, 68600] }],
+      },
+      chartReason: "Biểu đồ đường thể hiện xu hướng số đơn hàng theo tháng.",
+      insights: [
+        {
+          claim: "Tháng 1/2026 có 70.230 đơn hàng.",
+          derivation: "cell",
+          evidence: [{ column: "order_count", rowKey: "2026-01-01T00:00:00.000Z", value: 70230 }],
+        },
+      ],
+      caveats: [],
+    };
+    const { seen, rt } = harness();
+    const out = await createUc03Viz({ model: scriptedModel([draft], seen) })(
+      stateOf({
+        question: "Xu hướng số đơn hàng theo từng tháng trong năm 2026?",
+        status: "ok",
+        ...rawBuffer,
+        resultPreview: rawBuffer.rows,
+      }),
+      rt,
+    );
+    const spec = out.vizSpec as Uc03VizSpec;
+    expect(spec.chartTitle).toBe("Xu hướng số đơn hàng theo từng tháng trong năm 2026");
+    expect(spec.report.chartSpec).toEqual({
+      chart: "LineChart",
+      labels: ["Tháng 1/2026", "Tháng 2/2026"],
+      series: [{ category: "Số đơn hàng", values: [70230, 68600] }],
+      xLabel: "Tháng",
+      yLabel: "Số đơn hàng",
+    });
+    expect(spec.openuiLang).toContain('Series("Số đơn hàng"');
+    expect(spec.openuiLang).toContain('"Tháng 1/2026"');
   });
 });
