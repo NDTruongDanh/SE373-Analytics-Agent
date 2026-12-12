@@ -25,6 +25,7 @@ import {
   type BudgetTripReason,
 } from "../../queryExecutor/budgets.js";
 import { takeTransientQueryBuffer } from "../../queryExecutor/transientBuffer.js";
+import { isCompiledQuarterlyCategoryMom } from "../../queryExecutor/quarterlyCategoryMom.js";
 import {
   classifyModelError,
   classifyModelReaskFailure,
@@ -424,8 +425,9 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
     const scalarSql = (state.sql ?? "").replace(/^(?:\s*--[^\n]*\n)*/, "").trim();
     const deterministicScalar = !truncated && selection.chartType === "none" &&
       buffer.columns.length === 1 && buffer.rows.length === 1 && state.answerText.trim().length > 0 &&
-      /^select\s+(?:count|sum|avg|min|max)\s*\(/i.test(scalarSql) && simpleQuestion;
-    const model = hasRcaReportWithoutRows || deterministicReconciliation || deterministicScalar
+      /^select\s+(?:coalesce\s*\(\s*)?(?:count|sum|avg|min|max)\s*\(/i.test(scalarSql) && simpleQuestion;
+    const deterministicMom = !truncated && isCompiledQuarterlyCategoryMom(state.question, state.sql);
+    const model = hasRcaReportWithoutRows || deterministicReconciliation || deterministicScalar || deterministicMom
       ? null : resolveModel(deps, state);
     const stateCaveats = state.caveats ?? [];
     const baseCaveats = [
@@ -452,7 +454,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
 
     if (model === null || state.status === "no_data") {
       const caveats =
-        model === null && state.status === "ok" && !hasRcaReportWithoutRows && !deterministicReconciliation && !deterministicScalar
+        model === null && state.status === "ok" && !hasRcaReportWithoutRows && !deterministicReconciliation && !deterministicScalar && !deterministicMom
           ? [...baseCaveats, "Chưa cấu hình mô hình tổng hợp nhận định; đang hiển thị biểu đồ từ dữ liệu thực tế."]
           : baseCaveats;
       report = fallbackReport(buffer, selection.chartType, selection.reason, caveats);

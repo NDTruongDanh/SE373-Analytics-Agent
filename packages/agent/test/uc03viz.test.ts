@@ -13,6 +13,8 @@ import {
 } from "../src/subgraphs/uc03/synthesize.js";
 import { setTransientQueryBuffer } from "../src/queryExecutor/transientBuffer.js";
 import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from "../src/constants.js";
+import { compileQuarterlyCategoryMom } from "../src/queryExecutor/quarterlyCategoryMom.js";
+import { buildSpecForChart } from "../src/subgraphs/uc03/specBuilders.js";
 
 function stateOf(partial: Record<string, unknown>): AgentState {
   // Plain-object state: the frozen root validates on invoke, but the seam
@@ -112,6 +114,36 @@ function barDraft(claim = "South led with 5,200M VND.") {
 }
 
 describe("UC-03 VIZ seam", () => {
+
+  it("pivots complete category-month revenue into separate line series without mixing MoM units", async () => {
+    const { seen, rt } = harness();
+    const question = "So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 2?";
+    const rows = [
+      { category: "A", month: "2025-01-01", net_revenue_vnd: "10", mom_pct: "-5" },
+      { category: "A", month: "2025-02-01", net_revenue_vnd: "20", mom_pct: "100" },
+      { category: "A", month: "2025-03-01", net_revenue_vnd: "30", mom_pct: "50" },
+      { category: "B", month: "2025-01-01", net_revenue_vnd: "40", mom_pct: null },
+      { category: "B", month: "2025-02-01", net_revenue_vnd: "50", mom_pct: "25" },
+      { category: "B", month: "2025-03-01", net_revenue_vnd: "60", mom_pct: "20" },
+    ];
+    const buffer = { columns: ["category", "month", "net_revenue_vnd", "mom_pct"], rows };
+    const sql = compileQuarterlyCategoryMom(question)!.sql;
+    const out = await createUc03Viz({ model: scriptedModel([], seen), buffer })(stateOf({
+      status: "ok", question, sql, columns: buffer.columns, resultPreview: rows, rowCount: 6,
+    }), rt);
+    const report = (out.vizSpec as Uc03VizSpec).report;
+    expect(seen.prompts).toHaveLength(0);
+    expect(report.chartType).toBe("line");
+    expect(report.chartSpec.chart).toBe("LineChart");
+    if (report.chartSpec.chart === "LineChart") {
+      expect(report.chartSpec.labels).toHaveLength(3);
+      expect(report.chartSpec.series).toEqual([
+        { category: "A", values: [10, 20, 30] },
+        { category: "B", values: [40, 50, 60] },
+      ]);
+    }
+    expect(buildSpecForChart("line", { ...buffer, rows: rows.slice(0, -1) })).toBeNull();
+  });
 
   it("does not request an insight for a simple scalar aggregate already answered", async () => {
     const { seen, rt } = harness();

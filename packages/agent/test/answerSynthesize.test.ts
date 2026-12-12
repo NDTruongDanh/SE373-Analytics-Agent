@@ -50,6 +50,15 @@ function baseState(overrides: Partial<AgentState> = {}): AgentState {
 
 describe("synthesizeAnswer & createAnswerSynthesizer", () => {
 
+  it("labels month-over-month values as percentages in deterministic results", () => {
+    const out = synthesizeAnswer(baseState({
+      columns: ["category", "month", "net_revenue_vnd", "mom_pct"], rowCount: 1,
+      resultPreview: [{ category: "A", month: "2025-01-01", net_revenue_vnd: "100", mom_pct: "-5" }],
+    }));
+    expect(out.answerText).toContain("Tăng trưởng so với tháng trước (%)");
+    expect(out.answerText).toContain("-5");
+  });
+
   it("returns a verified scalar count without another model call while preserving the budget", async () => {
     let calls = 0;
     const model = {
@@ -92,7 +101,7 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     const state = baseState({
       columns: ["net_revenue_vnd"], resultPreview: [{ net_revenue_vnd: "1234567" }], rowCount: 1,
       semanticChunks: [{ chunkId: "metric:net_revenue" }] as AgentState["semanticChunks"],
-      sql: "-- @citations: metric:net_revenue\nSELECT SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id)",
+      sql: "-- @citations: metric:net_revenue\nSELECT COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd END), 0) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id)",
       budget: { llmCalls: 2, tokensUsed: 100, maxLlmCalls: 20, maxTokens: 60000, deadlineMs: Date.now() + 10_000 },
     });
     const out = await createAnswerSynthesizer({ model })(state, { emit: () => "", config: {} } as RootRuntime);

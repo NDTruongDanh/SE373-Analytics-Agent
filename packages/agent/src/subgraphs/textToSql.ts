@@ -38,6 +38,8 @@ import {
   type McpToolCaller,
 } from "../queryExecutor/executor.js";
 import { buildGovernedQueryFromIntent } from "../queryExecutor/index.js";
+import { normalizeMetricName } from "../queryExecutor/semanticCompiler.js";
+import { compileQuarterlyCategoryMom } from "../queryExecutor/quarterlyCategoryMom.js";
 import { setTransientQueryBuffer } from "../queryExecutor/transientBuffer.js";
 import {
   callMcpTool,
@@ -1907,7 +1909,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       clarificationUpdate = { ...clarificationUpdate, intent };
     }
     const reconciliationRange = reconciliationMonthRange(activeState.question);
-    const runQuery = (initialSql?: string) => {
+    const runQuery = (initialSql?: string, initialTables?: string[]) => {
       const { intent } = activeState;
       const governedIntent = reconciliationRange && intent.timeRange === reconciliationRange
         ? { ...intent, requestedMetrics: [...intent.requestedMetrics, "payment_total"] }
@@ -1915,7 +1917,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       const governedQuery = initialSql
         ? undefined
         : buildGovernedQueryFromIntent(governedIntent, governedRequiredTables, activeState.question);
-      const tables = initialSql ? scopedTables : candidateTables;
+      const tables = initialSql ? initialTables ?? scopedTables : candidateTables;
       const includeOrders = Boolean(
         intent.timeRange &&
         tables.includes("order_items") &&
@@ -1944,9 +1946,19 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         ...(onThoughtSummary ? { onThoughtSummary } : {}),
       });
     };
+    const requestedMetrics = [activeState.intent.metric, ...activeState.intent.requestedMetrics]
+      .filter((metric): metric is string => typeof metric === "string" && metric.length > 0);
+    const retrievedIds = new Set(workingChunks.map((chunk) => chunk.chunkId));
+    const momCandidate = (!activeState.analysisState || activeState.analysisTopicChanged) &&
+      activeState.intent.filters.length === 0 && requestedMetrics.length > 0 &&
+      requestedMetrics.every((metric) => normalizeMetricName(metric) === "net_revenue") &&
+      retrievedIds.has("metric:net_revenue") && retrievedIds.has("join_rule:order_items_products_categories")
+      ? compileQuarterlyCategoryMom(activeState.question) : undefined;
+    const momQuery = momCandidate && momCandidate.tables.every((name) => publicTables.some((table) => table.name === name))
+      ? momCandidate : undefined;
     let result: ExecutorResult = countScope
       ? { status: "needs_clarification", reason: "Choose an order purchase date range.", table: countScope.table, sql: null, attempts: 0 }
-      : await runQuery();
+      : await runQuery(momQuery?.sql, momQuery?.tables);
     if (result.status === "needs_clarification") {
       if (activeState.clarificationAttempts >= 2) {
         return {

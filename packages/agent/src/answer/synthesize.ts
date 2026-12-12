@@ -2,6 +2,7 @@ import { redactPII } from "@shared/access-policy";
 import { InsightReportSchema } from "@shared/contracts";
 import { BUDGET_LIMITS } from "../constants.js";
 import { createChatModel } from "../models/factory.js";
+import { isCompiledQuarterlyCategoryMom } from "../queryExecutor/quarterlyCategoryMom.js";
 import {
   budgetTripReasonFromError,
   checkBudget,
@@ -263,7 +264,7 @@ function shouldUseScalarAggregateFallback(state: AgentState): boolean {
       state.resultTruncated || state.rowCount !== 1 ||
       state.columns.length !== 1 || state.resultPreview.length !== 1) return false;
   const sql = (state.sql ?? "").replace(/^(?:\s*--[^\n]*\n)*/, "").trim();
-  if (!/^select\s+(?:count|sum|avg|min|max)\s*\(/i.test(sql)) return false;
+  if (!/^select\s+(?:coalesce\s*\(\s*)?(?:count|sum|avg|min|max)\s*\(/i.test(sql)) return false;
   const row = state.resultPreview[0]!;
   const column = state.columns[0]!;
   if (Object.keys(row).length !== 1 || !(column in row)) return false;
@@ -287,7 +288,8 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
     const shouldDraft = state.route === "text-to-sql" && state.status === "ok" &&
       !state.budgetExceeded && state.answerText.trim() === "" &&
       readVerifiedInsights(state.vizSpec) === null && !skipModelAfterVizFailure(state.vizSpec) &&
-      state.resultPreview.length > 0 && !reconciliation && !shouldUseScalarAggregateFallback(state);
+      state.resultPreview.length > 0 && !reconciliation && !shouldUseScalarAggregateFallback(state) &&
+      !isCompiledQuarterlyCategoryMom(state.question, state.sql);
     if (shouldDraft) {
       const model = deps.model === null ? null : deps.model ??
         (process.env.AGENT_MODEL_API_KEY ? createChatModel("synthesis") : null);

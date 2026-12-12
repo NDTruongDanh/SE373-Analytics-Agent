@@ -8,6 +8,7 @@ import {
   type GovernedQuery,
 } from "../src/queryExecutor/semanticCompiler.js";
 import { localQuerySafetyGate } from "../src/queryExecutor/safetyGate.js";
+import { compileQuarterlyCategoryMom } from "../src/queryExecutor/quarterlyCategoryMom.js";
 
 const testCatalog: SchemaCatalog = {
   tables: [
@@ -224,6 +225,28 @@ describe("GovernedQueryCompiler", () => {
     ).toBe(false);
   });
 
+  it("compiles quarter-ranked categories with previous-month inputs through existing guards", async () => {
+    const query = compileQuarterlyCategoryMom("So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 4?");
+    expect(query).toBeDefined();
+    expect(query!.sql).toContain("DATE '2024-12-01'");
+    expect(query!.sql).toContain("DATE '2025-04-01'");
+    expect(query!.sql).toContain("LIMIT 4");
+    expect(query!.sql).toContain("NULLIF(previous_month, 0)");
+    expect(compileQuarterlyCategoryMom("So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 4 ở miền Bắc?")).toBeUndefined();
+    expect(compileQuarterlyCategoryMom("So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 99?")).toBeUndefined();
+    const catalog: SchemaCatalog = { tables: [...testCatalog.tables, { name: "categories", columns: [
+      { name: "category_id", type: "text", nullable: false, sensitive: false, large: false },
+      { name: "name_vi", type: "text", nullable: false, sensitive: false, large: false },
+    ] }] };
+    const guard = await sqlGuard(query!.sql, catalog);
+    expect(guard.ok, JSON.stringify(guard)).toBe(true);
+    if (guard.ok) {
+      const gate = localQuerySafetyGate(query!.sql, guard, catalog);
+      expect(gate.verdict, JSON.stringify(gate)).toBe("pass");
+      const policy = await new ColumnScopePolicy().check({ ast: guard.ast, sql: query!.sql, catalog, principal: { userId: "u", scopes: ["schema:read", "data:read"] } });
+      expect(policy.allowed, JSON.stringify(policy)).toBe(true);
+    }
+  });
   describe("buildGovernedQueryFromIntent", () => {
     it("builds a governed query for order_count by status on orders", () => {
       const built = buildGovernedQueryFromIntent(

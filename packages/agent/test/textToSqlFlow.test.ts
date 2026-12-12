@@ -250,6 +250,37 @@ function makeSqlModel(sql: string, tablesUsed: string[], capturedPrompts?: strin
 }
 
 describe("end-to-end UC-01 flow through buildRootGraph", () => {
+
+  it("routes a grounded quarter-over-month category request through the validated executor", async () => {
+    const question = "So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 2?";
+    const chunks = [
+      semanticChunk({ chunkId: "metric:net_revenue", docType: "metric", metricName: "net_revenue", tables: ["orders", "order_items"] }),
+      semanticChunk({ chunkId: "join_rule:order_items_products_categories", docType: "join_rule", tables: ["order_items", "products", "categories"] }),
+    ];
+    const run = vi.fn(async (input: ExecutorRunInput) => ({
+      status: "ok" as const, sql: input.initialSql ?? null, tablesUsed: ["orders", "order_items", "products", "categories"],
+      columns: ["category", "month", "net_revenue_vnd", "mom_pct"],
+      rows: [{ category: "A", month: "2025-01-01", net_revenue_vnd: "10", mom_pct: "5" }],
+      maskedColumns: [], attempts: 1,
+    }));
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(), retrieve: createRetrieveSemantic({ search: async () => chunks }),
+      synthesize: createAnswerSynthesizer({ model: null }),
+      textToSql: {
+        listTables: async () => [...BASE_CATALOG, { name: "products", schema: "public", description: "Products" }, { name: "categories", schema: "public", description: "Categories" }],
+        semanticSearch: async () => chunks,
+        intentModel: makeIntentModel({ metric: "doanh thu thuần", dimensions: ["category", "month"], filters: [], timeRange: "Q1 2025", requestedMetrics: ["doanh thu thuần"], schemaEntities: ["orders", "order_items", "products", "categories"], queryMode: "standard_query" }).model,
+        executor: { run },
+      },
+    });
+    const out = await graph.invoke({ question, route: "text-to-sql" }, runConfig("mom-flow", "mom-flow-run"));
+    expect(out.status).toBe("ok");
+    expect(run).toHaveBeenCalledOnce();
+    const input = run.mock.calls[0]![0];
+    expect(input.initialSql).toContain("DATE '2024-12-01'");
+    expect(input.initialSql).toContain("NULLIF(previous_month, 0)");
+    expect(input.candidateTables).toEqual(["orders", "order_items", "products", "categories"]);
+  });
   it("returns an error for invalid JSON from the intent model", async () => {
     const run = vi.fn();
     const graph = buildRootGraph({

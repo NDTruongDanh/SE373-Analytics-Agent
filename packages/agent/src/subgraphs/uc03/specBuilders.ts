@@ -40,6 +40,33 @@ function buildLine(buffer: SelectorBuffer): OpenuiChartSpec | null {
   const time = roles.timeColumns[0];
   const seriesCols = roles.numericColumns.slice(0, MAX_SPEC_SERIES);
   if (time === undefined || seriesCols.length === 0) return null;
+  const categories = effectiveCategoricalColumns(roles, buffer);
+  if (categories.length === 1) {
+    const category = categories[0]!;
+    const nonRatio = seriesCols.filter((column) => !/(?:pct|percent|ratio|rate)/i.test(column));
+    const valueColumn = nonRatio.length === 1 ? nonRatio[0] : undefined;
+    const times = [...new Set(buffer.rows.map((row) => String(row[time] ?? "")))].sort();
+    const groups = [...new Set(buffer.rows.map((row) => String(row[category] ?? "")))];
+    if (!valueColumn || times.some((value) => value === "") || groups.some((value) => value === "") ||
+        groups.length === 0 || groups.length > MAX_SPEC_SERIES || buffer.rows.length !== times.length * groups.length) return null;
+    const series = groups.map((group) => {
+      const groupRows = buffer.rows.filter((row) => String(row[category]) === group);
+      const values = times.map((period) => {
+        const matches = groupRows.filter((row) => String(row[time]) === period);
+        return matches.length === 1 ? toNumberCell(matches[0]![valueColumn]) : null;
+      });
+      return { category: stringCell(group, category), values };
+    });
+    if (series.some((item) => item.values.some((value) => value === null))) return null;
+    return {
+      chart: "LineChart",
+      labels: times.map((value) => stringCell(value, time)),
+      series: series.map((item) => ({ category: item.category, values: item.values as number[] })),
+      variant: "linear",
+      xLabel: displayColumnLabel(time).slice(0, 128),
+      yLabel: displayColumnLabel(valueColumn).slice(0, 128),
+    };
+  }
   const rows = numericRows(buffer, seriesCols);
   if (rows.length === 0) return null;
   return {
