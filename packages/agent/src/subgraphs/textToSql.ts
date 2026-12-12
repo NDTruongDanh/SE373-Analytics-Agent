@@ -520,6 +520,15 @@ const KNOWN_TOOL_NAMES = new Set([
 ]);
 
 function orderCountScope(question: string) {
+  const regional = /^(?:co bao nhieu|dem|tong so) don(?: hang)? (?:o trang thai )?([a-z][a-z0-9]*) cua khach(?: hang)? (?:o )?vung (bac|trung|nam)$/
+    .exec(foldAscii(question));
+  if (regional) {
+    const regions = { bac: "Bắc", trung: "Trung", nam: "Nam" } as const;
+    return {
+      table: "orders", status: regional[1],
+      region: regions[regional[2] as keyof typeof regions],
+    };
+  }
   const match = /^(?:co bao nhieu|dem|tong so) (don(?: hang)?|dong hang trong don|dong don hang|chi tiet don hang)(?: (?:o )?trang thai ([a-z][a-z0-9]*))?$/
     .exec(foldAscii(question));
   if (!match) return undefined;
@@ -533,9 +542,12 @@ function scopedOrderCountSql(scope: NonNullable<ReturnType<typeof orderCountScop
   if (!dates || dates[1]! >= dates[2]!) return undefined;
   const from = scope.table === "order_items"
     ? "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id"
-    : "public.orders o";
+    : scope.region
+      ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id JOIN public.regions r ON r.province = c.province"
+      : "public.orders o";
   const status = scope.status ? ` AND o.status = '${scope.status}'` : "";
-  return `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '${dates[1]}' AND o.purchase_date < DATE '${dates[2]}'${status}`;
+  const region = scope.region ? ` AND r.region_group = '${scope.region}'` : "";
+  return `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '${dates[1]}' AND o.purchase_date < DATE '${dates[2]}'${status}${region}`;
 }
 
 function clarificationForLargeQuery(table: string | undefined, options: string[], attempts: number) {
@@ -1883,7 +1895,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       ? orderCountScope(activeState.question)
       : undefined;
     const publicTables = effectiveCatalogTables.filter(({ schema }) => schema === "public");
-    const scopedTables = scope?.table === "order_items" ? ["order_items", "orders"] : ["orders"];
+    const scopedTables = scope?.table === "order_items" ? ["order_items", "orders"]
+      : scope?.region ? ["orders", "customers", "regions"]
+        : ["orders"];
     const countScope = scope && scopedTables.every((name) => publicTables.some((table) => table.name === name))
       ? scope
       : undefined;
