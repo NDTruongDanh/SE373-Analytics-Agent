@@ -49,6 +49,80 @@ function baseState(overrides: Partial<AgentState> = {}): AgentState {
 }
 
 describe("synthesizeAnswer & createAnswerSynthesizer", () => {
+
+  it("labels month-over-month values as percentages in deterministic results", () => {
+    const out = synthesizeAnswer(baseState({
+      columns: ["category", "month", "net_revenue_vnd", "mom_pct"], rowCount: 1,
+      resultPreview: [{ category: "A", month: "2025-01-01", net_revenue_vnd: "100", mom_pct: "-5" }],
+    }));
+    expect(out.answerText).toContain("Tăng trưởng so với tháng trước (%)");
+    expect(out.answerText).toContain("-5");
+  });
+
+  it("returns a verified scalar count without another model call while preserving the budget", async () => {
+    let calls = 0;
+    const model = {
+      invoke: async () => { calls++; return { content: "{}" }; },
+      stream: async function* () { calls++; yield { content: "{}" }; },
+    };
+    const state = baseState({
+      question: "Có bao nhiêu đánh giá?",
+      sql: "-- @citations: table:reviews\nSELECT COUNT(*) AS n FROM public.reviews",
+      columns: ["n"], resultPreview: [{ n: "42" }], rowCount: 1,
+      budget: { llmCalls: 2, tokensUsed: 100, maxLlmCalls: 20, maxTokens: 60000, deadlineMs: Date.now() + 10_000 },
+    });
+    const rt = { emit: () => "", config: {} } as RootRuntime;
+    const out = await createAnswerSynthesizer({ model })(state, rt);
+    expect(calls).toBe(0);
+    expect(out.status).toBeUndefined();
+    expect(out.answerText).toContain("42");
+
+    const expired = await createAnswerSynthesizer({ model })({
+      ...state,
+      budget: { ...state.budget, deadlineMs: Date.now() - 1 },
+    }, rt);
+    expect(calls).toBe(0);
+    expect(expired.status).toBe("error");
+    expect(expired.answerText).toContain("budget_exceeded");
+
+    await createAnswerSynthesizer({ model })({
+      ...state,
+      question: "Giải thích tại sao số đơn này thay đổi?",
+      budget: { ...state.budget, deadlineMs: Date.now() + 10_000 },
+    }, rt);
+    expect(calls).toBeGreaterThan(0);
+  });
+  it("preserves the metric definition in a verified scalar aggregate fallback", async () => {
+    let calls = 0;
+    const model = {
+      invoke: async () => { calls++; return { content: "{}" }; },
+      stream: async function* () { calls++; yield { content: "{}" }; },
+    };
+    const state = baseState({
+      columns: ["net_revenue_vnd"], resultPreview: [{ net_revenue_vnd: "1234567" }], rowCount: 1,
+      semanticChunks: [{ chunkId: "metric:net_revenue" }] as AgentState["semanticChunks"],
+      sql: "-- @citations: metric:net_revenue\nSELECT COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd END), 0) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id)",
+      budget: { llmCalls: 2, tokensUsed: 100, maxLlmCalls: 20, maxTokens: 60000, deadlineMs: Date.now() + 10_000 },
+    });
+    const out = await createAnswerSynthesizer({ model })(state, { emit: () => "", config: {} } as RootRuntime);
+    expect(calls).toBe(0);
+    expect(out.status).toBeUndefined();
+    expect(out.answerText).toContain("đơn đã giao trừ tiền hàng của đơn hoàn trả");
+    expect(out.answerText).toContain("VND");
+    expect(out.answerText).toContain("1.234.567");
+  });
+  it("explains the cited net revenue metric and its unit without inventing a definition for uncited data", async () => {
+    const state = baseState({ question: "doanh số ròng tháng 8/2026 là bao nhiêu?",
+      columns: ["net_revenue_vnd"], resultPreview: [{ net_revenue_vnd: 100 }],
+      semanticChunks: [{ chunkId: "metric:net_revenue" }] as AgentState["semanticChunks"],
+      sql: "-- @citations: metric:net_revenue\nSELECT SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id)" });
+    const rt = { emit: () => "", config: {} } as RootRuntime;
+    const out = await createAnswerSynthesizer({ model: null })(state, rt);
+    expect(out.answerText).toContain("đơn đã giao trừ tiền hàng của đơn hoàn trả");
+    expect(out.answerText).toContain("VND");
+    const uncited = await createAnswerSynthesizer({ model: null })({ ...state, semanticChunks: [] }, rt);
+    expect(uncited.answerText).not.toContain("đơn đã giao trừ");
+  });
   it("explains the grounded reconciliation metrics and preserves the partial-result caveat", async () => {
     const state = baseState({
       question: "Đối soát doanh thu và thanh toán theo từng đơn tháng 7?",

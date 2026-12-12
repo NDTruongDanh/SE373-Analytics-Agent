@@ -13,6 +13,9 @@ import {
 } from "../src/subgraphs/uc03/synthesize.js";
 import { setTransientQueryBuffer } from "../src/queryExecutor/transientBuffer.js";
 import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from "../src/constants.js";
+import { compileQuarterlyCategoryMom } from "../src/queryExecutor/quarterlyCategoryMom.js";
+import { compileQuarterlyTopProvince } from "../src/queryExecutor/quarterlyTopProvince.js";
+import { buildSpecForChart } from "../src/subgraphs/uc03/specBuilders.js";
 
 function stateOf(partial: Record<string, unknown>): AgentState {
   // Plain-object state: the frozen root validates on invoke, but the seam
@@ -112,6 +115,99 @@ function barDraft(claim = "South led with 5,200M VND.") {
 }
 
 describe("UC-03 VIZ seam", () => {
+
+  it("renders an explicitly compiled top-province result as a grounded bar chart", async () => {
+    const { seen, rt } = harness();
+    const question = "Top 2 tỉnh có doanh thu thuần cao nhất quý 4/2025?";
+    const buffer = { columns: ["province", "net_revenue_vnd"], rows: [
+      { province: "A", net_revenue_vnd: "80" }, { province: "B", net_revenue_vnd: "20" },
+    ] };
+    const sql = compileQuarterlyTopProvince(question)!.sql;
+    const out = await createUc03Viz({ model: scriptedModel([], seen), buffer })(stateOf({
+      status: "ok", question, sql, columns: buffer.columns, resultPreview: buffer.rows, rowCount: 2,
+    }), rt);
+    const report = (out.vizSpec as Uc03VizSpec).report;
+    expect(seen.prompts).toHaveLength(0);
+    expect(report.chartType).toBe("bar");
+    expect(report.insights).toHaveLength(0);
+    expect(report.chartSpec.chart).toBe("BarChart");
+    if (report.chartSpec.chart === "BarChart") expect(report.chartSpec.series[0]?.values).toEqual([80, 20]);
+  });
+
+  it("pivots complete category-month revenue into separate line series without mixing MoM units", async () => {
+    const { seen, rt } = harness();
+    const question = "So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 2?";
+    const rows = [
+      { category: "A", month: "2025-01-01", net_revenue_vnd: "10", mom_pct: "-5" },
+      { category: "A", month: "2025-02-01", net_revenue_vnd: "20", mom_pct: "100" },
+      { category: "A", month: "2025-03-01", net_revenue_vnd: "30", mom_pct: "50" },
+      { category: "B", month: "2025-01-01", net_revenue_vnd: "40", mom_pct: null },
+      { category: "B", month: "2025-02-01", net_revenue_vnd: "50", mom_pct: "25" },
+      { category: "B", month: "2025-03-01", net_revenue_vnd: "60", mom_pct: "20" },
+    ];
+    const buffer = { columns: ["category", "month", "net_revenue_vnd", "mom_pct"], rows };
+    const sql = compileQuarterlyCategoryMom(question)!.sql;
+    const out = await createUc03Viz({ model: scriptedModel([], seen), buffer })(stateOf({
+      status: "ok", question, sql, columns: buffer.columns, resultPreview: rows, rowCount: 6,
+    }), rt);
+    const report = (out.vizSpec as Uc03VizSpec).report;
+    expect(seen.prompts).toHaveLength(0);
+    expect(report.chartType).toBe("line");
+    expect(report.chartSpec.chart).toBe("LineChart");
+    if (report.chartSpec.chart === "LineChart") {
+      expect(report.chartSpec.labels).toHaveLength(3);
+      expect(report.chartSpec.series).toEqual([
+        { category: "A", values: [10, 20, 30] },
+        { category: "B", values: [40, 50, 60] },
+      ]);
+    }
+    expect(buildSpecForChart("line", { ...buffer, rows: rows.slice(0, -1) })).toBeNull();
+  });
+
+  it("does not request an insight for a simple scalar aggregate already answered", async () => {
+    const { seen, rt } = harness();
+    const buffer = { columns: ["n"], rows: [{ n: 7 }] };
+    const out = await createUc03Viz({ model: scriptedModel([], seen), buffer })(stateOf({
+      status: "ok", question: "Có bao nhiêu đơn?", answerText: "Kết quả là 7.",
+      columns: buffer.columns, resultPreview: buffer.rows, rowCount: 1,
+      sql: "-- @citations: table:orders\nSELECT COUNT(*) AS n FROM public.orders",
+    }), rt);
+    expect(seen.prompts).toHaveLength(0);
+    const report = (out.vizSpec as Uc03VizSpec).report;
+    expect(report.chartType).toBe("none");
+    expect(report.caveats.join(" ")).not.toMatch(/chưa cấu hình mô hình/i);
+  });
+
+  it("renders a truncated reconciliation as a table without a speculative model call", async () => {
+    const { seen, rt } = harness();
+    const buffer = {
+      columns: ["order_id", "net_revenue_vnd", "payments_total_vnd"],
+      rows: [{ order_id: "o1", net_revenue_vnd: 120, payments_total_vnd: 150 }],
+    };
+    const out = await createUc03Viz({ model: scriptedModel([], seen), buffer, truncated: true })(
+      stateOf({
+        status: "ok", question: "Đối soát theo từng đơn trong tháng?",
+        columns: buffer.columns, resultPreview: buffer.rows, resultTruncated: true,
+        sql: "-- @citations: join_rule:orders_items_payments, metric:net_revenue\nSELECT 1",
+      }), rt,
+    );
+    const report = (out.vizSpec as Uc03VizSpec).report;
+    expect(seen.prompts).toHaveLength(0);
+    expect(report.chartType).toBe("table");
+    expect(report.insights).toHaveLength(0);
+    expect(report.caveats.join(" ")).toMatch(/bị cắt bớt/i);
+    expect(report.caveats.join(" ")).not.toMatch(/chưa cấu hình mô hình/i);
+
+    const requested = harness();
+    await createUc03Viz({ model: scriptedModel([barDraft()], requested.seen), buffer, truncated: true })(
+      stateOf({
+        status: "ok", question: "Vẽ biểu đồ đối soát theo từng đơn?",
+        columns: buffer.columns, resultPreview: buffer.rows, resultTruncated: true,
+        sql: "-- @citations: join_rule:orders_items_payments, metric:net_revenue\nSELECT 1",
+      }), requested.rt,
+    );
+    expect(requested.seen.prompts.length).toBeGreaterThan(0);
+  });
   it("skips non-ok/no_data statuses without touching state", async () => {
     const { rt } = harness();
     const out = await createUc03Viz({ model: null })(
@@ -174,6 +270,20 @@ describe("UC-03 VIZ seam", () => {
     expect(seen.prompts[0]).toContain("tiếng Việt tự nhiên");
     expect(seen.prompts[0]).not.toContain('write "cause unknown"');
     expect(out.budget?.llmCalls).toBe(1);
+  });
+
+  it("omits a caveat contradicted by the executed region filter without dropping other caveats", async () => {
+    const { seen, rt } = harness();
+    const draft = { ...barDraft(), caveats: ["Không thể xác định rõ khách hàng thuộc vùng Bắc dựa trên dữ liệu cung cấp.", "Không có dữ liệu để so sánh với kỳ trước."] };
+    const state = stateOf({ status: "ok", ...BAR_BUFFER, resultPreview: BAR_BUFFER.rows,
+      sql: "SELECT c.region_group FROM customers c WHERE c.region_group = 'Bắc'" });
+    const out = await createUc03Viz({ model: scriptedModel([draft], seen) })(state, rt);
+    const caveats = (out.vizSpec as Uc03VizSpec).report.caveats;
+    expect(caveats).not.toContain(draft.caveats[0]);
+    expect(caveats).toContain(draft.caveats[1]);
+    const unfiltered = await createUc03Viz({ model: scriptedModel([draft], seen) })(
+      stateOf({ ...state, sql: "SELECT c.region_group FROM customers c" }), rt);
+    expect((unfiltered.vizSpec as Uc03VizSpec).report.caveats).toContain(draft.caveats[0]);
   });
 
   it("strips fabricated numbers and traces the removal", async () => {

@@ -8,6 +8,8 @@ import {
   type GovernedQuery,
 } from "../src/queryExecutor/semanticCompiler.js";
 import { localQuerySafetyGate } from "../src/queryExecutor/safetyGate.js";
+import { compileQuarterlyCategoryMom } from "../src/queryExecutor/quarterlyCategoryMom.js";
+import { compileQuarterlyTopProvince, hasOnlyMatchingTopQuarterFilters } from "../src/queryExecutor/quarterlyTopProvince.js";
 
 const testCatalog: SchemaCatalog = {
   tables: [
@@ -224,6 +226,55 @@ describe("GovernedQueryCompiler", () => {
     ).toBe(false);
   });
 
+  it("compiles quarter-ranked categories with previous-month inputs through existing guards", async () => {
+    const query = compileQuarterlyCategoryMom("So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 4?");
+    expect(query).toBeDefined();
+    expect(query!.sql).toContain("DATE '2024-12-01'");
+    expect(query!.sql).toContain("DATE '2025-04-01'");
+    expect(query!.sql).toContain("LIMIT 4");
+    const question = "Top 4 tỉnh có doanh thu thuần cao nhất quý 4/2025?";
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "order_date", operator: "quarter", value: "Q4 2025" }])).toBe(true);
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "order_date", operator: "quarter", value: "Q3 2025" }])).toBe(false);
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "status", operator: "=", value: "delivered" }])).toBe(false);
+    expect(query!.sql).toContain("NULLIF(previous_month, 0)");
+    expect(compileQuarterlyCategoryMom("So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 4 ở miền Bắc?")).toBeUndefined();
+    expect(compileQuarterlyCategoryMom("So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 99?")).toBeUndefined();
+    const catalog: SchemaCatalog = { tables: [...testCatalog.tables, { name: "categories", columns: [
+      { name: "category_id", type: "text", nullable: false, sensitive: false, large: false },
+      { name: "name_vi", type: "text", nullable: false, sensitive: false, large: false },
+    ] }] };
+    const guard = await sqlGuard(query!.sql, catalog);
+    expect(guard.ok, JSON.stringify(guard)).toBe(true);
+    if (guard.ok) {
+      const gate = localQuerySafetyGate(query!.sql, guard, catalog);
+      expect(gate.verdict, JSON.stringify(gate)).toBe("pass");
+      const policy = await new ColumnScopePolicy().check({ ast: guard.ast, sql: query!.sql, catalog, principal: { userId: "u", scopes: ["schema:read", "data:read"] } });
+      expect(policy.allowed, JSON.stringify(policy)).toBe(true);
+    }
+  });
+  it("compiles an explicit top-province ranking without dropping filters or changing the quarter", async () => {
+    const query = compileQuarterlyTopProvince("Top 4 tỉnh có doanh thu thuần cao nhất quý 4/2025?");
+    expect(query).toBeDefined();
+    expect(query!.sql).toContain("DATE '2025-10-01'");
+    expect(query!.sql).toContain("DATE '2026-01-01'");
+    expect(query!.sql).toContain("ORDER BY net_revenue_vnd DESC, c.province ASC");
+    expect(query!.sql).toContain("LIMIT 4");
+    const question = "Top 4 tỉnh có doanh thu thuần cao nhất quý 4/2025?";
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "order_date", operator: "quarter", value: "Q4 2025" }])).toBe(true);
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "order_date", operator: "quarter", value: "Q3 2025" }])).toBe(false);
+    expect(hasOnlyMatchingTopQuarterFilters(question, [{ field: "status", operator: "=", value: "delivered" }])).toBe(false);
+    expect(query!.sql).toContain("'returned'");
+    expect(compileQuarterlyTopProvince("Top 4 tỉnh có doanh thu thuần cao nhất quý 4/2025 ở miền Bắc?")).toBeUndefined();
+    expect(compileQuarterlyTopProvince("Top 4 tỉnh có doanh thu thuần thấp nhất quý 4/2025?")).toBeUndefined();
+    const guard = await sqlGuard(query!.sql, testCatalog);
+    expect(guard.ok, JSON.stringify(guard)).toBe(true);
+    if (guard.ok) {
+      const gate = localQuerySafetyGate(query!.sql, guard, testCatalog);
+      expect(gate.verdict, JSON.stringify(gate)).toBe("pass");
+      const policy = await new ColumnScopePolicy().check({ ast: guard.ast, sql: query!.sql, catalog: testCatalog, principal: { userId: "u", scopes: ["schema:read", "data:read"] } });
+      expect(policy.allowed, JSON.stringify(policy)).toBe(true);
+    }
+  });
   describe("buildGovernedQueryFromIntent", () => {
     it("builds a governed query for order_count by status on orders", () => {
       const built = buildGovernedQueryFromIntent(
@@ -257,6 +308,22 @@ describe("GovernedQueryCompiler", () => {
       );
     });
 
+    it("compiles a month only when the same explicit month and year occur in the question", () => {
+      const intent = { metric: "net_revenue", dimensions: [], filters: [], timeRange: "tháng 8/2026" };
+      const built = buildGovernedQueryFromIntent(intent, ["orders", "order_items"], "Doanh số ròng tháng 8/2026 là bao nhiêu?");
+      expect(built?.timeRange).toBe("o.purchase_date >= DATE '2026-08-01' AND o.purchase_date < DATE '2026-09-01'");
+      const sql = new GovernedQueryCompiler().compile(built!).sql;
+      expect(sql).toContain("'delivered'");
+      expect(sql).toContain("'returned'");
+      expect(sql).toContain("oi.price_vnd");
+      expect(buildGovernedQueryFromIntent(intent, ["orders", "order_items"], "Doanh số ròng là bao nhiêu?")).toBeUndefined();
+      expect(buildGovernedQueryFromIntent(intent, ["orders", "order_items"], "Doanh số ròng tháng 9/2026?")).toBeUndefined();
+      expect(buildGovernedQueryFromIntent(intent, ["orders", "order_items"], "So sánh tháng 8/2026 với tháng trước?")).toBeUndefined();
+      expect(buildGovernedQueryFromIntent(intent, ["orders", "order_items"], "Top 5 tháng 8/2026?")).toBeUndefined();
+      expect(buildGovernedQueryFromIntent(intent, ["orders", "order_items"], "Doanh thu từ tháng 8/2026?")).toBeUndefined();
+      const december = buildGovernedQueryFromIntent({ ...intent, timeRange: "tháng 12/2026" }, ["orders", "order_items"], "Doanh thu tháng 12/2026?");
+      expect(december?.timeRange).toContain("DATE '2027-01-01'");
+    });
     it("returns undefined for free-form natural-language timeRange", () => {
       const built = buildGovernedQueryFromIntent(
         {

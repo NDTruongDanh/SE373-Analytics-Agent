@@ -19,6 +19,18 @@ const EVIDENCE = [
   { column: "revenue", rowKey: "2026-08", value: 4815 },
 ];
 
+describe("top-N rank scope", () => {
+  it("rejects an unqualified lowest claim over a limited top-N result", () => {
+    const rows = { columns: ["province", "revenue"], rows: [{ province: "A", revenue: 10 }, { province: "B", revenue: 5 }] };
+    const claim = { claim: "B thấp nhất.", derivation: "rank" as const,
+      evidence: [{ column: "revenue", rowKey: "B", value: 5 }] };
+    const opts = { question: "Top 2 tỉnh theo doanh thu?", sql: "SELECT province, revenue FROM result ORDER BY revenue DESC LIMIT 2" };
+    expect(verifyNumericClaims([claim], rows, opts).stripped[0]?.reason).toMatch(/limited scope/);
+    expect(verifyNumericClaims([{ ...claim, claim: "B thấp nhất trong top 2." }], rows, opts).verified).toHaveLength(1);
+    expect(verifyNumericClaims([claim], rows, { ...opts, sql: "SELECT province, revenue FROM result" }).verified).toHaveLength(1);
+  });
+});
+
 describe("UC-03 claim number extraction", () => {
   it("parses thousands separators and unit suffixes", () => {
     const out = extractClaimNumbers("Revenue was 5,200M VND.");

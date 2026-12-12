@@ -77,7 +77,24 @@ describe("out-of-domain entity gate", () => {
     expect(result.status).toBe("cannot_answer");
     expect(result.sql).toBeNull();
     expect(result.answerText).toMatch(/bảng hoặc chỉ số/);
+    expect(result.answerText).toContain("chi phí quảng cáo");
     expect(executorCalls).toBe(0);
+  });
+
+  it("identifies a missing advertising budget without running a query", async () => {
+    let calls = 0;
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(), retrieve: createRetrieveSemantic({ search: async () => [] }),
+      synthesize: createAnswerSynthesizer(), textToSql: {
+        listTables: async () => BASE_CATALOG, semanticSearch: async () => [],
+        intentModel: makeIntentModel({ requestedMetrics: [], schemaEntities: [], queryMode: "standard_query" }).model,
+        executor: { run: async () => { calls++; throw new Error("must not query"); } },
+      },
+    });
+    const result = await graph.invoke({ question: "Ngân sách quảng cáo tháng này là bao nhiêu?", route: "text-to-sql" }, runConfig("t-ad-budget", "r-ad-budget"));
+    expect(result.status).toBe("cannot_answer");
+    expect(result.answerText).toContain("ngân sách quảng cáo");
+    expect(calls).toBe(0);
   });
 });
 
@@ -233,6 +250,68 @@ function makeSqlModel(sql: string, tablesUsed: string[], capturedPrompts?: strin
 }
 
 describe("end-to-end UC-01 flow through buildRootGraph", () => {
+
+  it("routes a grounded top-province quarter request through the validated executor", async () => {
+    const question = "Top 2 tỉnh có doanh thu thuần cao nhất quý 4/2025?";
+    const chunks = [
+      semanticChunk({ chunkId: "metric:net_revenue", docType: "metric", metricName: "net_revenue", tables: ["orders", "order_items"] }),
+      semanticChunk({ chunkId: "join_rule:orders_customers_regions", docType: "join_rule", tables: ["orders", "customers", "regions"] }),
+    ];
+    const run = vi.fn(async (input: ExecutorRunInput) => ({
+      status: "ok" as const, sql: input.initialSql ?? null, tablesUsed: ["orders", "order_items", "customers"],
+      columns: ["province", "net_revenue_vnd"], rows: [{ province: "A", net_revenue_vnd: "10" }],
+      maskedColumns: [], attempts: 1,
+    }));
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(), retrieve: createRetrieveSemantic({ search: async () => chunks }),
+      synthesize: createAnswerSynthesizer({ model: null }),
+      textToSql: {
+        listTables: async () => [...BASE_CATALOG, { name: "customers", schema: "public", description: "Customers" }, { name: "regions", schema: "public", description: "Regions" }],
+        semanticSearch: async () => chunks,
+        intentModel: makeIntentModel({ metric: "doanh thu thuần", dimensions: ["regions.province"], filters: [{ field: "order_date", operator: "quarter", value: "Q4 2025" }], timeRange: "Q4 2025", requestedMetrics: ["doanh thu thuần"], schemaEntities: ["orders", "order_items", "customers", "regions"], queryMode: "standard_query" }).model,
+        executor: { run },
+      },
+    });
+    const out = await graph.invoke({ question, route: "text-to-sql" }, runConfig("top-flow", "top-flow-run"));
+    expect(out.status).toBe("ok");
+    expect(run).toHaveBeenCalledOnce();
+    const input = run.mock.calls[0]![0];
+    expect(input.initialSql).toContain("DATE '2025-10-01'");
+    expect(input.initialSql).toContain("DATE '2026-01-01'");
+    expect(input.initialSql).toContain("LIMIT 2");
+    expect(input.candidateTables).toEqual(["customers", "order_items", "orders"]);
+  });
+
+  it("routes a grounded quarter-over-month category request through the validated executor", async () => {
+    const question = "So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 2?";
+    const chunks = [
+      semanticChunk({ chunkId: "metric:net_revenue", docType: "metric", metricName: "net_revenue", tables: ["orders", "order_items"] }),
+      semanticChunk({ chunkId: "join_rule:order_items_products_categories", docType: "join_rule", tables: ["order_items", "products", "categories"] }),
+    ];
+    const run = vi.fn(async (input: ExecutorRunInput) => ({
+      status: "ok" as const, sql: input.initialSql ?? null, tablesUsed: ["orders", "order_items", "products", "categories"],
+      columns: ["category", "month", "net_revenue_vnd", "mom_pct"],
+      rows: [{ category: "A", month: "2025-01-01", net_revenue_vnd: "10", mom_pct: "5" }],
+      maskedColumns: [], attempts: 1,
+    }));
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(), retrieve: createRetrieveSemantic({ search: async () => chunks }),
+      synthesize: createAnswerSynthesizer({ model: null }),
+      textToSql: {
+        listTables: async () => [...BASE_CATALOG, { name: "products", schema: "public", description: "Products" }, { name: "categories", schema: "public", description: "Categories" }],
+        semanticSearch: async () => chunks,
+        intentModel: makeIntentModel({ metric: "doanh thu thuần", dimensions: ["category", "month"], filters: [], timeRange: "Q1 2025", requestedMetrics: ["doanh thu thuần"], schemaEntities: ["orders", "order_items", "products", "categories"], queryMode: "standard_query" }).model,
+        executor: { run },
+      },
+    });
+    const out = await graph.invoke({ question, route: "text-to-sql" }, runConfig("mom-flow", "mom-flow-run"));
+    expect(out.status).toBe("ok");
+    expect(run).toHaveBeenCalledOnce();
+    const input = run.mock.calls[0]![0];
+    expect(input.initialSql).toContain("DATE '2024-12-01'");
+    expect(input.initialSql).toContain("NULLIF(previous_month, 0)");
+    expect(input.candidateTables).toEqual(["orders", "order_items", "products", "categories"]);
+  });
   it("returns an error for invalid JSON from the intent model", async () => {
     const run = vi.fn();
     const graph = buildRootGraph({
@@ -830,7 +909,10 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     { question: "Có bao nhiêu đơn hàng?", table: "orders", tables: ["orders"], status: null, n: 10 },
     { question: "Có bao nhiêu dòng hàng trong đơn?", table: "order_items", tables: ["order_items", "orders"], status: null, n: 20 },
     { question: "Có bao nhiêu đơn ở trạng thái pending?", table: "orders", tables: ["orders"], status: "pending", n: 0 },
-  ])("requires and applies a selected purchase date range for $question", async ({ question, table, tables, status, n }) => {
+    { question: "Có bao nhiêu đơn pending của khách vùng Bắc?", table: "orders", tables: ["orders", "customers"], status: "pending", region: "Bắc", n: 17 },
+    { question: "Có bao nhiêu đơn thuộc khách ở vùng Tây?", table: "orders", tables: ["orders", "customers"], status: null, region: "Tây", n: 0 },
+    { question: "Có bao nhiêu đơn hàng shipped của khách hàng vùng Nam?", table: "orders", tables: ["orders", "customers"], status: "shipped", region: "Nam", n: 42 },
+  ])("requires and applies a selected purchase date range for $question", async ({ question, table, tables, status, region, n }) => {
     const range = "2025-10-01/2026-01-01";
     const described: string[] = [];
     const executed: string[] = [];
@@ -845,7 +927,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
           if (tool === "describe_table") {
             const name = String(args["table"]);
             described.push(name);
-            const columns = name === "orders" ? ["order_id", "purchase_date", "status"] : ["order_id", "order_item_id"];
+            const columns = name === "orders" ? ["order_id", "customer_id", "purchase_date", "status"] : name === "customers" ? ["customer_id", "province", "region_group"] : name === "regions" ? ["province", "region_group"] : ["order_id", "order_item_id"];
             return { table: name, columns: columns.map((column) => ({
               name: column, type: "text", nullable: false, sensitive: false, large: true,
             })) };
@@ -864,7 +946,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
       retrieve: createRetrieveSemantic({ search }),
       synthesize: createAnswerSynthesizer(),
       textToSql: {
-        listTables: async () => BASE_CATALOG,
+        listTables: async () => [...BASE_CATALOG, { name: "customers", schema: "public", description: "Customers" }, { name: "regions", schema: "public", description: "Regions" }],
         semanticSearch: search,
         intentModel: makeIntentModel({
           requestedMetrics: [],
@@ -889,8 +971,8 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect(resumed).toMatchObject({ status: "ok", resultPreview: [{ n }] });
     expect(described).toEqual(tables);
     expect(proposals).toEqual([]);
-    const from = table === "orders" ? "public.orders o" : "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id";
-    const filter = status ? ` AND o.status = '${status}'` : "";
+    const from = region ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id" : table === "orders" ? "public.orders o" : "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id";
+    const filter = (status ? ` AND o.status = '${status}'` : "") + (region ? ` AND c.region_group = '${region}'` : "");
     expect(executed).toEqual([
       `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '2025-10-01' AND o.purchase_date < DATE '2026-01-01'${filter}`,
     ]);
@@ -900,7 +982,10 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     { question: "Có bao nhiêu đơn hàng?", table: "orders", tables: ["orders"], status: null, n: 10 },
     { question: "Có bao nhiêu dòng hàng trong đơn?", table: "order_items", tables: ["order_items", "orders"], status: null, n: 20 },
     { question: "Có bao nhiêu đơn ở trạng thái pending?", table: "orders", tables: ["orders"], status: "pending", n: 0 },
-  ])("requires and applies a selected purchase date range for $question", async ({ question, table, tables, status, n }) => {
+    { question: "Có bao nhiêu đơn pending của khách vùng Bắc?", table: "orders", tables: ["orders", "customers"], status: "pending", region: "Bắc", n: 17 },
+    { question: "Có bao nhiêu đơn thuộc khách ở vùng Tây?", table: "orders", tables: ["orders", "customers"], status: null, region: "Tây", n: 0 },
+    { question: "Có bao nhiêu đơn hàng shipped của khách hàng vùng Nam?", table: "orders", tables: ["orders", "customers"], status: "shipped", region: "Nam", n: 42 },
+  ])("requires and applies a selected purchase date range for $question", async ({ question, table, tables, status, region, n }) => {
     const range = "2025-10-01/2026-01-01";
     const described: string[] = [];
     const executed: string[] = [];
@@ -915,7 +1000,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
           if (tool === "describe_table") {
             const name = String(args["table"]);
             described.push(name);
-            const columns = name === "orders" ? ["order_id", "purchase_date", "status"] : ["order_id", "order_item_id"];
+            const columns = name === "orders" ? ["order_id", "customer_id", "purchase_date", "status"] : name === "customers" ? ["customer_id", "province", "region_group"] : name === "regions" ? ["province", "region_group"] : ["order_id", "order_item_id"];
             return { table: name, columns: columns.map((column) => ({
               name: column, type: "text", nullable: false, sensitive: false, large: true,
             })) };
@@ -934,7 +1019,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
       retrieve: createRetrieveSemantic({ search }),
       synthesize: createAnswerSynthesizer(),
       textToSql: {
-        listTables: async () => BASE_CATALOG,
+        listTables: async () => [...BASE_CATALOG, { name: "customers", schema: "public", description: "Customers" }, { name: "regions", schema: "public", description: "Regions" }],
         semanticSearch: search,
         intentModel: makeIntentModel({
           requestedMetrics: [],
@@ -959,8 +1044,8 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect(resumed).toMatchObject({ status: "ok", resultPreview: [{ n }] });
     expect(described).toEqual(tables);
     expect(proposals).toEqual([]);
-    const from = table === "orders" ? "public.orders o" : "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id";
-    const filter = status ? ` AND o.status = '${status}'` : "";
+    const from = region ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id" : table === "orders" ? "public.orders o" : "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id";
+    const filter = (status ? ` AND o.status = '${status}'` : "") + (region ? ` AND c.region_group = '${region}'` : "");
     expect(executed).toEqual([
       `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '2025-10-01' AND o.purchase_date < DATE '2026-01-01'${filter}`,
     ]);

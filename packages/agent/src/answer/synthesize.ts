@@ -2,6 +2,8 @@ import { redactPII } from "@shared/access-policy";
 import { InsightReportSchema } from "@shared/contracts";
 import { BUDGET_LIMITS } from "../constants.js";
 import { createChatModel } from "../models/factory.js";
+import { isCompiledQuarterlyCategoryMom } from "../queryExecutor/quarterlyCategoryMom.js";
+import { isCompiledQuarterlyTopProvince } from "../queryExecutor/quarterlyTopProvince.js";
 import {
   budgetTripReasonFromError,
   checkBudget,
@@ -256,6 +258,23 @@ function shouldAdoptRepair(
   );
 }
 
+function shouldUseScalarAggregateFallback(state: AgentState): boolean {
+  const remaining = state.budget.deadlineMs - Date.now();
+  if (state.budget.deadlineMs <= 0 || remaining <= 0 ||
+      checkBudget(state.budget).tripped || /tại sao|vì sao|giải thích|phân tích|nhận định|insight|why|explain/i.test(state.question) ||
+      state.resultTruncated || state.rowCount !== 1 ||
+      state.columns.length !== 1 || state.resultPreview.length !== 1) return false;
+  const sql = (state.sql ?? "").replace(/^(?:\s*--[^\n]*\n)*/, "").trim();
+  if (!/^select\s+(?:coalesce\s*\(\s*)?(?:count|sum|avg|min|max)\s*\(/i.test(sql)) return false;
+  const row = state.resultPreview[0]!;
+  const column = state.columns[0]!;
+  if (Object.keys(row).length !== 1 || !(column in row)) return false;
+  const value = row[column];
+  return typeof value === "number"
+    ? Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value))
+    : typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value);
+}
+
 export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): SynthesizeFn {
   return async (state: AgentState, rt: RootRuntime): Promise<AgentUpdate> => {
     const started = Date.now();
@@ -270,7 +289,9 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
     const shouldDraft = state.route === "text-to-sql" && state.status === "ok" &&
       !state.budgetExceeded && state.answerText.trim() === "" &&
       readVerifiedInsights(state.vizSpec) === null && !skipModelAfterVizFailure(state.vizSpec) &&
-      state.resultPreview.length > 0 && !reconciliation;
+      state.resultPreview.length > 0 && !reconciliation && !shouldUseScalarAggregateFallback(state) &&
+      !isCompiledQuarterlyCategoryMom(state.question, state.sql) &&
+      !isCompiledQuarterlyTopProvince(state.question, state.sql);
     if (shouldDraft) {
       const model = deps.model === null ? null : deps.model ??
         (process.env.AGENT_MODEL_API_KEY ? createChatModel("synthesis") : null);
@@ -435,6 +456,13 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
     if (reconciliation && !state.budgetExceeded && !update.status) {
       const summary = typeof update.answerText === "string" ? update.answerText : state.answerText;
       update = { ...update, answerText: `Doanh thu thuần là tiền hàng của đơn đã giao trừ tiền hàng của đơn hoàn trả; thanh toán là tổng các khoản thanh toán theo đơn, đơn vị VND. ${summary}` };
+    } else if (state.status === "ok" && !state.budgetExceeded && !update.status &&
+      state.columns.includes("net_revenue_vnd") &&
+      state.semanticChunks.some((chunk) => chunk.chunkId === "metric:net_revenue") &&
+      /^-- @citations:.*\bmetric:net_revenue\b/m.test(state.sql ?? "") &&
+      /\bprice_vnd\b/i.test(state.sql ?? "") && /'delivered'/i.test(state.sql ?? "") && /'returned'/i.test(state.sql ?? "")) {
+      const summary = typeof update.answerText === "string" ? update.answerText : state.answerText;
+      update = { ...update, answerText: `Doanh thu thuần là tiền hàng của đơn đã giao trừ tiền hàng của đơn hoàn trả, không gồm phí vận chuyển; đơn vị VND. ${summary}` };
     }
     const finalAnswerText =
       typeof update.answerText === "string" ? update.answerText : state.answerText;

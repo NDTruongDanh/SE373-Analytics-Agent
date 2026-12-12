@@ -38,6 +38,9 @@ import {
   type McpToolCaller,
 } from "../queryExecutor/executor.js";
 import { buildGovernedQueryFromIntent } from "../queryExecutor/index.js";
+import { normalizeMetricName } from "../queryExecutor/semanticCompiler.js";
+import { compileQuarterlyCategoryMom } from "../queryExecutor/quarterlyCategoryMom.js";
+import { compileQuarterlyTopProvince, hasOnlyMatchingTopQuarterFilters } from "../queryExecutor/quarterlyTopProvince.js";
 import { setTransientQueryBuffer } from "../queryExecutor/transientBuffer.js";
 import {
   callMcpTool,
@@ -90,6 +93,7 @@ import {
 } from "./tableResolver.js";
 import {
   deriveCitations,
+  deriveCountCitations,
   parseCitationHeader,
   repairCitations,
   validateCitations,
@@ -489,7 +493,9 @@ function withCitationHeader(
   if (sql === null || sql === undefined) return sql;
   const retrievedIds = state.semanticChunks.map((chunk) => chunk.chunkId);
   if (retrievedIds.length === 0) return sql;
-  const citations = deriveCitations(retrievedIds);
+  const plainCount = !state.intent.metric && state.intent.requestedMetrics.length === 0 &&
+    /\bcount\s*\(/i.test(sql) && /\b(?:bao nhieu|dem|so luong)\b/.test(foldAscii(state.question));
+  const citations = plainCount ? deriveCountCitations(retrievedIds, sql) : deriveCitations(retrievedIds);
   const joinRule = "join_rule:orders_items_payments";
   if (parseCitationHeader(sql).includes(joinRule) && retrievedIds.includes(joinRule)) {
     citations.push(joinRule);
@@ -517,6 +523,21 @@ const KNOWN_TOOL_NAMES = new Set([
 ]);
 
 function orderCountScope(question: string) {
+  const regionOnly = /^(?:co bao nhieu|dem|tong so) don(?: hang)? (?:thuoc|cua) khach(?: hang)? (?:o )?vung (bac|trung|nam|tay|dong)$/
+    .exec(foldAscii(question));
+  if (regionOnly) {
+    const regions = { bac: "Bắc", trung: "Trung", nam: "Nam", tay: "Tây", dong: "Đông" } as const;
+    return { table: "orders", status: undefined, region: regions[regionOnly[1] as keyof typeof regions] };
+  }
+  const regional = /^(?:co bao nhieu|dem|tong so) don(?: hang)? (?:o trang thai )?([a-z][a-z0-9]*) cua khach(?: hang)? (?:o )?vung (bac|trung|nam)$/
+    .exec(foldAscii(question));
+  if (regional) {
+    const regions = { bac: "Bắc", trung: "Trung", nam: "Nam" } as const;
+    return {
+      table: "orders", status: regional[1],
+      region: regions[regional[2] as keyof typeof regions],
+    };
+  }
   const match = /^(?:co bao nhieu|dem|tong so) (don(?: hang)?|dong hang trong don|dong don hang|chi tiet don hang)(?: (?:o )?trang thai ([a-z][a-z0-9]*))?$/
     .exec(foldAscii(question));
   if (!match) return undefined;
@@ -530,9 +551,12 @@ function scopedOrderCountSql(scope: NonNullable<ReturnType<typeof orderCountScop
   if (!dates || dates[1]! >= dates[2]!) return undefined;
   const from = scope.table === "order_items"
     ? "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id"
-    : "public.orders o";
+    : scope.region
+      ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id"
+      : "public.orders o";
   const status = scope.status ? ` AND o.status = '${scope.status}'` : "";
-  return `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '${dates[1]}' AND o.purchase_date < DATE '${dates[2]}'${status}`;
+  const region = scope.region ? ` AND c.region_group = '${scope.region}'` : "";
+  return `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '${dates[1]}' AND o.purchase_date < DATE '${dates[2]}'${status}${region}`;
 }
 
 function clarificationForLargeQuery(table: string | undefined, options: string[], attempts: number) {
@@ -1581,6 +1605,10 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         (resolved.unmappedEntities.length > 0 &&
           ((coverage.totalEntities > 0 && coverage.matchedCount === 0 && resolved.partialTables.length === 0) || clearlyUnsupported));
       if (outOfDomain) {
+        const question = foldAscii(state.question);
+        const missingAdMetric = /\bngan sach quang cao\b/.test(question)
+          ? "ngân sách quảng cáo"
+          : /\bchi phi quang cao\b/.test(question) ? "chi phí quảng cáo" : null;
         const missingDetails = resolved.unmappedEntities.length > 0
           ? ` cho: ${resolved.unmappedEntities.join(", ")}`
           : " trong dữ liệu hiện có để trả lời câu hỏi";
@@ -1598,7 +1626,8 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           sql: null,
           pendingClarification: null,
           toolsCalled: dedupeTools([...activeState.toolsCalled, ...entryPreTools]),
-          answerText: `Không tìm thấy bảng hoặc chỉ số phù hợp${missingDetails}. ` +
+          answerText: (missingAdMetric ? `Không tìm thấy bảng hoặc chỉ số ${missingAdMetric} trong dữ liệu hiện có. ` :
+            `Không tìm thấy bảng hoặc chỉ số phù hợp${missingDetails}. `) +
             `Các bảng hiện có: ${effectiveCatalogTables.slice(0, 8).map((table) => table.name).join(", ")}.`,
         };
       }
@@ -1875,7 +1904,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       ? orderCountScope(activeState.question)
       : undefined;
     const publicTables = effectiveCatalogTables.filter(({ schema }) => schema === "public");
-    const scopedTables = scope?.table === "order_items" ? ["order_items", "orders"] : ["orders"];
+    const scopedTables = scope?.table === "order_items" ? ["order_items", "orders"]
+      : scope?.region ? ["orders", "customers"]
+        : ["orders"];
     const countScope = scope && scopedTables.every((name) => publicTables.some((table) => table.name === name))
       ? scope
       : undefined;
@@ -1885,15 +1916,15 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       clarificationUpdate = { ...clarificationUpdate, intent };
     }
     const reconciliationRange = reconciliationMonthRange(activeState.question);
-    const runQuery = (initialSql?: string) => {
+    const runQuery = (initialSql?: string, initialTables?: string[]) => {
       const { intent } = activeState;
       const governedIntent = reconciliationRange && intent.timeRange === reconciliationRange
         ? { ...intent, requestedMetrics: [...intent.requestedMetrics, "payment_total"] }
         : selectedRangeCountIntent(activeState);
       const governedQuery = initialSql
         ? undefined
-        : buildGovernedQueryFromIntent(governedIntent, governedRequiredTables);
-      const tables = initialSql ? scopedTables : candidateTables;
+        : buildGovernedQueryFromIntent(governedIntent, governedRequiredTables, activeState.question);
+      const tables = initialSql ? initialTables ?? scopedTables : candidateTables;
       const includeOrders = Boolean(
         intent.timeRange &&
         tables.includes("order_items") &&
@@ -1922,9 +1953,28 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         ...(onThoughtSummary ? { onThoughtSummary } : {}),
       });
     };
+    const requestedMetrics = [activeState.intent.metric, ...activeState.intent.requestedMetrics]
+      .filter((metric): metric is string => typeof metric === "string" && metric.length > 0);
+    const retrievedIds = new Set(workingChunks.map((chunk) => chunk.chunkId));
+    const momCandidate = (!activeState.analysisState || activeState.analysisTopicChanged) &&
+      activeState.intent.filters.length === 0 && requestedMetrics.length > 0 &&
+      requestedMetrics.every((metric) => normalizeMetricName(metric) === "net_revenue") &&
+      retrievedIds.has("metric:net_revenue") && retrievedIds.has("join_rule:order_items_products_categories")
+      ? compileQuarterlyCategoryMom(activeState.question) : undefined;
+    const momQuery = momCandidate && momCandidate.tables.every((name) => publicTables.some((table) => table.name === name))
+      ? momCandidate : undefined;
+    const topCandidate = (!activeState.analysisState || activeState.analysisTopicChanged) &&
+      hasOnlyMatchingTopQuarterFilters(activeState.question, activeState.intent.filters) && requestedMetrics.length > 0 &&
+      requestedMetrics.every((metric) => normalizeMetricName(metric) === "net_revenue") &&
+      activeState.intent.dimensions.length === 1 && /(?:province|tinh)/i.test(activeState.intent.dimensions[0]!) &&
+      retrievedIds.has("metric:net_revenue") && retrievedIds.has("join_rule:orders_customers_regions")
+      ? compileQuarterlyTopProvince(activeState.question) : undefined;
+    const topQuery = topCandidate && topCandidate.tables.every((name) => publicTables.some((table) => table.name === name))
+      ? topCandidate : undefined;
+    const specialized = momQuery ?? topQuery;
     let result: ExecutorResult = countScope
       ? { status: "needs_clarification", reason: "Choose an order purchase date range.", table: countScope.table, sql: null, attempts: 0 }
-      : await runQuery();
+      : await runQuery(specialized?.sql, specialized?.tables);
     if (result.status === "needs_clarification") {
       if (activeState.clarificationAttempts >= 2) {
         return {
