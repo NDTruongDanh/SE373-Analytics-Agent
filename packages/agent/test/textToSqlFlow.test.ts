@@ -251,6 +251,37 @@ function makeSqlModel(sql: string, tablesUsed: string[], capturedPrompts?: strin
 
 describe("end-to-end UC-01 flow through buildRootGraph", () => {
 
+  it("routes a grounded top-province quarter request through the validated executor", async () => {
+    const question = "Top 2 tỉnh có doanh thu thuần cao nhất quý 4/2025?";
+    const chunks = [
+      semanticChunk({ chunkId: "metric:net_revenue", docType: "metric", metricName: "net_revenue", tables: ["orders", "order_items"] }),
+      semanticChunk({ chunkId: "join_rule:orders_customers_regions", docType: "join_rule", tables: ["orders", "customers", "regions"] }),
+    ];
+    const run = vi.fn(async (input: ExecutorRunInput) => ({
+      status: "ok" as const, sql: input.initialSql ?? null, tablesUsed: ["orders", "order_items", "customers"],
+      columns: ["province", "net_revenue_vnd"], rows: [{ province: "A", net_revenue_vnd: "10" }],
+      maskedColumns: [], attempts: 1,
+    }));
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(), retrieve: createRetrieveSemantic({ search: async () => chunks }),
+      synthesize: createAnswerSynthesizer({ model: null }),
+      textToSql: {
+        listTables: async () => [...BASE_CATALOG, { name: "customers", schema: "public", description: "Customers" }, { name: "regions", schema: "public", description: "Regions" }],
+        semanticSearch: async () => chunks,
+        intentModel: makeIntentModel({ metric: "doanh thu thuần", dimensions: ["regions.province"], filters: [], timeRange: "Q4 2025", requestedMetrics: ["doanh thu thuần"], schemaEntities: ["orders", "order_items", "customers", "regions"], queryMode: "standard_query" }).model,
+        executor: { run },
+      },
+    });
+    const out = await graph.invoke({ question, route: "text-to-sql" }, runConfig("top-flow", "top-flow-run"));
+    expect(out.status).toBe("ok");
+    expect(run).toHaveBeenCalledOnce();
+    const input = run.mock.calls[0]![0];
+    expect(input.initialSql).toContain("DATE '2025-10-01'");
+    expect(input.initialSql).toContain("DATE '2026-01-01'");
+    expect(input.initialSql).toContain("LIMIT 2");
+    expect(input.candidateTables).toEqual(["customers", "order_items", "orders"]);
+  });
+
   it("routes a grounded quarter-over-month category request through the validated executor", async () => {
     const question = "So sánh doanh thu thuần từng tháng quý 1/2025 so với tháng trước theo ngành hàng top 2?";
     const chunks = [
