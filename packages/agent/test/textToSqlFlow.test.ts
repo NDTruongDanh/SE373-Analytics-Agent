@@ -259,7 +259,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
   it("accepts a Markdown-fenced intent response and reaches the executor", async () => {
     const run = vi.fn(async () => ({
       status: "ok" as const,
-      sql: "SELECT COUNT(*) AS n FROM public.orders",
+      sql: "SELECT COUNT(*) AS n FROM public.orders WHERE purchase_date >= '2025-10-01' AND purchase_date < '2026-01-01'",
       tablesUsed: ["orders"],
       columns: ["n"],
       rows: [{ n: 2 }],
@@ -273,18 +273,21 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
         semanticSearch: async () => [],
         intentJsonModel: {
           async *stream() {
-            yield { content: '```json\n{"schemaEntities":["orders"],"requestedMetrics":[],"queryMode":"standard_query"}\n```' };
+            yield { content: '```json\n{"schemaEntities":["orders"],"requestedMetrics":[],"queryMode":"standard_query","timeRange":"2025-10-01/2026-01-01"}\n```' };
           },
         },
         executor: { run },
       },
     });
     const out = await graph.invoke(
-      { question: "Có bao nhiêu đơn hàng?", route: "text-to-sql" },
+      { question: "Có bao nhiêu đơn hàng trong quý 4/2025?", route: "text-to-sql" },
       runConfig("t-fenced-intent", "r-fenced-intent"),
     );
     expect(out.status).toBe("ok");
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ candidateTables: ["orders"] }));
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({
+      candidateTables: ["orders"],
+      timeRange: "2025-10-01/2026-01-01",
+    }));
   });
 
   it("runs catalog discovery -> single semantic search -> SQL proposal -> synthesis", async () => {
@@ -821,6 +824,76 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect(resumed.status).toBe("ok");
     expect(seenTimeRange).toBe("2025-07-01/2025-10-01");
     expect(resumed.answerText).toBe("Kết quả cho điều kiện đã hỏi là 12.");
+  });
+
+  it.each([
+    { question: "Có bao nhiêu đơn hàng?", table: "orders", tables: ["orders"], status: null, n: 10 },
+    { question: "Có bao nhiêu dòng hàng trong đơn?", table: "order_items", tables: ["order_items", "orders"], status: null, n: 20 },
+    { question: "Có bao nhiêu đơn ở trạng thái pending?", table: "orders", tables: ["orders"], status: "pending", n: 0 },
+  ])("requires and applies a selected purchase date range for $question", async ({ question, table, tables, status, n }) => {
+    const range = "2025-10-01/2026-01-01";
+    const described: string[] = [];
+    const executed: string[] = [];
+    const proposals: string[] = [];
+    const search = async () => [semanticChunk({
+      chunkId: `table:${table}`, docType: "table", table, content: table,
+    })];
+    const executor = new ValidatedQueryExecutor({
+      model: makeSqlModel("SELECT COUNT(*) FROM public.orders WHERE purchase_date >= '2025-01-01'", ["orders"], proposals),
+      mcp: {
+        async call(tool, args) {
+          if (tool === "describe_table") {
+            const name = String(args["table"]);
+            described.push(name);
+            const columns = name === "orders" ? ["order_id", "purchase_date", "status"] : ["order_id", "order_item_id"];
+            return { table: name, columns: columns.map((column) => ({
+              name: column, type: "text", nullable: false, sensitive: false, large: true,
+            })) };
+          }
+          if (tool === "explain_query") return { estimatedCost: 10, estimatedRows: 1 };
+          if (tool === "run_query") {
+            executed.push(String(args["sql"]));
+            return { columns: ["n"], rows: [{ n }], rowCount: 1, truncated: false, durationMs: 1 };
+          }
+          throw new Error(`unexpected MCP tool: ${tool}`);
+        },
+      },
+    });
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => BASE_CATALOG,
+        semanticSearch: search,
+        intentModel: makeIntentModel({
+          requestedMetrics: [],
+          schemaEntities: [table],
+          queryMode: "standard_query",
+          timeRange: "2025-01-01/2026-10-01",
+        }).model,
+        executor: {
+          run: (input) => executor.run(input),
+          timeRangeOptions: async () => [range, "2026-01-01/2026-04-01"],
+        },
+      },
+    });
+    const cfg = runConfig("t-order-count-range", "r-order-count-range", "default");
+    const first = await graph.invoke({ question, route: "text-to-sql" }, cfg);
+    expect(first).toMatchObject({ __interrupt__: [{ value: {
+      pendingClarification: { field: "timeRange", options: [range, "2026-01-01/2026-04-01"] },
+    } }] });
+    expect(executed).toEqual([]);
+
+    const resumed = await graph.invoke(new Command({ resume: range }), cfg);
+    expect(resumed).toMatchObject({ status: "ok", resultPreview: [{ n }] });
+    expect(described).toEqual(tables);
+    expect(proposals).toEqual([]);
+    const from = table === "orders" ? "public.orders o" : "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id";
+    const filter = status ? ` AND o.status = '${status}'` : "";
+    expect(executed).toEqual([
+      `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '2025-10-01' AND o.purchase_date < DATE '2026-01-01'${filter}`,
+    ]);
   });
 
   it("short-circuits in budgetGuard when maxLlmCalls is already exhausted", async () => {
