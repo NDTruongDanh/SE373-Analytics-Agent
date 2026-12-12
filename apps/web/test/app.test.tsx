@@ -13,7 +13,7 @@ function sse(event: string, data: unknown): Response {
 }
 
 describe("chat interface", () => {
-  it("shows incoming progress before completion and allows it to be collapsed", async () => {
+  it("streams and completes an answer without showing the progress accordion", async () => {
     let streamController!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({ start(controller) { streamController = controller; } });
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(stream, { headers: { "content-type": "text/event-stream" } }));
@@ -22,16 +22,15 @@ describe("chat interface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
     const event = { event: "intent_parsed", runId: "run-1", threadId: "thread-1", data: { phase: "starting" } };
     streamController.enqueue(new TextEncoder().encode(`event: intent_parsed\ndata: ${JSON.stringify(event)}\n\n`));
-    expect(await screen.findByText("Mình đã nhận câu hỏi và đang bắt đầu phân tích.")).toBeTruthy();
-    expect(screen.queryByText("Đã hoàn tất câu trả lời.")).toBeNull();
-    const details = screen.getByText(/TIẾN TRÌNH PHÂN TÍCH/).closest("details");
-    expect(details?.open).toBe(true);
-    fireEvent.click(screen.getByText(/TIẾN TRÌNH PHÂN TÍCH/));
-    expect(details?.open).toBe(false);
+    const delta = { ...event, event: "answer_delta", data: { delta: "Đang trả lời" } };
+    streamController.enqueue(new TextEncoder().encode(`event: answer_delta\ndata: ${JSON.stringify(delta)}\n\n`));
+    expect(await screen.findByTestId("streaming-answer")).toHaveTextContent("Đang trả lời");
+    expect(screen.queryByText(/tiến trình phân tích/i)).not.toBeInTheDocument();
     const completed = { ...event, event: "completed", data: { answerText: "Xong" } };
     streamController.enqueue(new TextEncoder().encode(`event: completed\ndata: ${JSON.stringify(completed)}\n\n`));
     streamController.close();
     expect(await screen.findByText("Xong")).toBeTruthy();
+    expect(screen.queryByText(/tiến trình (phân tích|lượt này)/i)).not.toBeInTheDocument();
   });
 
   it("shows the available SQL proposal while the response is still streaming", async () => {
@@ -43,8 +42,7 @@ describe("chat interface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
     const event = { event: "sql_generated", runId: "run-1", threadId: "thread-1", data: { phase: "display", sql: "SELECT status FROM orders" } };
     streamController.enqueue(new TextEncoder().encode(`event: sql_generated\ndata: ${JSON.stringify(event)}\n\n`));
-    expect(await screen.findByText("Truy vấn đã chạy. Bạn có thể xem SQL đề xuất bên dưới.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /SQL & nguồn tham chiếu/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /SQL & nguồn tham chiếu/ }));
     expect(screen.getByText("SELECT status FROM orders")).toBeTruthy();
     expect(screen.queryByText("Đã hoàn tất câu trả lời.")).toBeNull();
     const completed = { ...event, event: "completed", data: { answerText: "Xong" } };
@@ -67,8 +65,6 @@ describe("chat interface", () => {
     expect(await screen.findByText("Có 12 đơn hàng.")).toBeTruthy();
     expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/runs/run-1/resume");
     expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({ value: "Nam" });
-    expect(screen.getByText("Mình cần bạn làm rõ trước khi tiếp tục.")).toBeTruthy();
-    expect(screen.getByText("Đã hoàn tất câu trả lời.")).toBeTruthy();
   });
 
   it.each(["completed", "failed", "interrupt_waiting"])("releases an open stream on %s before the next action", async (terminal) => {

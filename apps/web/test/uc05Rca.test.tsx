@@ -5,6 +5,8 @@ import type { AnalysisPlan, PlanStep, RootCauseAnswer } from "@shared/contracts"
 import { App } from "../src/app.js";
 import { PlanReviewPanel } from "../src/components/PlanReviewPanel.js";
 import { RootCauseView } from "../src/components/RootCauseView.js";
+import { RcaExecutionView } from "../src/components/shell/RcaExecutionView.js";
+import { buildInspectorExecution } from "../src/rcaPresentation.js";
 
 afterEach(() => {
   cleanup();
@@ -287,7 +289,11 @@ describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL dr
     render(<RootCauseView answer={answer} steps={[exploratoryStep]} />);
     expect(screen.getAllByText(/không xác định % tương đối/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/1\.50 điểm phần trăm/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Không cộng tỷ lệ giữa hai trục/i)).toBeInTheDocument();
+    expect(screen.getByText(/Không cộng tỷ lệ giữa hai nhóm/i)).toBeInTheDocument();
+    const execution = buildInspectorExecution({
+      answer, steps: [exploratoryStep], plan: null, status: "ok", falsePremise: false,
+    });
+    render(<RcaExecutionView execution={execution!} />);
     const branch = screen.getByTestId("rca-step-row-exploratory-channel");
     expect(branch).toHaveTextContent("Δ chỉ số trong nhánh");
     expect(branch).toHaveTextContent("tham khảo");
@@ -349,7 +355,11 @@ describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL dr
     // OpenUI BarChart renders via <InsightChart />
     const chartEl = await screen.findByTestId("insight-chart");
     expect(chartEl.getAttribute("data-chart-type")).toBe("bar");
-    expect(screen.getByTestId("rca-math-badge").textContent).toContain("Đạt");
+    expect(chartEl).toBeVisible();
+    expect(screen.getByTestId("rca-attribution-list")).toBeVisible();
+    expect(screen.queryByText("Chi tiết kỹ thuật")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("rca-steps-tree")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("rca-unexplored-branches")).not.toBeInTheDocument();
 
     // Toggle to OpenUI Table mode
     fireEvent.click(screen.getByTestId("rca-chart-mode-table"));
@@ -361,6 +371,11 @@ describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL dr
     const bars = screen.getAllByTestId("rca-contribution-bar");
     expect(bars.length).toBeGreaterThanOrEqual(2);
     expect(bars[0]).toHaveStyle({ width: "85.87%" });
+
+    const execution = buildInspectorExecution({
+      answer, steps, plan: null, status: "ok", falsePremise: false,
+    });
+    const inspector = render(<RcaExecutionView execution={execution!} />);
 
     // Step statuses: done, skipped, failed
     expect(screen.getByTestId("rca-step-status-step_cat_gia_dung").textContent).toContain("done");
@@ -379,10 +394,14 @@ describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL dr
     fireEvent.click(screen.getByTestId("rca-sql-toggle-step_cat_gia_dung"));
     expect(screen.queryByTestId("rca-sql-drawer-step_cat_gia_dung")).toBeNull();
 
+    inspector.rerender(<RcaExecutionView execution={execution!} sqlWithheld />);
+    expect(screen.queryByTestId("rca-sql-toggle-step_cat_gia_dung")).not.toBeInTheDocument();
+    expect(screen.getByTestId("rca-steps-tree")).toBeVisible();
+
     expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  it("renders rate + mix effects, LMDI-I factors, and offsetting-segment warnings", () => {
+  it("renders an offsetting-segment warning for a ratio metric", () => {
     const answer = makeSampleRootCause({
       metricName: "aov",
       metricType: "ratio",
@@ -412,39 +431,9 @@ describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL dr
       ],
     });
 
-    render(
-      <RootCauseView
-        answer={answer}
-        decompositionFactors={[
-          {
-            id: "f_rate",
-            label: "Hiệu ứng tỷ suất nội tại (Rate Effect)",
-            effectType: "rate",
-            delta: -25_000,
-            contributionPct: 166.7,
-          },
-          {
-            id: "f_mix",
-            label: "Hiệu ứng cơ cấu kênh (Mix Effect)",
-            effectType: "mix",
-            delta: 10_000,
-            contributionPct: -66.7,
-          },
-          {
-            id: "f_lmdi_orders",
-            label: "Orders (Số lượng đơn)",
-            effectType: "lmdi",
-            delta: 12_000,
-            contributionPct: -80,
-          },
-        ]}
-      />,
-    );
+    render(<RootCauseView answer={answer} />);
 
     expect(screen.getByTestId("rca-offsetting-warning")).toBeInTheDocument();
-    expect(screen.getByTestId("rca-rate-mix-section").textContent).toContain("Rate Effect");
-    expect(screen.getByTestId("rca-rate-mix-section").textContent).toContain("Mix Effect");
-    expect(screen.getByTestId("rca-lmdi-section").textContent).toContain("LMDI-I");
   });
 
   it("renders false_premise callout when actual delta contradicts the user's premise", () => {
@@ -548,9 +537,18 @@ describe("App end-to-end UC-05 HITL flow", () => {
     fireEvent.click(screen.getByTestId("plan-approve-btn"));
 
     await screen.findByTestId("root-cause-view");
-    expect(screen.getByTestId("rca-math-badge").textContent).toContain("Đạt");
-    expect(screen.getByTestId("rca-step-status-step_region_north").textContent).toContain("skipped");
-    expect(screen.getByTestId("rca-step-status-step_region_central").textContent).toContain("done");
+    expect(screen.queryByText("Chi tiết kỹ thuật")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("rca-steps-tree")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("rca-unexplored-branches")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mở bảng chi tiết" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Chi tiết" }));
+    const inspector = within(screen.getByTestId("workspace-side-panel"));
+    expect(inspector.getByRole("tab", { name: "Thực thi" })).toHaveAttribute("aria-selected", "true");
+    expect(inspector.getByTestId("rca-step-status-step_region_north")).toHaveTextContent("skipped");
+    expect(inspector.getByTestId("rca-step-status-step_region_central")).toHaveTextContent("done");
+    expect(inspector.getByTestId("rca-unexplored-branches")).toHaveTextContent("PRUNED_BELOW_THRESHOLD");
+    fireEvent.click(inspector.getByTestId("rca-sql-toggle-step_region_central"));
+    expect(inspector.getByTestId("rca-sql-drawer-step_region_central")).toBeVisible();
 
     expect(fetchMock).toHaveBeenCalledTimes(4);
     const resumeCallBody = JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body));
