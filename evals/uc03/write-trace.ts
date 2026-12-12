@@ -12,6 +12,7 @@ import { createSpanEmitter } from "../../packages/agent/src/telemetry/spans.js";
 import { createUc03Viz } from "../../packages/agent/src/subgraphs/uc03/viz.js";
 import { VizDraftSchema } from "../../packages/agent/src/subgraphs/uc03/synthesize.js";
 import type { AgentState, RootRuntime } from "../../packages/agent/src/state.js";
+import { promptText, type ModelInput } from "../../packages/agent/src/telemetry/usage.js";
 
 const RUN_ID = "c03a5f1e-7b2d-4c8e-9f0a-1b2c3d4e5f60";
 const THREAD_ID = `chat:eval:${RUN_ID}`;
@@ -50,8 +51,8 @@ async function main(): Promise<void> {
   const draft = VizDraftSchema.parse(fixture.draft);
   const model = {
     withStructuredOutput: () => ({
-      invoke: async (input: string) => {
-        if (!input.includes("<untrusted_data>")) {
+      invoke: async (input: ModelInput) => {
+        if (!promptText(input).includes("<untrusted_data>")) {
           throw new Error("synthesis prompt lost its row delimiters");
         }
         return draft;

@@ -13,7 +13,9 @@ import {
   estimateCostUsd,
   invokeJsonWithUsage,
   invokeWithUsage,
+  promptText,
   unaccountedUsage,
+  type ModelInput,
   type PlainJsonModelLike,
 } from "../telemetry/usage.js";
 import {
@@ -79,7 +81,7 @@ import {
   type SemanticSearchFn,
 } from "../semantic/retrieveSemantic.js";
 import {
-  buildIntentPrompt,
+  buildIntentPromptMessages,
   entityCoverage,
   foldAscii,
   matchEntityInCatalog,
@@ -117,7 +119,7 @@ export interface IntentModelLike {
     schema: typeof IntentProposalSchema,
     opts?: { name?: string; includeRaw?: boolean },
   ): {
-    invoke(input: string, config?: { callbacks?: Callbacks }): Promise<z.input<typeof IntentProposalSchema>>;
+    invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<z.input<typeof IntentProposalSchema>>;
   };
 }
 
@@ -1016,7 +1018,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       };
     }
 
-    const skill = loadSkill("text-to-sql", { emit: rt.emit });
+    loadSkill("text-to-sql", { emit: rt.emit });
     const { transport } = readRunContext(rt);
     const understandTools: string[] = [];
 
@@ -1084,9 +1086,8 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       }
     }
 
-    const prompt = buildIntentPrompt({
+    const prompt = buildIntentPromptMessages({
       question: state.question,
-      skillContract: skill.contract,
       catalogTables,
       semanticChunks: preStateChunks,
       analysisState: state.analysisState,
@@ -1284,7 +1285,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           budget.tokensUsed - startTokens +
           (realTokens > 0
             ? realTokens
-            : estimateTokens(prompt, JSON.stringify(intent))),
+            : estimateTokens(promptText(prompt), JSON.stringify(intent))),
       },
     };
   };
@@ -1885,6 +1886,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       clarificationUpdate = { ...clarificationUpdate, intent };
     }
     const reconciliationRange = reconciliationMonthRange(activeState.question);
+    const textToSqlSkillContract = loadSkill("text-to-sql").contract;
     const runQuery = (initialSql?: string) => {
       const { intent } = activeState;
       const governedIntent = reconciliationRange && intent.timeRange === reconciliationRange
@@ -1916,6 +1918,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         candidateTables: includeOrders ? [...tables, "orders"] : tables,
         catalogTables: effectiveCatalogTables,
         references,
+        skillContracts: [textToSqlSkillContract],
         principal: identity,
         budget,
         callbacks: rt.config.callbacks,

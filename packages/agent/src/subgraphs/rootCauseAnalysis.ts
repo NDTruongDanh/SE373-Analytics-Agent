@@ -67,8 +67,11 @@ import {
   estimateCostUsd,
   invokeJsonWithUsage,
   invokeWithUsage,
+  promptText,
   unaccountedUsage,
+  type ModelInput,
   type PlainJsonModelLike,
+  type PromptMessages,
   type StructuredModelLike,
 } from "../telemetry/usage.js";
 
@@ -131,7 +134,7 @@ export interface IntentModelLike {
   withStructuredOutput(
     schema: typeof RcaIntentSchema,
     opts?: { name?: string },
-  ): { invoke(input: string): Promise<RcaIntent> };
+  ): { invoke(input: ModelInput): Promise<RcaIntent> };
 }
 
 export const DEFAULT_CANDIDATE_REGIONS = [
@@ -1606,20 +1609,31 @@ export function sanitizeRcaCandidateTables(
   return valid.length > 2 ? valid : [...new Set([...valid, ...DEFAULT_RCA_CANDIDATE_TABLES])];
 }
 
-export function rcaIntentPrompt(
+export function rcaIntentPromptMessages(
   question: string,
   skillContract: string,
   availableTables: readonly string[] = [...DEFAULT_RCA_CANDIDATE_TABLES],
-): string {
-  return [
+): PromptMessages {
+  const system = [
     "Extract a structured root cause analysis diagnostic intent from the user question in Vietnamese.",
     "Identify target metric, metric type (additive or ratio), direction (decrease or increase), time periods (YYYY-MM-DD), and any explicit scopedFilters ({region, channel, category, product}).",
     "For aov, formulaComponents MUST be { numerator: 'delivered_revenue', denominator: 'delivered_orders', formula: 'delivered_revenue / delivered_orders' }.",
     `Only select candidateTables from these actual database tables: ${availableTables.join(", ")}.`,
     'Return a JSON object with keys: metricName ("net_revenue"|"aov"|"return_rate"), metricType ("additive"|"ratio"), direction ("decrease"|"increase"), isExplicitDirection (boolean), currentPeriod ({start,end}), baselinePeriod ({start,end}), candidateTables (string[]), optional formulaComponents ({numerator,denominator,formula}), and optional scopedFilters ({region,channel,category,product}).',
     `Skill contract:\n${skillContract}`,
-    `Question: ${question}`,
   ].join("\n\n");
+  return {
+    system,
+    user: `Question: ${question}`,
+  };
+}
+
+export function rcaIntentPrompt(
+  question: string,
+  skillContract: string,
+  availableTables: readonly string[] = [...DEFAULT_RCA_CANDIDATE_TABLES],
+): string {
+  return promptText(rcaIntentPromptMessages(question, skillContract, availableTables));
 }
 
 export function formatVnd(val: number): string {
@@ -4969,7 +4983,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
         state.catalogTables && state.catalogTables.length > 0
           ? state.catalogTables.map((t) => t.name)
           : [...DEFAULT_RCA_CANDIDATE_TABLES];
-      const intentPrompt = rcaIntentPrompt(state.question, skill.contract, availableTables);
+      const intentPrompt = rcaIntentPromptMessages(state.question, skill.contract, availableTables);
       const intentDeadlineMs = Math.min(runBudget.deadlineMs, Date.now() + RCA_INTENT_TIME_LIMIT_MS);
       try {
         const plainCandidate = modelToUse as unknown as Partial<PlainJsonModelLike>;
@@ -5016,7 +5030,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
           runBudget,
           realTokens > 0
             ? realTokens
-            : estimateTokens(intentPrompt, JSON.stringify(intent)),
+            : estimateTokens(promptText(intentPrompt), JSON.stringify(intent)),
         );
         const cost = estimateCostUsd(
           out.model,

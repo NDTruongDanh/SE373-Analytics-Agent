@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { Command, MemorySaver } from "@langchain/langgraph";
 import { dbToolError, type SearchSemanticLayerChunk } from "@shared/contracts";
 import {
@@ -16,6 +17,7 @@ import {
 import type { CatalogTable } from "../src/state.js";
 import { createUc03Viz, type Uc03VizSpec } from "../src/subgraphs/uc03/viz.js";
 import { VizDraftSchema, type VizModelLike } from "../src/subgraphs/uc03/synthesize.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 
 const BASE_CATALOG: CatalogTable[] = [
   { name: "orders", schema: "public", description: "Orders placed by customers" },
@@ -175,6 +177,7 @@ function makeIntentModel(
     queryMode: "standard_query" | "definition_lookup";
   },
   capturedPrompts?: string[],
+  capturedRaw?: ModelInput[],
 ) {
   let calls = 0;
   const payload = {
@@ -191,20 +194,23 @@ function makeIntentModel(
       return calls;
     },
     model: {
-      invoke: async (prompt: string) => {
+      invoke: async (prompt: ModelInput) => {
         calls += 1;
-        capturedPrompts?.push(prompt);
+        capturedRaw?.push(prompt);
+        capturedPrompts?.push(promptText(prompt));
         return { content: JSON.stringify(payload) };
       },
-      async *stream(prompt: string) {
+      async *stream(prompt: ModelInput) {
         calls += 1;
-        capturedPrompts?.push(prompt);
+        capturedRaw?.push(prompt);
+        capturedPrompts?.push(promptText(prompt));
         yield { content: JSON.stringify(payload) };
       },
       withStructuredOutput: () => ({
-        invoke: async (prompt: string) => {
+        invoke: async (prompt: ModelInput) => {
           calls += 1;
-          capturedPrompts?.push(prompt);
+          capturedRaw?.push(prompt);
+          capturedPrompts?.push(promptText(prompt));
           return payload;
         },
       }),
@@ -212,20 +218,28 @@ function makeIntentModel(
   };
 }
 
-function makeSqlModel(sql: string, tablesUsed: string[], capturedPrompts?: string[]): ChatModelLike {
+function makeSqlModel(
+  sql: string,
+  tablesUsed: string[],
+  capturedPrompts?: string[],
+  capturedRaw?: ModelInput[],
+): ChatModelLike {
   const payload = { sql, tablesUsed };
   return {
-    invoke: async (prompt: string) => {
-      capturedPrompts?.push(prompt);
+    invoke: async (prompt: ModelInput) => {
+      capturedRaw?.push(prompt);
+      capturedPrompts?.push(promptText(prompt));
       return { content: JSON.stringify(payload) };
     },
-    async *stream(prompt: string) {
-      capturedPrompts?.push(prompt);
+    async *stream(prompt: ModelInput) {
+      capturedRaw?.push(prompt);
+      capturedPrompts?.push(promptText(prompt));
       yield { content: JSON.stringify(payload) };
     },
     withStructuredOutput: () => ({
-      invoke: async (prompt: string) => {
-        capturedPrompts?.push(prompt);
+      invoke: async (prompt: ModelInput) => {
+        capturedRaw?.push(prompt);
+        capturedPrompts?.push(promptText(prompt));
         return payload;
       },
     }),
@@ -292,7 +306,9 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
 
   it("runs catalog discovery -> single semantic search -> SQL proposal -> synthesis", async () => {
     const intentPrompts: string[] = [];
+    const intentRaw: ModelInput[] = [];
     const sqlPrompts: string[] = [];
+    const sqlRaw: ModelInput[] = [];
     let searchCalls = 0;
     const describedTables: string[] = [];
 
@@ -392,6 +408,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
         "SELECT c.channel_name, SUM(oi.price_vnd) AS net_revenue_vnd FROM public.orders o JOIN public.order_items oi ON oi.order_id = o.order_id JOIN public.channels c ON c.channel_id = o.channel_id WHERE o.status = 'completed' GROUP BY c.channel_name",
         ["orders", "order_items", "channels"],
         sqlPrompts,
+        sqlRaw,
       ),
       mcp,
     });
@@ -403,6 +420,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
         queryMode: "standard_query",
       },
       intentPrompts,
+      intentRaw,
     );
 
     const graph = buildRootGraph({
@@ -427,9 +445,30 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect(intentPrompts[0]).toContain("<allowed-tables>");
     expect(intentPrompts[0]).toContain("- channels: Sales channels");
     expect(intentPrompts[0]).toContain("<semantic-references>");
+    expect(intentPrompts[0]).not.toContain("Skill contract:");
     expect(describedTables).toEqual(["orders", "order_items", "channels"]);
+    expect(sqlPrompts[0]).toContain("<skill-contracts>");
+    expect(sqlPrompts[0]).toContain("# text-to-sql");
     expect(sqlPrompts[0]).toContain("channel_id -> public.channels.channel_id");
     expect(sqlPrompts[0]).toContain("Metric net_revenue");
+    expect(Array.isArray(intentRaw[0])).toBe(true);
+    if (Array.isArray(intentRaw[0])) {
+      expect(intentRaw[0][0]).toBeInstanceOf(SystemMessage);
+      expect(intentRaw[0][1]).toBeInstanceOf(HumanMessage);
+      expect(String(intentRaw[0][0]?.content)).not.toContain("</question>");
+      expect(String(intentRaw[0][0]?.content)).not.toContain("Doanh thu thuần");
+      expect(String(intentRaw[0][1]?.content)).toContain("<question>");
+    }
+    expect(Array.isArray(sqlRaw[0])).toBe(true);
+    if (Array.isArray(sqlRaw[0])) {
+      expect(sqlRaw[0][0]).toBeInstanceOf(SystemMessage);
+      expect(sqlRaw[0][1]).toBeInstanceOf(HumanMessage);
+      expect(String(sqlRaw[0][0]?.content)).toContain("<skill-contracts>");
+      expect(String(sqlRaw[0][0]?.content)).not.toContain("</schema>");
+      expect(String(sqlRaw[0][0]?.content)).not.toContain("Table public.");
+      expect(String(sqlRaw[0][1]?.content)).toContain("<schema>");
+      expect(String(sqlRaw[0][1]?.content)).toContain("<question>");
+    }
     expect(out.sql).toMatch(/^-- @citations: /);
     expect(out.answerText).toContain("Website");
     expect(out.answerText).toContain("5.000.000");

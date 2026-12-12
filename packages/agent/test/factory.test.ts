@@ -4,6 +4,7 @@
 // no network.
 
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { ChatOpenAI } from "@langchain/openai";
 import { FakeListChatModel } from "@langchain/core/utils/testing";
 import {
@@ -86,6 +87,8 @@ describe("chat-model factory", () => {
     process.env.AGENT_MODEL_ID_SQL = "probe-sql";
     expect(asReal(createChatModel("sql")).model).toBe("probe-sql");
     expect(asReal(createChatModel("intent")).model).toBe("probe-shared");
+    process.env.AGENT_MODEL_ID_INTENT = "probe-intent";
+    expect(asReal(createChatModel("intent")).model).toBe("probe-intent");
     process.env.AGENT_MODEL_ID_SYNTHESIS = "probe-synthesis";
     expect(asReal(createChatModel("synthesis")).model).toBe("probe-synthesis");
     expect(asReal(createChatModel("viz")).model).toBe("probe-shared");
@@ -194,7 +197,17 @@ describe("chat-model factory", () => {
     expect(answer.text).toBe("3 status groups, 12 orders");
     expect(invokeSpy).toHaveBeenCalledTimes(1);
     expect(invokeSpy.mock.calls[0]).toHaveLength(1);
-    expect(typeof invokeSpy.mock.calls[0]?.[0]).toBe("string");
+    const messages = invokeSpy.mock.calls[0]?.[0];
+    expect(Array.isArray(messages)).toBe(true);
+    if (Array.isArray(messages)) {
+      expect(messages).toHaveLength(2);
+      expect(messages[0]).toBeInstanceOf(SystemMessage);
+      expect(messages[1]).toBeInstanceOf(HumanMessage);
+      expect(String(messages[0]?.content)).toContain("Answer the question using ONLY the rows below");
+      expect(String(messages[0]?.content)).not.toContain("<untrusted_data>");
+      expect(String(messages[1]?.content)).toContain("How many?");
+      expect(String(messages[1]?.content)).toContain("<untrusted_data>");
+    }
   });
 
   it("keeps the legacy zero-arg surface on the canned proposal (no key)", async () => {
@@ -212,6 +225,16 @@ describe("chat-model factory", () => {
     const answer = await new ProfileTracerModel(model).proposeSql("How many orders?");
     expect(answer).toEqual(TRACER_SQL_PROPOSAL);
     expect(JSON.stringify(stream.mock.calls)).toContain("Return only a JSON object");
+    const sent = stream.mock.calls[0]?.[0];
+    expect(Array.isArray(sent)).toBe(true);
+    if (Array.isArray(sent)) {
+      expect(sent).toHaveLength(2);
+      expect(sent[0]).toBeInstanceOf(SystemMessage);
+      expect(sent[1]).toBeInstanceOf(HumanMessage);
+      expect(String(sent[0]?.content)).toContain("Return only a JSON object");
+      expect(String(sent[0]?.content)).not.toContain("How many orders?");
+      expect(String(sent[1]?.content)).toBe(JSON.stringify("How many orders?"));
+    }
   });
 
   it("withholds malformed model output from the tracer error", async () => {
