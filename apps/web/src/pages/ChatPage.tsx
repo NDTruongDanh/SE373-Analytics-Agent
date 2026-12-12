@@ -22,13 +22,14 @@ import {
 import type { PlanResumeSubmission } from "@/components/PlanReviewPanel";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { EmptyChatHome } from "@/components/chat/EmptyChatHome";
-import { MessageThread, type TurnInspectorInput } from "@/components/chat/MessageThread";
+import { MessageThread, type OpeningMessageMotion, type TurnInspectorInput } from "@/components/chat/MessageThread";
 import {
   useOptionalWorkspace,
   type InspectorPayload,
   type InspectorTab,
   type SessionTraceEntry,
 } from "@/contexts/WorkspaceContext";
+import { buildInspectorExecution } from "@/rcaPresentation";
 import { postStream, StreamHttpError } from "@/stream";
 
 export interface ChatMessageItem {
@@ -83,6 +84,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
   workspaceRef.current = workspace;
   const [question, setQuestion] = useState("");
   const [activeEvidence, setActiveEvidence] = useState<EvidencePointer | null>(null);
+  const [openingMessageMotion, setOpeningMessageMotion] = useState<OpeningMessageMotion | null>(null);
   const controller = useRef<AbortController | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const lastQuestionRef = useRef<string | null>(null);
@@ -93,6 +95,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
   const setActivePromptDraft = workspace?.setActivePromptDraft;
   const activeThreadKey = workspace?.activeThreadKey;
   const syncActiveThread = workspace?.syncActiveThread;
+  const prepareInspector = workspace?.prepareInspector;
   const approvalMode = workspace?.approvalMode ?? "default";
   const setApprovalMode = workspace?.setApprovalMode;
 
@@ -119,6 +122,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
       controller.current?.abort();
       controller.current = null;
       setActiveEvidence(null);
+      setOpeningMessageMotion(null);
       const saved = currentWorkspace.loadThreadHistory(activeThreadKey);
       const validMessages = Array.isArray(saved) ? saved.filter(isSavedChatMessage) : [];
       const activeSummary = currentWorkspace.threads.find((t) => t.id === activeThreadKey);
@@ -154,6 +158,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
       title,
       events,
       answerDetail,
+      rootCause,
       viz,
       resultPreview,
       runId,
@@ -185,6 +190,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
           ? (completedEvent.data as Record<string, unknown>)
           : null;
       const artifacts = extractAnswerArtifacts(completedEvent?.data);
+      const execution = rootCause ? buildInspectorExecution(rootCause) : undefined;
 
       const tableSet = new Set<string>();
       for (const table of answerDetail?.tablesUsed ?? []) tableSet.add(table);
@@ -216,6 +222,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
         ...(sql ? { sql } : {}),
         ...(sqlWithheld ? { sqlWithheld: true } : {}),
         ...(sqlProposalNote ? { sqlProposalNote } : {}),
+        ...(execution ? { execution } : {}),
         tablesUsed: [...tableSet],
         citations: rawCitations.map(formatCitationEntry),
         ...(preview ? { resultPreview: preview } : {}),
@@ -246,6 +253,27 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
     },
     [],
   );
+
+  const latestAnswerIndex = history.map((message) => message.role).lastIndexOf("assistant");
+  const latestAnswer = history[latestAnswerIndex];
+  const latestQuestion = history.slice(0, latestAnswerIndex).reverse().find((message) => message.role === "user")?.text;
+
+  useEffect(() => {
+    if (!prepareInspector || !latestAnswer) return;
+    const payload = buildInspectorForTurn({
+      turnId: latestAnswer.id ?? latestAnswer.runId ?? `answer-${latestAnswerIndex}`,
+      title: latestAnswer.viz?.title ?? latestQuestion ?? "Kết quả phân tích",
+      events: latestAnswer.events ?? [],
+      answerDetail: latestAnswer.answerDetail,
+      rootCause: latestAnswer.rootCause,
+      viz: latestAnswer.viz,
+      resultPreview: latestAnswer.resultPreview,
+      runId: latestAnswer.runId,
+      threadId: latestAnswer.threadId,
+    });
+    const tab = payload.execution ? "execution" : payload.sql || payload.sqlWithheld ? "sql" : payload.viz ? "chart" : "data";
+    prepareInspector(payload, tab);
+  }, [prepareInspector, latestAnswer, latestAnswerIndex, latestQuestion, buildInspectorForTurn]);
 
   async function run(
     path: string,
@@ -472,19 +500,31 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
     }
   }
 
+  const finishOpeningMessageMotion = useCallback(() => setOpeningMessageMotion(null), []);
+
   function submitQuestion(rawText: string) {
     const text = rawText.trim();
     if (!text || controller.current || state.phase === "streaming" || state.phase === "waiting") {
       return;
     }
     const threadId = state.threadId ?? restoredThreadIdRef.current;
+    const messageId = makeMessageId("user");
+    const composer = input.current;
+    if (
+      history.length === 0 &&
+      state.phase === "idle" &&
+      typeof composer?.animate === "function" &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      setOpeningMessageMotion({ messageId, origin: composer.getBoundingClientRect() });
+    }
     lastQuestionRef.current = text;
     setQuestion("");
     setActiveEvidence(null);
     setHistory((previous) => [
       ...previous,
       {
-        id: makeMessageId("user"),
+        id: messageId,
         role: "user",
         text,
         createdAt: new Date().toISOString(),
@@ -631,7 +671,7 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
   return (
     <section
       aria-label="Cuộc trò chuyện"
-      className="flex h-full min-h-0 flex-1 flex-col bg-background"
+      className="chat-canvas flex h-full min-h-0 flex-1 flex-col"
     >
       {isEmpty ? (
         <EmptyChatHome
@@ -650,6 +690,8 @@ export function ChatPage({ state, dispatch, history, setHistory }: ChatPageProps
           <MessageThread
             history={history}
             state={state}
+            openingMessageMotion={openingMessageMotion}
+            onOpeningMessageMotionEnd={finishOpeningMessageMotion}
             activeEvidence={activeEvidence}
             onSelectEvidence={setActiveEvidence}
             onChooseClarification={choose}

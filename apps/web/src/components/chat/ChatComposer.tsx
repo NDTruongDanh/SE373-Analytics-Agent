@@ -1,7 +1,7 @@
 import { Tag } from "@openuidev/react-ui";
 import type { ApprovalMode } from "@shared/contracts";
 import { ArrowUp, GitCommitHorizontal, ShieldCheck, Square, Zap } from "lucide-react";
-import { useEffect, useId, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import type { VizPhase } from "@/chat";
 import { cn } from "@/lib/utils";
 
@@ -36,8 +36,6 @@ export function ChatComposer({
   textareaRef,
   placeholder = "Hỏi bất cứ điều gì về dữ liệu của bạn...",
 }: ChatComposerProps) {
-  const [focused, setFocused] = useState(false);
-  const gradientId = useId();
   const disabled = busy || waiting;
   const canSubmit = value.trim().length > 0 && !disabled;
 
@@ -66,54 +64,14 @@ export function ChatComposer({
       className={cn(
         "w-full",
         docked &&
-          "sticky bottom-0 z-10 bg-gradient-to-t from-background via-background via-70% to-transparent px-4 pt-6 pb-3",
+          "shrink-0 px-4 pt-4 pb-3",
       )}
     >
       <div className="mx-auto w-full max-w-3xl">
         <form
           onSubmit={handleFormSubmit}
-          className={cn(
-            "relative rounded-2xl bg-card shadow-xs transition-all duration-200",
-            focused ? "shadow-sm" : "",
-          )}
+          className="rounded-3xl border border-input bg-card focus-within:border-primary"
         >
-          <svg
-            aria-hidden="true"
-            className="pointer-events-none absolute -inset-px size-[calc(100%+2px)] overflow-visible rounded-2xl"
-          >
-            <defs>
-              <linearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop
-                  offset="0%"
-                  stopColor={focused ? "#522bff" : "currentColor"}
-                />
-                <stop
-                  offset="55%"
-                  stopColor={focused ? "#7c5cff" : "currentColor"}
-                />
-                <stop
-                  offset="100%"
-                  stopColor={focused ? "#4f46e5" : "currentColor"}
-                />
-              </linearGradient>
-            </defs>
-            <rect
-              x="0.5"
-              y="0.5"
-              width="calc(100% - 1px)"
-              height="calc(100% - 1px)"
-              rx="16"
-              ry="16"
-              fill="none"
-              stroke={`url(#${gradientId})`}
-              strokeWidth={focused ? 1.5 : 1}
-              className={cn(
-                "text-border transition-opacity duration-200",
-                focused ? "opacity-100" : "opacity-60",
-              )}
-            />
-          </svg>
-
           <label className="sr-only" htmlFor="question">
             Câu hỏi
           </label>
@@ -125,19 +83,20 @@ export function ChatComposer({
             value={value}
             onChange={(event) => onChange(event.target.value)}
             onKeyDown={handleKeyDown}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
             disabled={disabled}
-            className="block max-h-44 min-h-[48px] w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            className={cn(
+              "keyboard-focus block max-h-44 w-full resize-none rounded-t-3xl bg-card px-5 pt-4 pb-2 text-base leading-relaxed text-card-foreground placeholder:text-muted-foreground focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60",
+              docked ? "min-h-12" : "min-h-22",
+            )}
           />
 
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-2.5">
+          <div className="mx-4 flex flex-wrap items-center justify-between gap-2 border-t border-border py-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {onApprovalModeChange && (
                 <div
                   role="group"
                   aria-label="Chế độ phê duyệt"
-                  className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5 text-[11px]"
+                  className="inline-flex items-center rounded-full border border-border bg-muted p-0.5 text-xs"
                 >
                   <button
                     type="button"
@@ -146,7 +105,7 @@ export function ChatComposer({
                     onClick={() => onApprovalModeChange("default")}
                     title="Mặc định: luôn yêu cầu phê duyệt trong khung chat trước khi thực thi thao tác"
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors disabled:opacity-50",
+                      "keyboard-focus inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 font-medium transition-colors disabled:opacity-50 motion-reduce:transition-none",
                       approvalMode === "default"
                         ? "bg-card text-foreground shadow-2xs"
                         : "text-muted-foreground hover:text-foreground",
@@ -162,9 +121,9 @@ export function ChatComposer({
                     onClick={() => onApprovalModeChange("yolo")}
                     title="YOLO: tự động thực thi thao tác không cần xin phép"
                     className={cn(
-                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors disabled:opacity-50",
+                      "keyboard-focus inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 font-medium transition-colors disabled:opacity-50 motion-reduce:transition-none",
                       approvalMode === "yolo"
-                        ? "bg-amber-500/15 text-amber-700 shadow-2xs dark:text-amber-300"
+                        ? "bg-warning-surface text-warning shadow-2xs"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
@@ -184,7 +143,7 @@ export function ChatComposer({
               {waiting && <Tag size="sm" variant="warning" text="Đang chờ xác nhận" />}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-2">
               <span className="hidden text-[11px] text-muted-foreground sm:inline">
                 Enter để gửi · Shift+Enter xuống dòng
               </span>
@@ -205,7 +164,7 @@ export function ChatComposer({
                       ? "Dừng tạo biểu đồ để xem bảng dữ liệu"
                       : undefined
                   }
-                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-border bg-secondary px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-50"
+                  className="keyboard-focus inline-flex h-10 items-center gap-1.5 rounded-full border border-input bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none"
                 >
                   <Square className="size-3 fill-current" aria-hidden="true" />
                   <span>
@@ -222,10 +181,9 @@ export function ChatComposer({
                 disabled={!canSubmit}
                 aria-label="Gửi câu hỏi"
                 className={cn(
-                  "nao-brand-gradient inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-white shadow-xs transition-all",
-                  "hover:brightness-110",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
-                  "disabled:pointer-events-none disabled:opacity-40",
+                  "keyboard-focus inline-flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-colors motion-reduce:transition-none",
+                  "enabled:hover:bg-primary-hover enabled:active:bg-primary-active",
+                  "disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100",
                 )}
               >
                 <ArrowUp className="size-3.5" aria-hidden="true" />

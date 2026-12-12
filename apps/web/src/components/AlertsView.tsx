@@ -7,14 +7,12 @@ import {
   Button,
   Callout,
   Card,
-  CardHeader,
   CodeBlock,
   Input,
   MetricIndicatorInline,
   Tag,
 } from "@openuidev/react-ui";
 import {
-  BellRing,
   ChevronDown,
   ChevronRight,
   Code2,
@@ -275,6 +273,7 @@ export function AlertsView({
     >
       <div
         className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+        role="region"
         aria-label="Tổng quan cảnh báo"
       >
         <Card variant="card" width="full">
@@ -299,18 +298,8 @@ export function AlertsView({
       </div>
 
       <Card variant="card" width="full" className="space-y-4">
-        <CardHeader
-          icon={<BellRing className="size-4 text-primary" aria-hidden="true" />}
-          title={
-            <span className="text-sm font-semibold text-foreground">
-              Cảnh báo bất thường định kỳ · Kiểm tra thủ công
-            </span>
-          }
-          subtitle="Theo dõi bất thường theo z-score (trimmed 28 ngày), WoW% và điều kiện min_support, kèm khử trùng lặp 24 giờ theo từng người nhận."
-        />
-
         <form
-          className="flex flex-wrap items-end justify-between gap-4 border-t border-border pt-3.5"
+          className="flex flex-wrap items-end justify-between gap-4"
           onSubmit={handleManualTrigger}
           aria-label="Chạy kiểm tra bất thường thủ công"
         >
@@ -500,9 +489,9 @@ export function AlertsView({
                   </div>
 
                   <div className="space-y-1">
-                    <h3 className="m-0 font-mono text-sm font-semibold text-foreground">
+                    <h2 className="m-0 font-mono text-sm font-semibold text-foreground">
                       {alert.metric}
-                    </h3>
+                    </h2>
                     {alert.message && (
                       <p className="m-0 text-xs leading-relaxed text-muted-foreground">
                         {alert.message}
@@ -557,6 +546,7 @@ export function AlertsView({
                       type="button"
                       variant="secondary"
                       size="extra-small"
+                      className="keyboard-focus"
                       aria-expanded={sqlExpanded}
                       aria-controls={sqlRegionId}
                       iconLeft={

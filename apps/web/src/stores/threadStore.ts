@@ -73,6 +73,26 @@ function isValidRecord(value: unknown): value is StoredThreadRecord {
   );
 }
 
+function lastMessageTime(history: unknown[]): string | undefined {
+  for (let index = history.length - 1; index >= 0; index--) {
+    const message = history[index];
+    if (
+      !message ||
+      typeof message !== "object" ||
+      !("createdAt" in message) ||
+      typeof message.createdAt !== "string"
+    ) continue;
+
+    const timestamp = Date.parse(message.createdAt);
+    if (Number.isFinite(timestamp)) return new Date(timestamp).toISOString();
+  }
+  return undefined;
+}
+
+function newestFirst(a: SavedThreadSummary, b: SavedThreadSummary): number {
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
 export function loadStoredThreads(): StoredThreadRecord[] {
   const storage = safeLocalStorage();
   if (!storage) return [];
@@ -81,7 +101,10 @@ export function loadStoredThreads(): StoredThreadRecord[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isValidRecord).slice(0, MAX_THREADS);
+    return parsed.filter(isValidRecord)
+      .map((record) => ({ ...record, updatedAt: lastMessageTime(record.history) ?? record.updatedAt }))
+      .sort(newestFirst)
+      .slice(0, MAX_THREADS);
   } catch {
     return [];
   }
@@ -104,7 +127,7 @@ export function saveStoredThreads(records: StoredThreadRecord[]): void {
 export function toThreadSummaries(records: StoredThreadRecord[]): SavedThreadSummary[] {
   return records
     .filter((rec) => rec.messageCount > 0)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .sort(newestFirst)
     .map(({ id, title, updatedAt, messageCount, threadId }) => ({
       id,
       title,
@@ -129,18 +152,21 @@ export function upsertStoredThread(
     update.title?.trim() ||
     existing?.title ||
     "Cuộc hội thoại mới";
+  const history = (update.history ?? existing?.history ?? []).slice(-MAX_MESSAGES_PER_THREAD);
   const nextRecord: StoredThreadRecord = {
     id: update.id,
     title: nextTitle.slice(0, 96),
-    updatedAt: new Date().toISOString(),
+    updatedAt: lastMessageTime(history) ?? existing?.updatedAt ?? new Date().toISOString(),
     messageCount: update.messageCount,
     ...(update.threadId ?? existing?.threadId
       ? { threadId: update.threadId ?? existing?.threadId }
       : {}),
-    history: (update.history ?? existing?.history ?? []).slice(-MAX_MESSAGES_PER_THREAD),
+    history,
   };
-  const rest = records.filter((item) => item.id !== update.id);
-  return [nextRecord, ...rest].slice(0, MAX_THREADS);
+  const next = existing
+    ? records.map((item) => item === existing ? nextRecord : item)
+    : [nextRecord, ...records];
+  return next.sort(newestFirst).slice(0, MAX_THREADS);
 }
 
 export function removeStoredThread(records: StoredThreadRecord[], id: string): StoredThreadRecord[] {
