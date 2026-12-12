@@ -1016,7 +1016,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       };
     }
 
-    const skill = loadSkill("text-to-sql", { emit: rt.emit });
+    loadSkill("text-to-sql", { emit: rt.emit });
     const { transport } = readRunContext(rt);
     const understandTools: string[] = [];
 
@@ -1086,7 +1086,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
 
     const prompt = buildIntentPrompt({
       question: state.question,
-      skillContract: skill.contract,
       catalogTables,
       semanticChunks: preStateChunks,
       analysisState: state.analysisState,

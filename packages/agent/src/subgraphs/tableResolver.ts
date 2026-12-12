@@ -7,7 +7,19 @@ import { serializeUntrusted } from "../untrusted.js";
 export { NO_MATCHING_TABLE_OPTION };
 export const MAX_CANDIDATE_TABLES = 6;
 export const MAX_INTENT_REFS = 8;
-export const MAX_INTENT_REF_CHARS = 450;
+export const MAX_INTENT_REF_CHARS = 120;
+const INTENT_REF_DOC_TYPES = new Set(["metric", "table", "column", "event"]);
+const INTENT_REF_SQL_TAIL_RE =
+  /(?:\bSQL(?:\s+template)?:|\bCaveats?:|\bJoin rule:|\bPrimary key\b|\bGrain:|\bColumns\b|\bSensitivity\b|:\s*(?:SUM|COUNT|AVG|MIN|MAX|SELECT|COALESCE)\s*\()/i;
+
+function summarizeIntentRef(text: string): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  const tailMatch = INTENT_REF_SQL_TAIL_RE.exec(normalized);
+  const compact = (tailMatch ? normalized.slice(0, tailMatch.index) : normalized)
+    .replace(/[\s:;,-]+$/, "")
+    .trim();
+  return sanitizeInline(compact, MAX_INTENT_REF_CHARS);
+}
 export const TABLE_GROUNDING_DENSE_THRESHOLD = 0.6;
 const SYNTHETIC_SCORE_FLOOR = 0.1;
 
@@ -525,7 +537,6 @@ function chunkHasQuestionEvidence(
 
 export interface IntentPromptInput {
   question: string;
-  skillContract: string;
   catalogTables?: readonly CatalogTable[];
   semanticChunks?: AgentState["semanticChunks"];
   analysisState?: AnalysisState | null;
@@ -547,12 +558,15 @@ export function buildIntentPrompt(input: IntentPromptInput): string {
       : ["(none provided)"];
 
   const refs = [...(input.semanticChunks ?? [])]
+    .filter((chunk) =>
+      INTENT_REF_DOC_TYPES.has(chunk.docType ?? inferDocType(chunk.chunkId)),
+    )
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
     .slice(0, MAX_INTENT_REFS)
     .map((chunk) => {
       const docType = chunk.docType ?? inferDocType(chunk.chunkId);
       const tbls = rawChunkTableRefs(chunk).join(", ") || "none";
-      const text = chunk.text ? sanitizeInline(chunk.text, MAX_INTENT_REF_CHARS) : "";
+      const text = chunk.text ? summarizeIntentRef(chunk.text) : "";
       return text
         ? `- [${chunk.chunkId}] (${docType}; tables=${tbls}) ${text}`
         : `- [${chunk.chunkId}] (${docType}; tables=${tbls})`;
@@ -592,7 +606,6 @@ export function buildIntentPrompt(input: IntentPromptInput): string {
 
   parts.push(
     "",
-    `Skill contract:\n${input.skillContract}`,
     `<question>${serializeUntrusted(input.question)}</question>`,
   );
 

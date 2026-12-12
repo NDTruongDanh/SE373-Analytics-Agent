@@ -404,7 +404,6 @@ describe("multi-turn intent and checkpoint memory", () => {
 
     const intentPrompt = buildIntentPrompt({
       question: "Còn quý trước?",
-      skillContract: "contract",
       catalogTables: [{ name: "orders", schema: "public" }],
       analysisState: prior,
       turnHistory: [{ question: "Doanh thu?", summary: "100", status: "ok" }],

@@ -86,6 +86,8 @@ describe("chat-model factory", () => {
     process.env.AGENT_MODEL_ID_SQL = "probe-sql";
     expect(asReal(createChatModel("sql")).model).toBe("probe-sql");
     expect(asReal(createChatModel("intent")).model).toBe("probe-shared");
+    process.env.AGENT_MODEL_ID_INTENT = "probe-intent";
+    expect(asReal(createChatModel("intent")).model).toBe("probe-intent");
     process.env.AGENT_MODEL_ID_SYNTHESIS = "probe-synthesis";
     expect(asReal(createChatModel("synthesis")).model).toBe("probe-synthesis");
     expect(asReal(createChatModel("viz")).model).toBe("probe-shared");
