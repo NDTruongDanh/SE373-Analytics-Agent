@@ -76,6 +76,25 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     expect(expired.status).toBe("error");
     expect(expired.answerText).toContain("budget_exceeded");
   });
+  it("preserves the metric definition in a verified scalar aggregate fallback", async () => {
+    let calls = 0;
+    const model = {
+      invoke: async () => { calls++; return { content: "{}" }; },
+      stream: async function* () { calls++; yield { content: "{}" }; },
+    };
+    const state = baseState({
+      columns: ["net_revenue_vnd"], resultPreview: [{ net_revenue_vnd: "1234567" }], rowCount: 1,
+      semanticChunks: [{ chunkId: "metric:net_revenue" }] as AgentState["semanticChunks"],
+      sql: "-- @citations: metric:net_revenue\nSELECT SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id)",
+      budget: { llmCalls: 2, tokensUsed: 100, maxLlmCalls: 20, maxTokens: 60000, deadlineMs: Date.now() + 10_000 },
+    });
+    const out = await createAnswerSynthesizer({ model })(state, { emit: () => "", config: {} } as RootRuntime);
+    expect(calls).toBe(0);
+    expect(out.status).toBeUndefined();
+    expect(out.answerText).toContain("đơn đã giao trừ tiền hàng của đơn hoàn trả");
+    expect(out.answerText).toContain("VND");
+    expect(out.answerText).toContain("1.234.567");
+  });
   it("explains the cited net revenue metric and its unit without inventing a definition for uncited data", async () => {
     const state = baseState({ question: "doanh số ròng tháng 8/2026 là bao nhiêu?",
       columns: ["net_revenue_vnd"], resultPreview: [{ net_revenue_vnd: 100 }],

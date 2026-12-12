@@ -112,6 +112,37 @@ function barDraft(claim = "South led with 5,200M VND.") {
 }
 
 describe("UC-03 VIZ seam", () => {
+
+  it("renders a truncated reconciliation as a table without a speculative model call", async () => {
+    const { seen, rt } = harness();
+    const buffer = {
+      columns: ["order_id", "net_revenue_vnd", "payments_total_vnd"],
+      rows: [{ order_id: "o1", net_revenue_vnd: 120, payments_total_vnd: 150 }],
+    };
+    const out = await createUc03Viz({ model: scriptedModel([], seen), buffer, truncated: true })(
+      stateOf({
+        status: "ok", question: "Đối soát theo từng đơn trong tháng?",
+        columns: buffer.columns, resultPreview: buffer.rows, resultTruncated: true,
+        sql: "-- @citations: join_rule:orders_items_payments, metric:net_revenue\nSELECT 1",
+      }), rt,
+    );
+    const report = (out.vizSpec as Uc03VizSpec).report;
+    expect(seen.prompts).toHaveLength(0);
+    expect(report.chartType).toBe("table");
+    expect(report.insights).toHaveLength(0);
+    expect(report.caveats.join(" ")).toMatch(/bị cắt bớt/i);
+    expect(report.caveats.join(" ")).not.toMatch(/chưa cấu hình mô hình/i);
+
+    const requested = harness();
+    await createUc03Viz({ model: scriptedModel([barDraft()], requested.seen), buffer, truncated: true })(
+      stateOf({
+        status: "ok", question: "Vẽ biểu đồ đối soát theo từng đơn?",
+        columns: buffer.columns, resultPreview: buffer.rows, resultTruncated: true,
+        sql: "-- @citations: join_rule:orders_items_payments, metric:net_revenue\nSELECT 1",
+      }), requested.rt,
+    );
+    expect(requested.seen.prompts.length).toBeGreaterThan(0);
+  });
   it("skips non-ok/no_data statuses without touching state", async () => {
     const { rt } = harness();
     const out = await createUc03Viz({ model: null })(

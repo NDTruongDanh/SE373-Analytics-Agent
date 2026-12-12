@@ -416,7 +416,11 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
     });
 
     const hasRcaReportWithoutRows = Boolean(state.rootCauseAnswer && buffer.rows.length === 0);
-    const model = hasRcaReportWithoutRows ? null : resolveModel(deps, state);
+    const deterministicReconciliation = truncated && selection.chartType === "table" &&
+      state.columns.includes("net_revenue_vnd") && state.columns.includes("payments_total_vnd") &&
+      (state.sql?.split("\n")[0]?.includes("join_rule:orders_items_payments") ?? false) &&
+      !/\b(?:chart|graph)\b|biểu\s*đồ|đồ\s*thị/i.test(state.question);
+    const model = hasRcaReportWithoutRows || deterministicReconciliation ? null : resolveModel(deps, state);
     const stateCaveats = state.caveats ?? [];
     const baseCaveats = [
       ...(state.status === "no_data"
@@ -442,7 +446,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
 
     if (model === null || state.status === "no_data") {
       const caveats =
-        model === null && state.status === "ok" && !hasRcaReportWithoutRows
+        model === null && state.status === "ok" && !hasRcaReportWithoutRows && !deterministicReconciliation
           ? [...baseCaveats, "Chưa cấu hình mô hình tổng hợp nhận định; đang hiển thị biểu đồ từ dữ liệu thực tế."]
           : baseCaveats;
       report = fallbackReport(buffer, selection.chartType, selection.reason, caveats);
