@@ -1157,7 +1157,13 @@ export class ValidatedQueryExecutor {
           };
         }
       }
-      const gate = localQuerySafetyGate(sql, guard, catalog);
+      const gate = localQuerySafetyGate(
+        sql,
+        guard,
+        catalog,
+        undefined,
+        input.initialSql === undefined ? { userTimeRange: input.timeRange ?? null } : undefined,
+      );
       if (gate.verdict === "deny") {
         lastError = gate.error;
         // A row dump is only refused outright when the user gave no period; with one, the model can bound the scan itself.

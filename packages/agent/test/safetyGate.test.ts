@@ -217,6 +217,49 @@ describe("LocalQuerySafetyGate", () => {
     expect(result.sql).toContain(`LIMIT ${DETAIL_QUERY_LIMIT}`);
   });
 
+  describe("user-scoped row dumps", () => {
+    async function gateFor(sql: string, userTimeRange: string | null | undefined) {
+      const guard = await sqlGuard(sql, largeCatalog);
+      if (!guard.ok) throw new Error(`guard unexpectedly failed: ${guard.error.message}`);
+      return localQuerySafetyGate(
+        sql,
+        guard as GuardSuccess,
+        largeCatalog,
+        undefined,
+        userTimeRange === undefined ? undefined : { userTimeRange },
+      );
+    }
+    const modelBounded =
+      "SELECT id, status FROM orders WHERE purchase_date >= CURRENT_DATE - INTERVAL '1 year' LIMIT 200";
+
+    it("denies a row dump whose only time bound was invented by the model", async () => {
+      const result = await gateFor(modelBounded, null);
+      expect(result).toMatchObject({ verdict: "deny", kind: "large_table_row_dump" });
+      if (result.verdict !== "deny") return;
+      expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
+    });
+
+    it("passes a bounded row dump when the user gave a period", async () => {
+      const result = await gateFor(
+        "SELECT id, status FROM orders WHERE purchase_date >= '2026-09-01' AND purchase_date < '2026-10-01' LIMIT 20",
+        "2026-09-01/2026-10-01",
+      );
+      expect(result.verdict).toBe("pass");
+    });
+
+    it("keeps the previous behaviour for callers that pass no options", async () => {
+      expect((await gateFor(modelBounded, undefined)).verdict).toBe("pass");
+    });
+
+    it("does not affect bounded aggregates without a user period", async () => {
+      const result = await gateFor(
+        "SELECT COUNT(*) AS n FROM orders WHERE purchase_date >= '2026-09-01' AND purchase_date < '2026-10-01'",
+        null,
+      );
+      expect(result.verdict).toBe("pass");
+    });
+  });
+
   it("returns needs_clarification for an unfiltered aggregate over a large table (#129)", async () => {
     const result = await gate(
       "SELECT COUNT(*) AS new_customers FROM orders",

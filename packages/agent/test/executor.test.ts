@@ -352,6 +352,36 @@ describe("ValidatedQueryExecutor core path", () => {
     expect(mcp.calls.filter((call) => call.tool === "run_query")).toHaveLength(1);
   });
 
+  it("refuses a row dump bounded only by a model-invented range when no time range was given", async () => {
+    const model = new FakeChatModel([
+      proposalFor(
+        "SELECT id, status FROM orders WHERE purchase_date >= CURRENT_DATE - INTERVAL '1 year' LIMIT 200",
+        ["orders"],
+      ),
+    ]);
+    const mcp = new StubMcpCaller({ describe_table: describeHandler });
+    const executor = new ValidatedQueryExecutor({ model, mcp });
+    const result = await executor.run({
+      question: "liệt kê mọi đơn hàng và khách hàng để đối chiếu",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      catalog: {
+        tables: [
+          {
+            name: "orders",
+            columns: [
+              ...ORDERS_COLUMNS,
+              { name: "purchase_date", type: "timestamp", nullable: false, sensitive: false, large: true },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(result.status).toBe("restricted");
+    expect(mcp.calls.map((call) => call.tool)).not.toContain("run_query");
+  });
+
   it("refuses an unbounded row dump when no time range was given", async () => {
     const model = new FakeChatModel([proposalFor("SELECT id, status FROM orders", ["orders"])]);
     const mcp = new StubMcpCaller({ describe_table: describeHandler });
