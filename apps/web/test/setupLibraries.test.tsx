@@ -2,10 +2,13 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "@/app";
 import { SafeMarkdown } from "@/components/chat/SafeMarkdown";
 import { DataTable } from "@/components/ui/data-table";
+import { createQueryClient } from "@/lib/queryClient";
+import { DictionaryPage } from "@/pages/DictionaryPage";
 
 afterEach(() => {
   cleanup();
@@ -98,7 +101,11 @@ describe("Workspace routing & React Query", () => {
       }),
     );
 
-    render(<App initialEntries={["/dictionary"]} />);
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <DictionaryPage />
+      </QueryClientProvider>,
+    );
     const reindexButton = screen.getByRole("button", { name: /Re-index Changed Chunks/i });
     expect(reindexButton).toBeEnabled();
 
@@ -111,10 +118,14 @@ describe("Workspace routing & React Query", () => {
     );
   });
 
-  it("renders /evals page and does not expose /approvals", () => {
+  it("renders /evals page and does not expose /approvals or /dictionary", () => {
     const { unmount } = render(<App initialEntries={["/approvals"]} />);
     expect(screen.queryByRole("heading", { name: /Phê duyệt truy vấn/i })).not.toBeInTheDocument();
     unmount();
+
+    const { unmount: unmountDictionary } = render(<App initialEntries={["/dictionary"]} />);
+    expect(screen.queryByRole("heading", { name: /Từ điển dữ liệu/i })).not.toBeInTheDocument();
+    unmountDictionary();
 
     render(<App initialEntries={["/evals"]} />);
     expect(screen.getByRole("heading", { name: /Trace & Đánh giá/i })).toBeInTheDocument();

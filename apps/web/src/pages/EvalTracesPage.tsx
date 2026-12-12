@@ -19,7 +19,7 @@ import {
   TabsTrigger,
   Tag,
 } from "@openuidev/react-ui";
-import { Activity, Code2, Eye, Layers, Terminal } from "lucide-react";
+import { Code2, Eye, Layers, Terminal } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
   useOptionalWorkspace,
@@ -79,15 +79,6 @@ export function EvalTracesPage() {
     <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2">
-            <Tag
-              variant="info"
-              size="sm"
-              className="w-fit"
-              icon={<Activity className="size-3" aria-hidden="true" />}
-              text="Observability · Live Session Traces"
-            />
-          </div>
           <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
             Trace &amp; Đánh giá
           </h1>
@@ -137,12 +128,12 @@ export function EvalTracesPage() {
 
       <Card variant="card" width="full" className="space-y-4 text-xs">
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList>
+          <TabsList className="keyboard-focus">
             <TabsTrigger value="session" text="Phiên hiện tại" />
             <TabsTrigger value="detail" text="Chi tiết Trace" />
           </TabsList>
 
-          <TabsContent value="session" className="pt-4">
+          <TabsContent value="session" className="keyboard-focus pt-4">
             {traces.length === 0 ? (
               <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border py-12 text-center text-muted-foreground">
                 <Terminal className="size-5 text-primary" aria-hidden="true" />
@@ -215,7 +206,7 @@ export function EvalTracesPage() {
             )}
           </TabsContent>
 
-          <TabsContent value="detail" className="space-y-4 pt-4">
+          <TabsContent value="detail" className="keyboard-focus space-y-4 pt-4">
             {!selectedTrace ? (
               <p className="m-0 py-8 text-center text-muted-foreground">
                 Chưa có trace nào để hiển thị chi tiết.

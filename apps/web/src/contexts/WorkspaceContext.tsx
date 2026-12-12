@@ -21,8 +21,9 @@ import {
   upsertStoredThread,
   type StoredThreadRecord,
 } from "@/stores/threadStore";
+import type { InspectorExecution } from "@/rcaPresentation";
 
-export type InspectorTab = "sql" | "data" | "chart" | "sources";
+export type InspectorTab = "sql" | "data" | "chart" | "sources" | "execution";
 
 export interface InspectorPayload {
   turnId: string;
@@ -38,6 +39,7 @@ export interface InspectorPayload {
   runId?: string;
   threadId?: string;
   toolsCalled?: string[];
+  execution?: InspectorExecution;
   viz?: {
     title: string;
     report: InsightReport;
@@ -75,14 +77,13 @@ export interface WorkspaceContextValue {
   toggleSidebar: () => void;
   mobileNavOpen: boolean;
   setMobileNavOpen: (open: boolean) => void;
-  commandMenuOpen: boolean;
-  setCommandMenuOpen: (open: boolean) => void;
   sidePanelOpen: boolean;
   sidePanelWidth: number;
   setSidePanelWidth: (width: number) => void;
   inspectorTab: InspectorTab;
   setInspectorTab: (tab: InspectorTab) => void;
   inspectorPayload: InspectorPayload | null;
+  prepareInspector: (payload: InspectorPayload, tab?: InspectorTab) => void;
   openInspector: (payload: InspectorPayload, tab?: InspectorTab) => void;
   closeInspector: () => void;
   threads: SavedThreadSummary[];
@@ -134,7 +135,6 @@ export function WorkspaceProvider({
 }: WorkspaceProviderProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [commandMenuOpen, setCommandMenuOpen] = useState(false);
   const [sidePanelOpen, setSidePanelOpen] = useState(false);
   const [sidePanelWidth, setSidePanelWidthState] = useState<number>(() =>
     loadPersistedSidePanelWidth(),
@@ -165,23 +165,22 @@ export function WorkspaceProvider({
   const healthQuery = useQuery({
     queryKey: ["workspace", "healthz"],
     enabled: !isTestEnv,
-    retry: false,
     refetchInterval: 30_000,
+    refetchOnWindowFocus: "always",
     queryFn: async () => {
-      try {
-        const response = await fetch("/healthz");
-        if (!response.ok) return false;
-        const body = (await response.json()) as { ok?: unknown };
-        return body.ok === true;
-      } catch {
-        return false;
-      }
+      const response = await fetch("/healthz", { cache: "no-store" });
+      if (!response.ok) throw new Error(`API health check returned HTTP ${response.status}`);
+      const body = (await response.json()) as { ok?: unknown } | null;
+      if (body?.ok !== true) throw new Error("Invalid API health check response");
+      return true;
     },
   });
 
   const apiHealthy: boolean | null = isTestEnv
     ? null
-    : (healthQuery.data ?? (healthQuery.isError ? false : null));
+    : healthQuery.isError
+      ? false
+      : (healthQuery.data ?? null);
 
   const setSidePanelWidth = useCallback((width: number) => {
     const clamped = clampSidePanelWidth(width);
@@ -193,13 +192,18 @@ export function WorkspaceProvider({
     setSidebarCollapsed((prev) => !prev);
   }, []);
 
-  const openInspector = useCallback((payload: InspectorPayload, tab?: InspectorTab) => {
+  const prepareInspector = useCallback((payload: InspectorPayload, tab?: InspectorTab) => {
     setInspectorPayload(payload);
-    if (tab) {
-      setInspectorTab(tab);
-    }
-    setSidePanelOpen(true);
+    setInspectorTab((current) => {
+      const next = tab ?? current;
+      return next === "execution" && !payload.execution ? "sources" : next;
+    });
   }, []);
+
+  const openInspector = useCallback((payload: InspectorPayload, tab?: InspectorTab) => {
+    prepareInspector(payload, tab);
+    setSidePanelOpen(true);
+  }, [prepareInspector]);
 
   const closeInspector = useCallback(() => {
     setSidePanelOpen(false);
@@ -218,11 +222,11 @@ export function WorkspaceProvider({
       const record = storedThreads.find((item) => item.id === id);
       setActiveThreadKey(id);
       setSidePanelOpen(false);
-      setInspectorPayload(null);
+      if (id !== activeThreadKey) setInspectorPayload(null);
       setMobileNavOpen(false);
       onSelectThread?.(id, record ? record.history : null);
     },
-    [onSelectThread, storedThreads],
+    [activeThreadKey, onSelectThread, storedThreads],
   );
 
   const startNewChat = useCallback(() => {
@@ -296,14 +300,13 @@ export function WorkspaceProvider({
       toggleSidebar,
       mobileNavOpen,
       setMobileNavOpen,
-      commandMenuOpen,
-      setCommandMenuOpen,
       sidePanelOpen,
       sidePanelWidth,
       setSidePanelWidth,
       inspectorTab,
       setInspectorTab,
       inspectorPayload,
+      prepareInspector,
       openInspector,
       closeInspector,
       threads,
@@ -326,12 +329,12 @@ export function WorkspaceProvider({
       sidebarCollapsed,
       toggleSidebar,
       mobileNavOpen,
-      commandMenuOpen,
       sidePanelOpen,
       sidePanelWidth,
       setSidePanelWidth,
       inspectorTab,
       inspectorPayload,
+      prepareInspector,
       openInspector,
       closeInspector,
       threads,

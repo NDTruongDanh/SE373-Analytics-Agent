@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "@/app";
 import { chatReducer, initialChat } from "@/chat";
 import type { SseProgressEvent } from "@shared/contracts";
@@ -105,9 +105,12 @@ describe("streaming thought summaries and answer deltas", () => {
     );
 
     const thoughtPanel = (await screen.findByTestId("thought-summary-panel")) as HTMLDetailsElement;
-    expect(thoughtPanel.open).toBe(true);
-    expect(screen.getAllByText("Phân tích chỉ số doanh thu").length).toBeGreaterThan(0);
+    expect(thoughtPanel.open).toBe(false);
+    expect(within(thoughtPanel).getByText("Phân tích chỉ số doanh thu")).not.toBeVisible();
 
+    fireEvent.click(thoughtPanel.querySelector("summary")!);
+    expect(thoughtPanel.open).toBe(true);
+    expect(within(thoughtPanel).getByText("Phân tích chỉ số doanh thu")).toBeVisible();
     fireEvent.click(thoughtPanel.querySelector("summary")!);
     expect(thoughtPanel.open).toBe(false);
     fireEvent.click(thoughtPanel.querySelector("summary")!);
@@ -145,7 +148,7 @@ describe("streaming thought summaries and answer deltas", () => {
 
     const streamingAnswer = await screen.findByTestId("streaming-answer");
     expect(streamingAnswer.textContent).toContain("Khu vực Nam đạt 5.200.");
-    expect(thoughtPanel.open).toBe(false);
+    expect(thoughtPanel.open).toBe(true);
 
     streamController.enqueue(
       encodeFrame({

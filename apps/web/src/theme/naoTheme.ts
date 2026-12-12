@@ -1,18 +1,18 @@
-import { createTheme } from "@openuidev/react-ui";
+import { createTheme, defaultLightTheme } from "@openuidev/react-ui";
 
 export const NAO_CHART_PALETTE_LIGHT = [
   "oklch(0.56 0.17 240)",
   "oklch(0.67 0.18 45)",
   "oklch(0.62 0.14 195)",
-  "oklch(0.73 0.17 80)",
+  "oklch(0.65 0.17 80)",
   "oklch(0.5077 0.281 277.89)",
   "oklch(0.63 0.2 20)",
   "oklch(0.54 0.22 295)",
   "oklch(0.52 0.2 260)",
   "oklch(0.6 0.16 155)",
   "oklch(0.61 0.2 350)",
-  "oklch(0.67 0.14 220)",
-  "oklch(0.7 0.17 125)",
+  "oklch(0.62 0.14 220)",
+  "oklch(0.63 0.17 125)",
 ];
 
 export const NAO_CHART_PALETTE_DARK = [
@@ -30,21 +30,56 @@ export const NAO_CHART_PALETTE_DARK = [
   "oklch(0.78 0.15 125)",
 ];
 
-const sharedTypographyAndLayout = {
-  fontBody: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  fontHeading: '"Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif',
-  fontLabel: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  fontNumbers: '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-  fontCode: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+const fontShorthands = Object.fromEntries(
+  Object.entries(defaultLightTheme).flatMap(([key, value]) => {
+    const shorthand = typeof value === "string" && /^(\d+) (\d+px\/[\d.]+) /.exec(value);
+    if (!key.startsWith("text") || !shorthand) return [];
+
+    const [, weight, size] = shorthand;
+    const font = key.startsWith("textCode") ? "var(--font-mono)" : "var(--font-sans)";
+    return [[key, `${weight === defaultLightTheme.fontWeightMedium ? "500" : weight} ${size} ${font}`]];
+  }),
+);
+
+const sharedTheme = {
+  ...fontShorthands,
+  fontBody: "var(--font-sans)",
+  fontHeading: "var(--font-sans)",
+  fontLabel: "var(--font-sans)",
+  fontNumbers: "var(--font-sans)",
+  fontCode: "var(--font-mono)",
+  fontWeightMedium: "500",
+  fontVariationRegular: "normal",
+  fontVariationMedium: "normal",
   radiusS: "6px",
   radiusM: "10px",
   radiusL: "14px",
   radiusXl: "18px",
   radius2xl: "22px",
+  textBrand: "var(--primary)",
+  textAccentPrimary: "var(--primary-foreground)",
+  interactiveAccentDefault: "var(--primary)",
+  interactiveAccentHover: "var(--primary-hover)",
+  interactiveAccentPressed: "var(--primary-active)",
+  interactiveAccentDisabled: "var(--muted)",
+  highlight: "var(--accent)",
+  borderAccent: "color-mix(in oklab, var(--ring) 45%, transparent)",
+  borderAccentEmphasis: "var(--ring)",
+  borderAccentSelected: "var(--ring)",
+  infoBackground: "var(--info-surface)",
+  successBackground: "var(--success-surface)",
+  alertBackground: "var(--warning-surface)",
+  dangerBackground: "var(--destructive-surface)",
+  textInfoPrimary: "var(--info)",
+  textSuccessPrimary: "var(--success)",
+  textAlertPrimary: "var(--warning)",
+  textDangerPrimary: "var(--destructive)",
+  chatUserResponseBg: "var(--muted)",
+  chatUserResponseText: "var(--foreground)",
 };
 
 export const naoLightTheme = createTheme({
-  ...sharedTypographyAndLayout,
+  ...sharedTheme,
   background: "oklch(1 0 0)",
   foreground: "oklch(0.985 0 0)",
   popoverBackground: "oklch(1 0 0)",
@@ -57,18 +92,9 @@ export const naoLightTheme = createTheme({
   textNeutralPrimary: "oklch(0.18 0.006 270)",
   textNeutralSecondary: "oklch(0.45 0.008 270)",
   textNeutralTertiary: "oklch(0.6 0.008 270)",
-  textBrand: "oklch(0.5077 0.281 277.89)",
-  textAccentPrimary: "oklch(0.99 0 0)",
-  interactiveAccentDefault: "oklch(0.5077 0.281 277.89)",
-  interactiveAccentHover: "oklch(0.46 0.275 277.89)",
-  interactiveAccentPressed: "oklch(0.42 0.26 277.89)",
   borderDefault: "oklch(0 0 0 / 0.1)",
   borderInteractive: "oklch(0 0 0 / 0.14)",
   borderInteractiveEmphasis: "oklch(0 0 0 / 0.24)",
-  borderAccent: "oklch(0.5077 0.281 277.89 / 0.45)",
-  borderAccentEmphasis: "oklch(0.5077 0.281 277.89)",
-  chatUserResponseBg: "oklch(0.955 0.01 280)",
-  chatUserResponseText: "oklch(0.18 0.008 275)",
   defaultChartPalette: NAO_CHART_PALETTE_LIGHT,
   barChartPalette: NAO_CHART_PALETTE_LIGHT,
   lineChartPalette: NAO_CHART_PALETTE_LIGHT,
@@ -80,7 +106,7 @@ export const naoLightTheme = createTheme({
 });
 
 export const naoDarkTheme = createTheme({
-  ...sharedTypographyAndLayout,
+  ...sharedTheme,
   background: "oklch(0.145 0.005 270)",
   foreground: "oklch(0.205 0.008 270)",
   popoverBackground: "oklch(0.21 0.008 270)",
@@ -93,18 +119,9 @@ export const naoDarkTheme = createTheme({
   textNeutralPrimary: "oklch(0.96 0.004 260)",
   textNeutralSecondary: "oklch(0.7 0.012 270)",
   textNeutralTertiary: "oklch(0.56 0.012 270)",
-  textBrand: "oklch(0.721 0.157 290.2)",
-  textAccentPrimary: "oklch(0.14 0.01 280)",
-  interactiveAccentDefault: "oklch(0.721 0.157 290.2)",
-  interactiveAccentHover: "oklch(0.77 0.15 290.2)",
-  interactiveAccentPressed: "oklch(0.66 0.165 290.2)",
   borderDefault: "oklch(1 0 0 / 0.1)",
   borderInteractive: "oklch(1 0 0 / 0.16)",
   borderInteractiveEmphasis: "oklch(1 0 0 / 0.28)",
-  borderAccent: "oklch(0.721 0.157 290.2 / 0.45)",
-  borderAccentEmphasis: "oklch(0.721 0.157 290.2)",
-  chatUserResponseBg: "oklch(0.26 0.025 282)",
-  chatUserResponseText: "oklch(0.96 0.005 270)",
   defaultChartPalette: NAO_CHART_PALETTE_DARK,
   barChartPalette: NAO_CHART_PALETTE_DARK,
   lineChartPalette: NAO_CHART_PALETTE_DARK,

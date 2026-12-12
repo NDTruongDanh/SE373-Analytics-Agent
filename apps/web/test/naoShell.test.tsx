@@ -2,8 +2,11 @@
 import type { InsightReport, SQLAnswer } from "@shared/contracts";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { focusManager, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "@/app";
+import { createQueryClient } from "@/lib/queryClient";
+import { DictionaryPage } from "@/pages/DictionaryPage";
 
 beforeAll(() => {
   if (typeof Element !== "undefined" && typeof Element.prototype.scrollTo !== "function") {
@@ -101,20 +104,33 @@ describe("nao-style OpenUI workspace shell", () => {
 
     const nav = screen.getByRole("navigation", { name: "Điều hướng chính" });
     expect(within(nav).queryByRole("link", { name: /Phê duyệt/ })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: /Từ điển dữ liệu/ })).not.toBeInTheDocument();
+    expect(within(nav).queryByRole("link", { name: "Trợ lý phân tích" })).not.toBeInTheDocument();
 
     await user.click(within(nav).getByRole("link", { name: /Cảnh báo/ }));
     expect(screen.getByRole("heading", { name: "Cảnh báo bất thường" })).toBeInTheDocument();
 
-    await user.click(within(nav).getByRole("link", { name: /Từ điển dữ liệu/ }));
-    expect(screen.getByRole("heading", { name: /Từ điển dữ liệu/i })).toBeInTheDocument();
-
     await user.click(within(nav).getByRole("link", { name: /Trace & Eval/ }));
     expect(screen.getByRole("heading", { name: /Trace & Đánh giá/i })).toBeInTheDocument();
 
-    await user.click(within(nav).getByRole("link", { name: /Trợ lý phân tích/ }));
+    await user.click(screen.getByRole("button", { name: /Analytics/ }));
     expect(
       screen.getByRole("heading", { name: "Bạn muốn phân tích dữ liệu gì?" }),
     ).toBeInTheDocument();
+  });
+
+  it("returns focus when mobile navigation closes", async () => {
+    const user = userEvent.setup();
+    render(<App initialEntries={["/"]} />);
+
+    const trigger = screen.getByRole("button", { name: "Mở menu điều hướng" });
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    const navigation = await screen.findByRole("dialog", { name: "Menu điều hướng" });
+    expect(navigation).toContainElement(document.activeElement as HTMLElement);
+
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it("switches theme cleanly between light and dark modes", async () => {
@@ -140,38 +156,107 @@ describe("nao-style OpenUI workspace shell", () => {
     });
   });
 
-  it("opens CommandMenu via keyboard shortcut and header button, filters items, navigates, and drafts starter prompts", async () => {
+  it("marks an invalid health response as unverified and checks again when the tab returns", async () => {
+    vi.stubEnv("MODE", "development");
+    let healthy = false;
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      healthy ? Response.json({ ok: true }) : new Response("<!doctype html>"),
+    );
+
+    try {
+      render(<App initialEntries={["/"]} />);
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent("Đang kiểm tra API");
+      await waitFor(() => expect(status).toHaveTextContent("Chưa xác minh được kết nối API"), {
+        timeout: 3000,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledWith("/healthz", { cache: "no-store" });
+
+      healthy = true;
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await waitFor(() => expect(status).toHaveTextContent("API đã kết nối"));
+    } finally {
+      focusManager.setFocused(undefined);
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("filters saved conversations from the sidebar search tab without opening CommandMenu", async () => {
     const user = userEvent.setup();
+    window.localStorage.setItem(
+      "se373:workspace:threads:v1",
+      JSON.stringify([
+        {
+          id: "thread-revenue",
+          title: "Doanh thu theo khu vực",
+          updatedAt: "2026-12-12T12:00:00.000Z",
+          messageCount: 1,
+          history: [{ role: "user", text: "Doanh thu theo khu vực", createdAt: "2026-12-12T12:00:00.000Z" }],
+        },
+        {
+          id: "thread-orders",
+          title: "Số lượng đơn hàng",
+          updatedAt: "2026-12-12T11:00:00.000Z",
+          messageCount: 1,
+          history: [{ role: "user", text: "Số lượng đơn hàng", createdAt: "2026-12-12T11:00:00.000Z" }],
+        },
+      ]),
+    );
     render(<App initialEntries={["/"]} />);
 
+    expect(screen.queryByRole("button", { name: "Mở bảng lệnh" })).not.toBeInTheDocument();
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Bảng lệnh nhanh")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
-    const searchInput = within(dialog).getByLabelText("Tìm kiếm nhanh");
-    await user.type(searchInput, "Từ điển");
-    expect(within(dialog).getByText("Từ điển dữ liệu")).toBeInTheDocument();
-    expect(within(dialog).queryByText("Cảnh báo")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tìm kiếm" }));
+    const searchInput = screen.getByRole("searchbox", { name: "Tìm cuộc hội thoại" });
+    expect(searchInput).toHaveFocus();
 
-    await user.click(within(dialog).getByText("Từ điển dữ liệu"));
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    });
-    expect(screen.getByRole("heading", { name: /Từ điển dữ liệu/i })).toBeInTheDocument();
+    await user.type(searchInput, "doanh thu");
+    expect(screen.getByRole("button", { name: "Doanh thu theo khu vực" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Số lượng đơn hàng" })).not.toBeInTheDocument();
+  });
 
-    await user.click(screen.getByRole("button", { name: "Mở bảng lệnh" }));
-    const reopenedDialog = await screen.findByRole("dialog");
-    const reopenedSearch = within(reopenedDialog).getByLabelText("Tìm kiếm nhanh");
-    await user.type(reopenedSearch, "trạng thái");
+  it("orders saved conversations by their last message and leaves the order intact when opened", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem("se373:workspace:threads:v1", JSON.stringify([
+      {
+        id: "older",
+        title: "Cuộc hội thoại cũ",
+        updatedAt: "2001-12-12T12:00:00.000Z",
+        messageCount: 1,
+        history: [{ role: "user", text: "Cuộc hội thoại cũ", createdAt: "2001-12-02T10:00:00.000Z" }],
+      },
+      {
+        id: "newer",
+        title: "Cuộc hội thoại mới hơn",
+        updatedAt: "2001-12-12T11:00:00.000Z",
+        messageCount: 1,
+        history: [{ role: "user", text: "Cuộc hội thoại mới hơn", createdAt: "2001-12-03T10:00:00.000Z" }],
+      },
+    ]));
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(sseResponse([
+      { event: "completed", data: { status: "ok", answerText: "Đã trả lời câu hỏi tiếp theo." } },
+    ]));
 
-    const starterPrompt = "Số lượng đơn hàng theo trạng thái là bao nhiêu?";
-    await user.click(within(reopenedDialog).getByText(starterPrompt));
+    render(<App initialEntries={["/"]} />);
+    const sidebar = within(screen.getByRole("complementary"));
+    const titles = () => sidebar.getAllByRole("button", { name: /^Cuộc hội thoại (cũ|mới hơn)$/ })
+      .map((button) => button.textContent);
+    const initialOrder = ["Cuộc hội thoại mới hơn", "Cuộc hội thoại cũ"];
+    expect(titles()).toEqual(initialOrder);
 
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    });
-    const questionInput = await screen.findByLabelText<HTMLTextAreaElement>("Câu hỏi");
-    expect(questionInput.value).toBe(starterPrompt);
+    const older = sidebar.getByRole("button", { name: "Cuộc hội thoại cũ" });
+    await user.click(older);
+    expect(older).toHaveAttribute("aria-current", "true");
+    expect(titles()).toEqual(initialOrder);
+
+    await user.type(screen.getByLabelText("Câu hỏi"), "Câu hỏi tiếp theo");
+    await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
+    expect(await screen.findByText("Đã trả lời câu hỏi tiếp theo.")).toBeInTheDocument();
+    expect(titles()).toEqual([...initialOrder].reverse());
   });
 
   it("persists chat threads in sidebar, resets on new chat, and restores saved threads", async () => {
@@ -282,7 +367,8 @@ describe("nao-style OpenUI workspace shell", () => {
     await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
     expect(await screen.findByTestId("insight-panel")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Mở bảng chi tiết" }));
+    expect(screen.queryByRole("button", { name: "Mở bảng chi tiết" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Chi tiết" }));
     const sidePanel = await screen.findByTestId("workspace-side-panel");
     expect(sidePanel.textContent).toContain(sqlText);
 
@@ -321,7 +407,11 @@ describe("nao-style OpenUI workspace shell", () => {
       }),
     );
 
-    render(<App initialEntries={["/dictionary"]} />);
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <DictionaryPage />
+      </QueryClientProvider>,
+    );
 
     const detailSection = screen.getByRole("region", { name: "Chi tiết mục ngữ nghĩa" });
     expect(
