@@ -77,7 +77,24 @@ describe("out-of-domain entity gate", () => {
     expect(result.status).toBe("cannot_answer");
     expect(result.sql).toBeNull();
     expect(result.answerText).toMatch(/bảng hoặc chỉ số/);
+    expect(result.answerText).toContain("chi phí quảng cáo");
     expect(executorCalls).toBe(0);
+  });
+
+  it("identifies a missing advertising budget without running a query", async () => {
+    let calls = 0;
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(), retrieve: createRetrieveSemantic({ search: async () => [] }),
+      synthesize: createAnswerSynthesizer(), textToSql: {
+        listTables: async () => BASE_CATALOG, semanticSearch: async () => [],
+        intentModel: makeIntentModel({ requestedMetrics: [], schemaEntities: [], queryMode: "standard_query" }).model,
+        executor: { run: async () => { calls++; throw new Error("must not query"); } },
+      },
+    });
+    const result = await graph.invoke({ question: "Ngân sách quảng cáo tháng này là bao nhiêu?", route: "text-to-sql" }, runConfig("t-ad-budget", "r-ad-budget"));
+    expect(result.status).toBe("cannot_answer");
+    expect(result.answerText).toContain("ngân sách quảng cáo");
+    expect(calls).toBe(0);
   });
 });
 

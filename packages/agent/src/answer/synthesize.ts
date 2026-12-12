@@ -435,6 +435,13 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
     if (reconciliation && !state.budgetExceeded && !update.status) {
       const summary = typeof update.answerText === "string" ? update.answerText : state.answerText;
       update = { ...update, answerText: `Doanh thu thuần là tiền hàng của đơn đã giao trừ tiền hàng của đơn hoàn trả; thanh toán là tổng các khoản thanh toán theo đơn, đơn vị VND. ${summary}` };
+    } else if (state.status === "ok" && !state.budgetExceeded && !update.status &&
+      state.columns.includes("net_revenue_vnd") &&
+      state.semanticChunks.some((chunk) => chunk.chunkId === "metric:net_revenue") &&
+      /^-- @citations:.*\bmetric:net_revenue\b/m.test(state.sql ?? "") &&
+      /\bprice_vnd\b/i.test(state.sql ?? "") && /'delivered'/i.test(state.sql ?? "") && /'returned'/i.test(state.sql ?? "")) {
+      const summary = typeof update.answerText === "string" ? update.answerText : state.answerText;
+      update = { ...update, answerText: `Doanh thu thuần là tiền hàng của đơn đã giao trừ tiền hàng của đơn hoàn trả, không gồm phí vận chuyển; đơn vị VND. ${summary}` };
     }
     const finalAnswerText =
       typeof update.answerText === "string" ? update.answerText : state.answerText;

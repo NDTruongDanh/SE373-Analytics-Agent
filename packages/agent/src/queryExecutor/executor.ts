@@ -53,6 +53,7 @@ import {
 } from "./costPolicy.js";
 import { escapeUntrustedText, serializeUntrusted } from "../untrusted.js";
 import { DETAIL_QUERY_LIMIT, MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
+import { hasUnexpectedYearUpperBound } from "./timeScope.js";
 import { findRestrictedColumnMention, loadSqlIdentifierAliases } from "../semantic/catalog.js";
 import {
   escapedIlikePattern,
@@ -1132,6 +1133,16 @@ export class ValidatedQueryExecutor {
             attempts: attempt,
           };
         }
+      }
+      if (hasUnexpectedYearUpperBound(input.question, sql)) {
+        lastError = dbToolError("INVALID_SQL", "The question asks for data from a year onward; do not add an end date.");
+        if (attempt < effectiveMaxAttempts) {
+          repairFeedback = feedbackFor(lastError);
+          this.span({ node: "repair", type: "node_done", attempt,
+            payload: { code: lastError.code, strategy: "open_ended_time_scope", nextAttempt: attempt + 1 } });
+          continue;
+        }
+        return executorFailure(lastError, sql, attempt);
       }
       const gate = localQuerySafetyGate(sql, guard, catalog);
       if (gate.verdict === "deny") {

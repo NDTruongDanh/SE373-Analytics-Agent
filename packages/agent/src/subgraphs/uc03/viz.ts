@@ -73,6 +73,18 @@ export const TRUNCATION_CAVEAT =
 export const NARRATIVE_DOWNGRADE_CAVEAT =
   "Toàn bộ nhận định đã bị ẩn để tránh báo cáo một chiều sau khi loại nhận định tiêu cực hoặc cảnh báo duy nhất.";
 
+function contradictsRegionFilter(caveat: string, sql: string | null): boolean {
+  if (!sql) return false;
+  const normalized = caveat.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
+  if (!/\b(?:khong the xac dinh|khong xac dinh duoc)\b/.test(normalized)) return false;
+  const region = /\b(?:vung|khu vuc)\s+(bac|nam|trung|tay)\b/.exec(normalized)?.[1];
+  if (!region) return false;
+  const normalizedSql = sql.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
+  const where = /\bwhere\b([\s\S]*)/.exec(normalizedSql)?.[1];
+  return Boolean(where && !/\b(?:or|not)\b/.test(where) &&
+    new RegExp(`\\b(?:[a-z_][a-z_0-9]*\\.)?region_group\\s*=\\s*'${region}'`).test(where));
+}
+
 const CHART_TYPE_VI_NAMES: Record<ChartType, string> = {
   line: "biểu đồ đường",
   bar: "biểu đồ cột",
@@ -505,6 +517,8 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
           let checked = verifyNumericClaims(activeDraft.insights, buffer, {
             eventIds,
             truncated,
+            question: state.question,
+            sql: state.sql,
           });
 
           if (checked.stripped.length > 0) {
@@ -539,6 +553,8 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
               checked = verifyNumericClaims(activeDraft.insights, buffer, {
                 eventIds,
                 truncated,
+                question: state.question,
+                sql: state.sql,
               });
               rt.emit({
                 node: UC03_VIZ_NODE,
@@ -553,7 +569,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
           estimatedCostUsd = priced.estimatedCostUsd;
           stripped = checked.stripped;
 
-          const caveats = [...activeDraft.caveats];
+          const caveats = activeDraft.caveats.filter((c) => !contradictsRegionFilter(c, state.sql));
           for (const c of baseCaveats) {
             if (!caveats.includes(c)) {
               caveats.push(c);

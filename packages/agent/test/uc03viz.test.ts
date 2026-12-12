@@ -176,6 +176,20 @@ describe("UC-03 VIZ seam", () => {
     expect(out.budget?.llmCalls).toBe(1);
   });
 
+  it("omits a caveat contradicted by the executed region filter without dropping other caveats", async () => {
+    const { seen, rt } = harness();
+    const draft = { ...barDraft(), caveats: ["Không thể xác định rõ khách hàng thuộc vùng Bắc dựa trên dữ liệu cung cấp.", "Không có dữ liệu để so sánh với kỳ trước."] };
+    const state = stateOf({ status: "ok", ...BAR_BUFFER, resultPreview: BAR_BUFFER.rows,
+      sql: "SELECT c.region_group FROM customers c WHERE c.region_group = 'Bắc'" });
+    const out = await createUc03Viz({ model: scriptedModel([draft], seen) })(state, rt);
+    const caveats = (out.vizSpec as Uc03VizSpec).report.caveats;
+    expect(caveats).not.toContain(draft.caveats[0]);
+    expect(caveats).toContain(draft.caveats[1]);
+    const unfiltered = await createUc03Viz({ model: scriptedModel([draft], seen) })(
+      stateOf({ ...state, sql: "SELECT c.region_group FROM customers c" }), rt);
+    expect((unfiltered.vizSpec as Uc03VizSpec).report.caveats).toContain(draft.caveats[0]);
+  });
+
   it("strips fabricated numbers and traces the removal", async () => {
     const { seen, rt } = harness();
     const model = scriptedModel([barDraft("South led with 9,999M VND.")], seen);
