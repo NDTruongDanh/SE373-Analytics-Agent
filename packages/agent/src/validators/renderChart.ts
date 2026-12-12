@@ -4,6 +4,12 @@ import {
   type ChartType,
   type OpenuiChartSpec,
 } from "@shared/contracts";
+import {
+  buildColumnLabelMap,
+  displayCellLabel,
+  displayColumnLabel,
+  labelAliasesForCell,
+} from "../presentation/vietnameseLabels.js";
 import { toNumberCell, type SelectorBuffer } from "./chartSelector.js";
 
 export interface ChartIssue {
@@ -71,9 +77,8 @@ function bufferTexts(buffer: SelectorBuffer): Set<string> {
   for (const row of buffer.rows) {
     for (const column of buffer.columns) {
       const value = row[column];
-      if (typeof value === "string" && value !== "") texts.add(value);
-      else if (typeof value === "number" && Number.isFinite(value)) {
-        texts.add(String(value));
+      for (const alias of labelAliasesForCell(value, column)) {
+        if (alias !== "") texts.add(alias);
       }
     }
   }
@@ -214,9 +219,9 @@ export function validateChart(
   return validateChartGrounding(shaped.spec, buffer);
 }
 
-function toCell(value: unknown): string | number {
+function toCell(value: unknown, column?: string): string | number {
   if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string") return value.slice(0, 1000);
+  if (typeof value === "string") return displayCellLabel(value, column).slice(0, 1000);
   if (typeof value === "boolean") return value ? "true" : "false";
   if (value === null || value === undefined) return "null";
   try {
@@ -232,11 +237,13 @@ export function buildTableSpec(
   maxRows = 50,
   maxColumns = 32,
 ): OpenuiChartSpec {
-  const columns = buffer.columns.slice(0, Math.max(1, maxColumns)).map((label) => ({
-    label: label.slice(0, 128),
+  const selected = buffer.columns.slice(0, Math.max(1, maxColumns));
+  const labelMap = buildColumnLabelMap(selected);
+  const columns = selected.map((col) => ({
+    label: (labelMap[col] ?? displayColumnLabel(col)).slice(0, 128),
     data: buffer.rows
       .slice(0, maxRows)
-      .map((row) => toCell(row[label])),
+      .map((row) => toCell(row[col], col)),
     type: "string" as const,
   }));
   if (columns.length === 0) {

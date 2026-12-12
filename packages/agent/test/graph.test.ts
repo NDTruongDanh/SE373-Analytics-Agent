@@ -170,7 +170,7 @@ describe("root graph seam", () => {
       expect(vizCalled).toBe(viz);
       expect(out.status).toBe(status);
       expect(out.answerText).toBe(status === "no_data"
-        ? "No data matched the requested conditions."
+        ? "Không tìm thấy dữ liệu phù hợp với điều kiện đã hỏi."
         : `partial ${status}`);
     });
   }

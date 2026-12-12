@@ -565,4 +565,256 @@ describe("UC-03 H-05 polarity, derivations & truncation gates", () => {
     expect(allowed.stripped).toEqual([]);
     expect(allowed.verified).toHaveLength(2);
   });
+
+  it("allows natural rank-1 superlatives without literal 1 while rejecting wrong ranks, direction mismatches, truncation, and conflicting numbers", () => {
+    const channelBuffer: ClaimBuffer = {
+      columns: ["channel_name", "net_revenue_vnd"],
+      rows: [
+        { channel_name: "Lazada", net_revenue_vnd: "2340681000" },
+        { channel_name: "Website", net_revenue_vnd: "1915594000" },
+        { channel_name: "Cửa hàng", net_revenue_vnd: "1747093000" },
+      ],
+    };
+
+    const validSuperlatives = verifyNumericClaims(
+      [
+        {
+          claim: "Lazada dẫn đầu với doanh thu 2.340.681.000 VNĐ.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Lazada", value: 2340681000 }],
+        },
+        {
+          claim: "Cửa hàng thấp nhất với doanh thu 1.747.093.000 VNĐ.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Cửa hàng", value: 1747093000 }],
+        },
+        {
+          claim: "South is highest at 5,200.",
+          derivation: "rank",
+          evidence: [{ column: "revenue", rowKey: "Nam", value: 5200 }],
+        },
+      ],
+      {
+        columns: ["channel_name", "net_revenue_vnd", "region", "revenue"],
+        rows: [
+          { channel_name: "Lazada", net_revenue_vnd: "2340681000", region: "Nam", revenue: 5200 },
+          { channel_name: "Website", net_revenue_vnd: "1915594000", region: "Trung", revenue: 3100 },
+          { channel_name: "Cửa hàng", net_revenue_vnd: "1747093000", region: "Bac", revenue: 2800 },
+        ],
+      },
+    );
+    expect(validSuperlatives.stripped).toEqual([]);
+    expect(validSuperlatives.verified).toHaveLength(3);
+
+    const badSuperlatives = verifyNumericClaims(
+      [
+        {
+          claim: "Website dẫn đầu với doanh thu 1.915.594.000 VNĐ.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Website", value: 1915594000 }],
+        },
+        {
+          claim: "Lazada thấp nhất với doanh thu 2.340.681.000 VNĐ.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Lazada", value: 2340681000 }],
+        },
+        {
+          claim: "Lazada xếp hạng 2 và dẫn đầu về doanh thu.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Lazada", value: 2340681000 }],
+        },
+      ],
+      channelBuffer,
+    );
+    expect(badSuperlatives.verified).toHaveLength(0);
+    expect(badSuperlatives.stripped).toHaveLength(3);
+
+    const truncatedSuperlative = verifyNumericClaims(
+      [
+        {
+          claim: "Lazada dẫn đầu về doanh thu.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Lazada", value: 2340681000 }],
+        },
+      ],
+      channelBuffer,
+      { truncated: true },
+    );
+    expect(truncatedSuperlative.verified).toHaveLength(0);
+    expect(truncatedSuperlative.stripped[0]?.reason).toMatch(/truncated/);
+  });
+
+  it("supports same-row pipe-joined composite rowKeys while rejecting cross-row spoofing and malformed keys", () => {
+    const regionMonthBuffer: ClaimBuffer = {
+      columns: ["month", "region_group", "net_revenue_vnd"],
+      rows: [
+        { month: "2026-04-01T00:00:00.000Z", region_group: "Bắc", net_revenue_vnd: "13611433000" },
+        { month: "2026-04-01T00:00:00.000Z", region_group: "Nam", net_revenue_vnd: "10091800000" },
+        { month: "2026-04-01T00:00:00.000Z", region_group: "Trung", net_revenue_vnd: "32745027000" },
+        { month: "2026-05-01T00:00:00.000Z", region_group: "Bắc", net_revenue_vnd: "10346711000" },
+        { month: "2026-05-01T00:00:00.000Z", region_group: "Nam", net_revenue_vnd: "7747577000" },
+        { month: "2026-05-01T00:00:00.000Z", region_group: "Trung", net_revenue_vnd: "23634578000" },
+      ],
+    };
+
+    const validComposite = verifyNumericClaims(
+      [
+        {
+          claim: "Tháng 4/2026, vùng Trung đạt 32.745.027.000 VNĐ, cao hơn Bắc (13.611.433.000 VNĐ).",
+          derivation: "cell",
+          evidence: [
+            { column: "net_revenue_vnd", rowKey: "2026-04-01T00:00:00.000Z|Trung", value: 32745027000 },
+            { column: "net_revenue_vnd", rowKey: "2026-04-01T00:00:00.000Z|Bắc", value: 13611433000 },
+          ],
+        },
+        {
+          // 23634578000 vs 32745027000 -> -27.82%
+          claim: "Doanh thu thuần vùng Trung tháng 5/2026 giảm 27,8% so với tháng 4/2026.",
+          derivation: "pct_change",
+          evidence: [
+            { column: "net_revenue_vnd", rowKey: "2026-04-01T00:00:00.000Z|Trung", value: 32745027000 },
+            { column: "net_revenue_vnd", rowKey: "2026-05-01T00:00:00.000Z|Trung", value: 23634578000 },
+          ],
+        },
+      ],
+      regionMonthBuffer,
+    );
+    expect(validComposite.stripped).toEqual([]);
+    expect(validComposite.verified).toHaveLength(2);
+
+    const invalidCases = [
+      {
+        claim: "Tháng 4/2026 đạt 13.611.433.000 VNĐ.",
+        derivation: "cell" as const,
+        evidence: [{ column: "net_revenue_vnd", rowKey: "2026-04-01T00:00:00.000Z|2026-05-01T00:00:00.000Z", value: 13611433000 }],
+      },
+      {
+        claim: "Tháng 4/2026 đạt 13.611.433.000 VNĐ.",
+        derivation: "cell" as const,
+        evidence: [{ column: "net_revenue_vnd", rowKey: "|", value: 13611433000 }],
+      },
+      {
+        claim: "Tháng 4/2026 đạt 32.745.027.000 VNĐ.",
+        derivation: "cell" as const,
+        evidence: [{ column: "net_revenue_vnd", rowKey: "Trung|", value: 32745027000 }],
+      },
+      {
+        claim: "Tháng 4/2026 đạt 32.745.027.000 VNĐ.",
+        derivation: "cell" as const,
+        evidence: [{ column: "net_revenue_vnd", rowKey: "Trung|Trung", value: 32745027000 }],
+      },
+      {
+        claim: "Tháng 4/2026 giảm do yếu tố thị trường.",
+        evidence: [{ column: "net_revenue_vnd", rowKey: "2026-04-01T00:00:00.000Z|32745027000", value: 32745027000 }],
+      },
+    ];
+    for (const c of invalidCases) {
+      const out = verifyNumericClaims([c], regionMonthBuffer);
+      expect(out.verified).toHaveLength(0);
+    }
+  });
+
+  it("supports fail-closed peer-scoped rank within a subgroup while blocking cherry-picking and truncated subgroups", () => {
+    const regionMonthBuffer: ClaimBuffer = {
+      columns: ["month", "region_group", "net_revenue_vnd"],
+      rows: [
+        { month: "2026-04-01T00:00:00.000Z", region_group: "Bắc", net_revenue_vnd: "13611433000" },
+        { month: "2026-04-01T00:00:00.000Z", region_group: "Nam", net_revenue_vnd: "10091800000" },
+        { month: "2026-04-01T00:00:00.000Z", region_group: "Trung", net_revenue_vnd: "32745027000" },
+        { month: "2026-05-01T00:00:00.000Z", region_group: "Bắc", net_revenue_vnd: "10346711000" },
+        { month: "2026-05-01T00:00:00.000Z", region_group: "Nam", net_revenue_vnd: "7747577000" },
+        { month: "2026-05-01T00:00:00.000Z", region_group: "Trung", net_revenue_vnd: "23634578000" },
+        { month: "2026-06-01T00:00:00.000Z", region_group: "Bắc", net_revenue_vnd: "10372645000" },
+        { month: "2026-06-01T00:00:00.000Z", region_group: "Nam", net_revenue_vnd: "6783980000" },
+        { month: "2026-06-01T00:00:00.000Z", region_group: "Trung", net_revenue_vnd: "20958560000" },
+      ],
+    };
+
+    const validSubgroupRanks = verifyNumericClaims(
+      [
+        {
+          // Global rank is 2, but within May 2026 it leads (rank 1).
+          claim: "Tháng 5/2026, vùng Trung dẫn đầu về doanh thu thuần trong ba khu vực.",
+          derivation: "rank",
+          evidence: [
+            { column: "net_revenue_vnd", rowKey: "2026-05-01T00:00:00.000Z|Trung", value: 23634578000 },
+            { column: "net_revenue_vnd", rowKey: "2026-05-01T00:00:00.000Z|Bắc", value: 10346711000 },
+            { column: "net_revenue_vnd", rowKey: "2026-05-01T00:00:00.000Z|Nam", value: 7747577000 },
+          ],
+        },
+        {
+          // Cross-month rank for Nam: April (10.09B) leads across Nam's 3 months.
+          claim: "Đối với miền Nam, tháng 4/2026 đạt doanh thu thuần cao nhất.",
+          derivation: "rank",
+          evidence: [
+            { column: "net_revenue_vnd", rowKey: "2026-04-01T00:00:00.000Z", value: 10091800000 },
+            { column: "net_revenue_vnd", rowKey: "2026-05-01T00:00:00.000Z", value: 7747577000 },
+            { column: "net_revenue_vnd", rowKey: "2026-06-01T00:00:00.000Z", value: 6783980000 },
+          ],
+        },
+      ],
+      regionMonthBuffer,
+    );
+    expect(validSubgroupRanks.stripped).toEqual([]);
+    expect(validSubgroupRanks.verified).toHaveLength(2);
+
+    // Cherry-picking: citing only May Bắc and May Nam cannot pass because May Trung is in the buffer.
+    const cherryPicked = verifyNumericClaims(
+      [
+        {
+          claim: "Tháng 5/2026, vùng Bắc dẫn đầu về doanh thu thuần.",
+          derivation: "rank",
+          evidence: [
+            { column: "net_revenue_vnd", rowKey: "2026-05-01T00:00:00.000Z|Bắc", value: 10346711000 },
+            { column: "net_revenue_vnd", rowKey: "2026-05-01T00:00:00.000Z|Nam", value: 7747577000 },
+          ],
+        },
+      ],
+      regionMonthBuffer,
+    );
+    expect(cherryPicked.verified).toHaveLength(0);
+
+    // Single-dimension buffer cannot form a fake subgroup to override global rank.
+    const singleDimBuffer: ClaimBuffer = {
+      columns: ["region", "revenue"],
+      rows: [
+        { region: "Nam", revenue: 5200 },
+        { region: "Trung", revenue: 3100 },
+        { region: "Bac", revenue: 2800 },
+      ],
+    };
+    const fakeSubgroup = verifyNumericClaims(
+      [
+        {
+          claim: "Miền Trung dẫn đầu về doanh thu.",
+          derivation: "rank",
+          evidence: [
+            { column: "revenue", rowKey: "Trung", value: 3100 },
+            { column: "revenue", rowKey: "Bac", value: 2800 },
+          ],
+        },
+      ],
+      singleDimBuffer,
+    );
+    expect(fakeSubgroup.verified).toHaveLength(0);
+
+    // Truncated results still block subgroup rank unless backed by SQL rank column.
+    const truncatedSubgroup = verifyNumericClaims(
+      [
+        {
+          claim: "Tháng 5/2026, vùng Trung dẫn đầu về doanh thu thuần trong ba khu vực.",
+          derivation: "rank",
+          evidence: [
+            { column: "net_revenue_vnd", rowKey: "2026-05-01T00:00:00.000Z|Trung", value: 23634578000 },
+            { column: "net_revenue_vnd", rowKey: "2026-05-01T00:00:00.000Z|Bắc", value: 10346711000 },
+            { column: "net_revenue_vnd", rowKey: "2026-05-01T00:00:00.000Z|Nam", value: 7747577000 },
+          ],
+        },
+      ],
+      regionMonthBuffer,
+      { truncated: true },
+    );
+    expect(truncatedSubgroup.verified).toHaveLength(0);
+    expect(truncatedSubgroup.stripped[0]?.reason).toMatch(/truncated/);
+  });
 });

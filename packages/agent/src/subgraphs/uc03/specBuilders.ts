@@ -1,14 +1,21 @@
 import type { ChartType, OpenuiChartSpec } from "@shared/contracts";
+import {
+  displayCellLabel,
+  displayColumnLabel,
+} from "../../presentation/vietnameseLabels.js";
 import { buildTableSpec } from "../../validators/renderChart.js";
 import {
   analyzeColumns,
+  effectiveCategoricalColumns,
   toNumberCell,
   type SelectorBuffer,
 } from "../../validators/chartSelector.js";
 
 export const MAX_SPEC_SERIES = 8;
 
-function stringCell(value: unknown): string {
+function stringCell(value: unknown, column?: string): string {
+  const formatted = displayCellLabel(value, column);
+  if (formatted) return formatted.slice(0, 256);
   if (typeof value === "string") return value.slice(0, 256);
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (value === null || value === undefined) return "null";
@@ -37,36 +44,40 @@ function buildLine(buffer: SelectorBuffer): OpenuiChartSpec | null {
   if (rows.length === 0) return null;
   return {
     chart: "LineChart",
-    labels: rows.map((row) => stringCell(row[time])),
+    labels: rows.map((row) => stringCell(row[time], time)),
     series: seriesCols.map((column) => ({
-      category: column.slice(0, 128),
+      category: displayColumnLabel(column).slice(0, 128),
       values: rows.map((row) => toNumberCell(row[column]) as number),
     })),
     variant: "linear",
+    xLabel: displayColumnLabel(time).slice(0, 128),
+    yLabel: (seriesCols.length === 1 ? displayColumnLabel(seriesCols[0]!) : "Giá trị").slice(0, 128),
   };
 }
 
 function buildBar(buffer: SelectorBuffer): OpenuiChartSpec | null {
   const roles = analyzeColumns(buffer);
-  const cat = roles.categoricalColumns[0];
+  const cat = effectiveCategoricalColumns(roles, buffer)[0];
   const seriesCols = roles.numericColumns.slice(0, MAX_SPEC_SERIES);
   if (cat === undefined || seriesCols.length === 0) return null;
   const rows = numericRows(buffer, seriesCols);
   if (rows.length === 0) return null;
   return {
     chart: "BarChart",
-    labels: rows.map((row) => stringCell(row[cat])),
+    labels: rows.map((row) => stringCell(row[cat], cat)),
     series: seriesCols.map((column) => ({
-      category: column.slice(0, 128),
+      category: displayColumnLabel(column).slice(0, 128),
       values: rows.map((row) => toNumberCell(row[column]) as number),
     })),
     variant: "grouped",
+    xLabel: displayColumnLabel(cat).slice(0, 128),
+    yLabel: (seriesCols.length === 1 ? displayColumnLabel(seriesCols[0]!) : "Giá trị").slice(0, 128),
   };
 }
 
 function buildPie(buffer: SelectorBuffer): OpenuiChartSpec | null {
   const roles = analyzeColumns(buffer);
-  const cat = roles.categoricalColumns[0];
+  const cat = effectiveCategoricalColumns(roles, buffer)[0];
   const valueCol = roles.numericColumns[0];
   if (cat === undefined || valueCol === undefined) return null;
   const rows = numericRows(buffer, [valueCol]);
@@ -75,7 +86,7 @@ function buildPie(buffer: SelectorBuffer): OpenuiChartSpec | null {
   if (values.some((value) => value < 0)) return null;
   return {
     chart: "PieChart",
-    labels: rows.map((row) => stringCell(row[cat])),
+    labels: rows.map((row) => stringCell(row[cat], cat)),
     values,
     variant: "pie",
   };
@@ -87,19 +98,21 @@ function buildScatter(buffer: SelectorBuffer): OpenuiChartSpec | null {
   if (xCol === undefined || yCol === undefined) return null;
   const rows = numericRows(buffer, [xCol, yCol]).slice(0, 1000);
   if (rows.length === 0) return null;
+  const xLabel = displayColumnLabel(xCol).slice(0, 128);
+  const yLabel = displayColumnLabel(yCol).slice(0, 128);
   return {
     chart: "ScatterChart",
     datasets: [
       {
-        name: `${yCol} vs ${xCol}`.slice(0, 128),
+        name: `${yLabel} theo ${xLabel}`.slice(0, 128),
         points: rows.map((row) => ({
           x: toNumberCell(row[xCol]) as number,
           y: toNumberCell(row[yCol]) as number,
         })),
       },
     ],
-    xLabel: xCol.slice(0, 128),
-    yLabel: yCol.slice(0, 128),
+    xLabel,
+    yLabel,
   };
 }
 

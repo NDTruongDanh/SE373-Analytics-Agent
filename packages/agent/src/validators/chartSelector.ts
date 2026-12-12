@@ -1,4 +1,8 @@
 import type { ChartType } from "@shared/contracts";
+import {
+  displayColumnLabel,
+  isRedundantIdColumn,
+} from "../presentation/vietnameseLabels.js";
 
 export interface ChartSelection {
   chartType: ChartType;
@@ -181,6 +185,16 @@ function shareSemantics(columns: string[], rows: Record<string, unknown>[]): boo
   return false;
 }
 
+export function effectiveCategoricalColumns(
+  roles: ColumnRoles,
+  buffer: SelectorBuffer,
+): string[] {
+  const nonRedundant = roles.categoricalColumns.filter(
+    (col) => !isRedundantIdColumn(col, buffer.columns, buffer.rows),
+  );
+  return nonRedundant.length > 0 ? nonRedundant : roles.categoricalColumns;
+}
+
 export function selectChartType(
   buffer: SelectorBuffer,
   status: string,
@@ -191,14 +205,14 @@ export function selectChartType(
       chartType: "none",
       reason:
         status !== "ok"
-          ? `Status is ${status}, so no chart is drawn.`
-          : "No rows were returned, so no chart is drawn.",
+          ? "Không thể vẽ biểu đồ do truy vấn chưa trả về kết quả hợp lệ."
+          : "Không có dữ liệu phù hợp nên không hiển thị biểu đồ.",
     };
   }
   if (rows.length === 1 && columns.length <= 1) {
     return {
       chartType: "none",
-      reason: "A single scalar value needs no chart.",
+      reason: "Chỉ có một giá trị tổng hợp duy nhất nên không cần biểu đồ.",
     };
   }
 
@@ -207,26 +221,28 @@ export function selectChartType(
   if (roles.timeColumns.length > 0 && roles.numericColumns.length > 0 && rows.length >= 2) {
     return {
       chartType: "line",
-      reason: `Column ${roles.timeColumns[0]} is a time axis with ${rows.length} points, so a line chart shows the trend.`,
+      reason: `Cột ${displayColumnLabel(roles.timeColumns[0]!)} là trục thời gian với ${rows.length} mốc, phù hợp để hiển thị xu hướng bằng biểu đồ đường.`,
     };
   }
 
   // Builders cannot pivot >= 2 categorical splits, so fall back to table.
-  const cat = roles.categoricalColumns[0];
+  const categorical = effectiveCategoricalColumns(roles, buffer);
+  const cat = categorical[0];
   if (cat !== undefined && roles.numericColumns.length > 0) {
-    if (roles.categoricalColumns.length >= 2) {
+    if (categorical.length >= 2) {
       return {
         chartType: "table",
-        reason: `Multiple categorical splits (${roles.categoricalColumns.join(", ")}) have no single chart axis, so a table shows the detail.`,
+        reason: `Có nhiều chiều phân loại (${categorical.map((c) => displayColumnLabel(c)).join(", ")}) nên hiển thị dạng bảng để xem đầy đủ chi tiết.`,
       };
     }
     const groups = distinctOf(roles, cat);
+    const catLabel = displayColumnLabel(cat);
     const shareLike = shareSemantics(roles.numericColumns.slice(0, 1), rows);
     const values = rows.map((row) => toNumberCell(row[roles.numericColumns[0]]));
     if (shareLike && values.some((value) => value !== null && (value as number) < 0)) {
       return {
         chartType: "table",
-        reason: `Share values for ${cat} go negative, so a table shows the raw figures instead of a misleading chart.`,
+        reason: `Giá trị tỷ trọng theo ${catLabel.toLowerCase()} có số âm nên hiển thị dạng bảng để tránh gây hiểu nhầm.`,
       };
     }
     if (
@@ -237,21 +253,21 @@ export function selectChartType(
     ) {
       return {
         chartType: "pie",
-        reason: `${groups} ${cat} groups share a non-negative total, so a pie chart shows the breakdown.`,
+        reason: `Có ${groups} nhóm ${catLabel.toLowerCase()} tạo thành tổng cơ cấu nên biểu đồ tròn thể hiện rõ tỷ trọng từng phần.`,
       };
     }
     if (groups >= 2 && groups <= MAX_BAR_GROUPS) {
       return {
         chartType: "bar",
-        reason: `${groups} ${cat} groups are compared on ${roles.numericColumns.length} metric(s), so a bar chart fits.`,
+        reason: `So sánh ${groups} nhóm theo ${catLabel.toLowerCase()} nên biểu đồ cột thể hiện trực quan nhất.`,
       };
     }
     return {
       chartType: "table",
       reason:
         groups > MAX_BAR_GROUPS
-          ? `${groups} ${cat} groups exceed the ${MAX_BAR_GROUPS}-group bar limit, so a table lists the detail.`
-          : `A single ${cat} group has no comparison to draw, so a table shows the figures.`,
+          ? `Có tới ${groups} nhóm ${catLabel.toLowerCase()} (vượt ngưỡng ${MAX_BAR_GROUPS} cột), nên hiển thị dạng bảng để dễ theo dõi.`
+          : `Chỉ có 1 nhóm ${catLabel.toLowerCase()} để đối chiếu nên hiển thị dạng bảng.`,
     };
   }
 
@@ -262,12 +278,12 @@ export function selectChartType(
   ) {
     return {
       chartType: "scatter",
-      reason: `Columns ${roles.numericColumns[0]} and ${roles.numericColumns[1]} are both numeric, so a scatter chart shows their relationship.`,
+      reason: `Cả hai chỉ số ${displayColumnLabel(roles.numericColumns[0]!)} và ${displayColumnLabel(roles.numericColumns[1]!)} đều là dữ liệu số nên biểu đồ phân tán giúp quan sát mối tương quan.`,
     };
   }
 
   return {
     chartType: "table",
-    reason: "The result mixes types or has no single chartable axis, so a table shows the detail.",
+    reason: "Dữ liệu có nhiều loại thông tin kết hợp nên hiển thị dạng bảng để xem chi tiết.",
   };
 }

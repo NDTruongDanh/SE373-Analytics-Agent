@@ -15,6 +15,11 @@ import {
 } from "@openuidev/react-ui";
 import { BarChart3, CheckCircle2, Link2, Sparkles, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  displayCellValue,
+  displayColumnLabel,
+  displayDerivationLabel,
+} from "@/lib/vietnameseLabels";
 
 export interface InsightPanelProps {
   report: InsightReport;
@@ -27,23 +32,16 @@ export interface InsightPanelProps {
 }
 
 const CHART_TYPE_LABELS: Record<InsightReport["chartType"], string> = {
-  line: "Biểu đồ đường (LineChart)",
-  bar: "Biểu đồ cột (BarChart)",
-  pie: "Biểu đồ tròn (PieChart)",
-  scatter: "Biểu đồ phân tán (ScatterChart)",
-  table: "Bảng dữ liệu (Table)",
-  none: "Tóm tắt số liệu (None)",
+  line: "Biểu đồ đường",
+  bar: "Biểu đồ cột",
+  pie: "Biểu đồ tròn",
+  scatter: "Biểu đồ phân tán",
+  table: "Bảng dữ liệu",
+  none: "Tóm tắt số liệu",
 };
 
 const TRUNCATION_NOTICE =
-  "Kết quả truy vấn đã bị cắt (truncated); không suy diễn tổng hoặc tỷ trọng từ tập dữ liệu xem trước.";
-
-function formatCell(value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  return JSON.stringify(value) ?? String(value);
-}
+  "Kết quả truy vấn đã bị cắt bớt; không suy diễn tổng hoặc tỷ trọng từ tập dữ liệu xem trước.";
 
 function toFiniteNumber(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -245,8 +243,7 @@ export function InsightPanel({
                     <Tag
                       variant="neutral"
                       size="sm"
-                      text={item.derivation}
-                      styles={{ fontFamily: "var(--openui-font-code, monospace)" }}
+                      text={displayDerivationLabel(item.derivation)}
                     />
                   )}
                 </div>
@@ -271,7 +268,7 @@ export function InsightPanel({
                       >
                         <Link2 className="size-3 shrink-0" aria-hidden="true" />
                         <span>
-                          {ev.column} · {ev.rowKey} = {String(ev.value)}
+                          {displayColumnLabel(ev.column)} · {displayCellValue(ev.rowKey)} = {displayCellValue(ev.value, ev.column)}
                         </span>
                       </button>
                     );
@@ -290,9 +287,9 @@ export function InsightPanel({
             title="Đang đối chiếu dẫn chứng"
             description={
               <span className="tabular-nums">
-                <strong>{selectedEvidence.column}</strong> ·{" "}
-                <span>{selectedEvidence.rowKey}</span> ={" "}
-                <strong>{String(selectedEvidence.value)}</strong>
+                <strong>{displayColumnLabel(selectedEvidence.column)}</strong> ·{" "}
+                <span>{displayCellValue(selectedEvidence.rowKey)}</span> ={" "}
+                <strong>{displayCellValue(selectedEvidence.value, selectedEvidence.column)}</strong>
                 {previewRows.length > 0 && matchedRows.size === 0 && (
                   <span className="ml-1 opacity-80">
                     (không tìm thấy dòng khớp trong bản xem trước)
@@ -332,7 +329,7 @@ export function InsightPanel({
                 <TableHeader>
                   <TableRow>
                     {columns.map((column) => (
-                      <TableHead key={column}>{column}</TableHead>
+                      <TableHead key={column}>{displayColumnLabel(column)}</TableHead>
                     ))}
                   </TableRow>
                 </TableHeader>
@@ -363,7 +360,7 @@ export function InsightPanel({
                                   "bg-primary/15 font-semibold text-accent-foreground ring-1 ring-inset ring-primary/40",
                               )}
                             >
-                              {formatCell(row[column])}
+                              {displayCellValue(row[column], column)}
                             </TableCell>
                           );
                         })}

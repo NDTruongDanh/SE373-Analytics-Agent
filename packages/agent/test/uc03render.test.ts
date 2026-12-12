@@ -153,4 +153,52 @@ describe("UC-03 render_chart validator", () => {
   it("builds None when the buffer has no columns", () => {
     expect(buildTableSpec({ columns: [], rows: [] }).chart).toBe("None");
   });
+
+  it("accepts Vietnamese enum, region, and month display labels while still rejecting ungrounded labels", () => {
+    const statusBuffer: SelectorBuffer = {
+      columns: ["status", "order_count"],
+      rows: [
+        { status: "delivered", order_count: 15820 },
+        { status: "shipped", order_count: 80 },
+        { status: "canceled", order_count: 10 },
+      ],
+    };
+    const statusBar = {
+      chart: "BarChart",
+      labels: ["Đã giao hàng", "Đang giao hàng", "Đã hủy"],
+      series: [{ category: "Số đơn hàng", values: [15820, 80, 10] }],
+      xLabel: "Trạng thái đơn hàng",
+      yLabel: "Số đơn hàng",
+    };
+    expect(validateChart("bar", statusBar, statusBuffer).ok).toBe(true);
+    expect(
+      validateChart("bar", { ...statusBar, labels: ["Đã giao hàng", "Đang giao hàng", "Bị xóa"] }, statusBuffer).ok,
+    ).toBe(false);
+
+    const monthBuffer: SelectorBuffer = {
+      columns: ["month", "order_count"],
+      rows: [
+        { month: "2026-01-01T00:00:00.000Z", order_count: 70230 },
+        { month: "2026-02-01T00:00:00.000Z", order_count: 68600 },
+      ],
+    };
+    expect(
+      validateChart(
+        "line",
+        {
+          chart: "LineChart",
+          labels: ["Tháng 1/2026", "Tháng 2/2026"],
+          series: [{ category: "Số đơn hàng", values: [70230, 68600] }],
+        },
+        monthBuffer,
+      ).ok,
+    ).toBe(true);
+
+    const table = buildTableSpec(statusBuffer);
+    expect(table.chart).toBe("Table");
+    if (table.chart === "Table") {
+      expect(table.columns.map((col) => col.label)).toEqual(["Trạng thái đơn hàng", "Số đơn hàng"]);
+      expect(table.columns[0]?.data).toEqual(["Đã giao hàng", "Đang giao hàng", "Đã hủy"]);
+    }
+  });
 });
