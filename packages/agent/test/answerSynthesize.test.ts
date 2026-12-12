@@ -49,6 +49,33 @@ function baseState(overrides: Partial<AgentState> = {}): AgentState {
 }
 
 describe("synthesizeAnswer & createAnswerSynthesizer", () => {
+
+  it("returns a verified scalar count without another model call when time is nearly exhausted", async () => {
+    let calls = 0;
+    const model = {
+      invoke: async () => { calls++; return { content: "{}" }; },
+      stream: async function* () { calls++; yield { content: "{}" }; },
+    };
+    const state = baseState({
+      question: "Có bao nhiêu đánh giá?",
+      sql: "-- @citations: table:reviews\nSELECT COUNT(*) AS n FROM public.reviews",
+      columns: ["n"], resultPreview: [{ n: "42" }], rowCount: 1,
+      budget: { llmCalls: 2, tokensUsed: 100, maxLlmCalls: 20, maxTokens: 60000, deadlineMs: Date.now() + 10_000 },
+    });
+    const rt = { emit: () => "", config: {} } as RootRuntime;
+    const out = await createAnswerSynthesizer({ model })(state, rt);
+    expect(calls).toBe(0);
+    expect(out.status).toBeUndefined();
+    expect(out.answerText).toContain("42");
+
+    const expired = await createAnswerSynthesizer({ model })({
+      ...state,
+      budget: { ...state.budget, deadlineMs: Date.now() - 1 },
+    }, rt);
+    expect(calls).toBe(0);
+    expect(expired.status).toBe("error");
+    expect(expired.answerText).toContain("budget_exceeded");
+  });
   it("explains the cited net revenue metric and its unit without inventing a definition for uncited data", async () => {
     const state = baseState({ question: "doanh số ròng tháng 8/2026 là bao nhiêu?",
       columns: ["net_revenue_vnd"], resultPreview: [{ net_revenue_vnd: 100 }],

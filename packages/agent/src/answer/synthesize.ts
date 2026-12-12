@@ -256,6 +256,22 @@ function shouldAdoptRepair(
   );
 }
 
+function shouldUseScalarCountFallback(state: AgentState): boolean {
+  const remaining = state.budget.deadlineMs - Date.now();
+  if (state.budget.deadlineMs <= 0 || remaining <= 0 || remaining > 15_000 ||
+      checkBudget(state.budget).tripped || state.resultTruncated || state.rowCount !== 1 ||
+      state.columns.length !== 1 || state.resultPreview.length !== 1) return false;
+  const sql = (state.sql ?? "").replace(/^(?:\s*--[^\n]*\n)*/, "").trim();
+  if (!/^select\s+count\s*\(/i.test(sql)) return false;
+  const row = state.resultPreview[0]!;
+  const column = state.columns[0]!;
+  if (Object.keys(row).length !== 1 || !(column in row)) return false;
+  const value = row[column];
+  return typeof value === "number"
+    ? Number.isSafeInteger(value) && value >= 0
+    : typeof value === "string" && /^\d+$/.test(value);
+}
+
 export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): SynthesizeFn {
   return async (state: AgentState, rt: RootRuntime): Promise<AgentUpdate> => {
     const started = Date.now();
@@ -270,7 +286,7 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
     const shouldDraft = state.route === "text-to-sql" && state.status === "ok" &&
       !state.budgetExceeded && state.answerText.trim() === "" &&
       readVerifiedInsights(state.vizSpec) === null && !skipModelAfterVizFailure(state.vizSpec) &&
-      state.resultPreview.length > 0 && !reconciliation;
+      state.resultPreview.length > 0 && !reconciliation && !shouldUseScalarCountFallback(state);
     if (shouldDraft) {
       const model = deps.model === null ? null : deps.model ??
         (process.env.AGENT_MODEL_API_KEY ? createChatModel("synthesis") : null);
