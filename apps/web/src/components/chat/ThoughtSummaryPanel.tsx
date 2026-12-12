@@ -1,47 +1,25 @@
 import { ThinkingGlyph } from "@openuidev/react-ui";
 import { ChevronRight } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import type { ThoughtSection } from "@/chat";
 import { cn } from "@/lib/utils";
 
 export interface ThoughtSummaryPanelProps {
   sections: ThoughtSection[];
   thinking: boolean;
-  defaultOpen?: boolean;
 }
 
 export function ThoughtSummaryPanel({
   sections,
   thinking,
-  defaultOpen,
 }: ThoughtSummaryPanelProps) {
-  const [isOpen, setIsOpen] = useState<boolean>(defaultOpen ?? thinking);
-  const prevThinkingRef = useRef<boolean>(thinking);
-
-  useEffect(() => {
-    const wasThinking = prevThinkingRef.current;
-    prevThinkingRef.current = thinking;
-    if (!wasThinking && thinking) {
-      setIsOpen(true);
-    } else if (wasThinking && !thinking) {
-      setIsOpen(false);
-    }
-  }, [thinking]);
-
   if (sections.length === 0) return null;
-
-  const activeSection =
-    [...sections].reverse().find((section) => section.phase === "streaming") ??
-    sections[sections.length - 1];
 
   return (
     <details
-      open={isOpen}
-      onToggle={(event) => setIsOpen(event.currentTarget.open)}
       data-testid="thought-summary-panel"
       className="group rounded-xl border border-border/60 bg-muted/20 px-3 py-2 text-xs transition-colors open:bg-muted/30"
     >
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none [&::-webkit-details-marker]:hidden">
+      <summary className="keyboard-focus flex cursor-pointer list-none items-center justify-between gap-2 rounded-sm select-none [&::-webkit-details-marker]:hidden">
         <div className="flex min-w-0 items-center gap-2">
           <ChevronRight
             className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-open:rotate-90"
@@ -70,9 +48,7 @@ export function ThoughtSummaryPanel({
                 : "text-muted-foreground tabular-nums",
             )}
           >
-            {thinking && activeSection
-              ? activeSection.title
-              : `${sections.length} mục`}
+            {`${sections.length} mục`}
           </span>
         </div>
       </summary>

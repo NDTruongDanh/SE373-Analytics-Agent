@@ -22,13 +22,12 @@ import {
   Square,
   XCircle,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { InsightChart } from "@/charts";
 import type { ChatRootCauseState, ChatState, ChatVizState } from "@/chat";
 import { InsightPanel } from "@/components/InsightPanel";
 import { PlanReviewPanel, type PlanResumeSubmission } from "@/components/PlanReviewPanel";
 import { RootCauseView } from "@/components/RootCauseView";
-import { ReasoningAccordion } from "@/components/chat/ReasoningAccordion";
 import { SafeMarkdown } from "@/components/chat/SafeMarkdown";
 import { ThoughtSummaryPanel } from "@/components/chat/ThoughtSummaryPanel";
 import type { InspectorPayload, InspectorTab } from "@/contexts/WorkspaceContext";
@@ -40,15 +39,23 @@ export interface TurnInspectorInput {
   title: string;
   events: SseProgressEvent[];
   answerDetail?: SQLAnswer | null;
+  rootCause?: ChatRootCauseState | null;
   viz?: ChatVizState | null;
   resultPreview?: Record<string, unknown>[];
   runId?: string | null;
   threadId?: string | null;
 }
 
+export interface OpeningMessageMotion {
+  messageId: string;
+  origin: DOMRectReadOnly;
+}
+
 export interface MessageThreadProps {
   history: ChatMessageItem[];
   state: ChatState;
+  openingMessageMotion?: OpeningMessageMotion | null;
+  onOpeningMessageMotionEnd?: () => void;
   activeEvidence: EvidencePointer | null;
   onSelectEvidence: (pointer: EvidencePointer | null) => void;
   onChooseClarification: (value: string) => void;
@@ -101,6 +108,8 @@ function buildFollowUps(
 export function MessageThread({
   history,
   state,
+  openingMessageMotion,
+  onOpeningMessageMotionEnd,
   activeEvidence,
   onSelectEvidence,
   onChooseClarification,
@@ -114,6 +123,7 @@ export function MessageThread({
   buildInspectorForTurn,
 }: MessageThreadProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const openingBubbleRef = useRef<HTMLDivElement>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [customClarification, setCustomClarification] = useState("");
@@ -141,9 +151,36 @@ export function MessageThread({
     }
   }, [state.clarification]);
 
+  useLayoutEffect(() => {
+    if (!openingMessageMotion) return;
+    const bubble = openingBubbleRef.current;
+    const viewport = scrollRef.current;
+    if (!bubble || !viewport || typeof bubble.animate !== "function") {
+      onOpeningMessageMotionEnd?.();
+      return;
+    }
+
+    const { origin } = openingMessageMotion;
+    const destination = bubble.getBoundingClientRect();
+    const bounds = viewport.getBoundingClientRect();
+    const latestVisibleStart = bounds.bottom - destination.height - 8;
+    const startTop = origin.bottom <= bounds.top || origin.top >= bounds.bottom
+      ? latestVisibleStart
+      : Math.min(origin.top + 16, latestVisibleStart);
+    const offsetX = origin.right - destination.right - 16;
+    const offsetY = Math.max(0, startTop - destination.top);
+
+    const animation = bubble.animate([
+      { transform: `translate(${offsetX}px, ${offsetY}px)`, opacity: 0.75 },
+      { transform: "translate(0, 0)", opacity: 1 },
+    ], { duration: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)" });
+    animation.onfinish = () => onOpeningMessageMotionEnd?.();
+    return () => animation.cancel();
+  }, [openingMessageMotion, onOpeningMessageMotionEnd]);
+
   useEffect(() => {
     const container = scrollRef.current;
-    if (!container || !isNearBottom) return;
+    if (!container || !isNearBottom || openingMessageMotion) return;
     container.scrollTop = container.scrollHeight;
   }, [
     history.length,
@@ -154,6 +191,7 @@ export function MessageThread({
     state.vizPhase,
     state.viz,
     isNearBottom,
+    openingMessageMotion,
   ]);
 
   function handleScroll() {
@@ -167,7 +205,8 @@ export function MessageThread({
   function scrollToBottom() {
     const container = scrollRef.current;
     if (!container) return;
-    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    container.scrollTo({ top: container.scrollHeight, behavior: reduceMotion ? "instant" : "smooth" });
     setIsNearBottom(true);
   }
 
@@ -188,9 +227,6 @@ export function MessageThread({
     onChooseClarification(trimmed);
   }
 
-  const showLiveReasoning =
-    (state.events.length > 0 || busy) &&
-    (busy || state.phase === "waiting" || state.phase === "failed" || lastAssistantIndex < 0);
   const showLiveThought =
     state.thoughtSections.length > 0 &&
     (busy || state.phase === "waiting" || state.phase === "failed" || lastAssistantIndex < 0);
@@ -206,6 +242,7 @@ export function MessageThread({
         title: state.viz?.title ?? lastUserTitle,
         events: state.events,
         answerDetail: state.answerDetail,
+        rootCause: state.rootCause,
         viz: state.viz,
         resultPreview: state.viz?.resultPreview ?? state.answerDetail?.resultPreview,
         runId: state.runId,
@@ -238,7 +275,10 @@ export function MessageThread({
             if (message.role === "user") {
               return (
                 <div key={key} className="group flex flex-col items-end gap-1">
-                  <div className="max-w-[85%] rounded-2xl rounded-br-md bg-muted/80 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+                  <div
+                    ref={openingMessageMotion?.messageId === key ? openingBubbleRef : undefined}
+                    className="max-w-[85%] rounded-2xl rounded-br-md bg-muted/80 px-4 py-2.5 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-foreground"
+                  >
                     {message.text}
                   </div>
                   <div className="flex items-center gap-1 text-[11px] text-muted-foreground opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
@@ -250,7 +290,7 @@ export function MessageThread({
                       className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-muted hover:text-foreground"
                     >
                       {copiedKey === key ? (
-                        <Check className="size-3 text-emerald-600" aria-hidden="true" />
+                        <Check className="size-3 text-success" aria-hidden="true" />
                       ) : (
                         <Copy className="size-3" aria-hidden="true" />
                       )}
@@ -300,6 +340,7 @@ export function MessageThread({
               title: turnViz?.title ?? precedingUser?.text ?? "Kết quả phân tích",
               events: turnEvents,
               answerDetail: turnAnswerDetail,
+              rootCause: turnRootCause,
               viz: turnViz,
               resultPreview: turnPreview,
               runId: message.runId ?? (isLastAssistantMessage ? state.runId : null),
@@ -309,8 +350,6 @@ export function MessageThread({
               !turnRootCause ||
               (!turnRootCause.falsePremise &&
                 message.text !== turnRootCause.answer?.finalReportMarkdown);
-            const renderTurnReasoning =
-              turnEvents.length > 0 && !(isLastAssistantMessage && showLiveReasoning);
             const turnThoughts =
               message.thoughtSections && message.thoughtSections.length > 0
                 ? message.thoughtSections
@@ -334,16 +373,6 @@ export function MessageThread({
                   <ThoughtSummaryPanel
                     sections={turnThoughts}
                     thinking={false}
-                    defaultOpen={false}
-                  />
-                )}
-
-                {renderTurnReasoning && (
-                  <ReasoningAccordion
-                    events={turnEvents}
-                    streaming={false}
-                    failed={false}
-                    isLatest={isLastAssistantMessage && !showLiveReasoning}
                   />
                 )}
 
@@ -451,21 +480,6 @@ export function MessageThread({
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs text-muted-foreground">
-                  {onOpenInspector && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenInspector(
-                          turnPayload,
-                          turnPayload.sql ? "sql" : turnPayload.viz ? "chart" : "data",
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
-                    >
-                      <PanelRightOpen className="size-3.5" aria-hidden="true" />
-                      <span>Mở bảng chi tiết</span>
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => handleCopy(key, message.text)}
@@ -474,7 +488,7 @@ export function MessageThread({
                   >
                     {copiedKey === key ? (
                       <>
-                        <Check className="size-3.5 text-emerald-600" aria-hidden="true" />
+                        <Check className="size-3.5 text-success" aria-hidden="true" />
                         <span>Đã sao chép</span>
                       </>
                     ) : (
@@ -493,15 +507,6 @@ export function MessageThread({
             <ThoughtSummaryPanel
               sections={state.thoughtSections}
               thinking={isThinking}
-            />
-          )}
-
-          {showLiveReasoning && (
-            <ReasoningAccordion
-              events={state.events}
-              streaming={busy}
-              failed={state.phase === "failed"}
-              isLatest={true}
             />
           )}
 
@@ -763,30 +768,11 @@ export function MessageThread({
           )}
 
           {state.events.length > 0 && state.phase !== "idle" && (
-            <div className="space-y-2">
-              {onOpenInspector && (busy || waiting) && (
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onOpenInspector(
-                        activeInspectorPayload,
-                        activeInspectorPayload.sql ? "sql" : "sources",
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
-                  >
-                    <PanelRightOpen className="size-3.5" aria-hidden="true" />
-                    <span>Mở bảng chi tiết</span>
-                  </button>
-                </div>
-              )}
-              <ResultDrawer
-                events={state.events}
-                answer={state.answerDetail ?? undefined}
-                highlightedEvidence={activeEvidence}
-              />
-            </div>
+            <ResultDrawer
+              events={state.events}
+              answer={state.answerDetail ?? undefined}
+              highlightedEvidence={activeEvidence}
+            />
           )}
 
           {state.phase === "completed" && !busy && history.length > 0 && (
@@ -812,7 +798,7 @@ export function MessageThread({
           type="button"
           onClick={scrollToBottom}
           aria-label="Cuộn xuống cuối cuộc trò chuyện"
-          className="absolute bottom-4 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-card/95 px-3 py-1.5 text-xs font-medium text-foreground shadow-md backdrop-blur-sm transition-transform hover:scale-105"
+          className="keyboard-focus absolute bottom-4 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground shadow-md motion-safe:transition-transform motion-safe:hover:scale-105"
         >
           <ChevronDown className="size-3.5" aria-hidden="true" />
           <span>Xuống cuối</span>
