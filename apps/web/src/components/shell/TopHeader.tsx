@@ -1,26 +1,15 @@
-import { Menu, PanelRight, Search } from "lucide-react";
+import { Menu, PanelRight } from "lucide-react";
+import { DialogTrigger } from "@/components/ui/dialog";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { cn } from "@/lib/utils";
 
-export interface TopHeaderProps {
-  currentTitle: string;
-}
-
-export function TopHeader({ currentTitle }: TopHeaderProps) {
+export function TopHeader() {
   const {
-    setMobileNavOpen,
-    setCommandMenuOpen,
     inspectorPayload,
     sidePanelOpen,
     openInspector,
     closeInspector,
-    threads,
-    activeThreadKey,
   } = useWorkspace();
-
-  const activeThread = threads.find((item) => item.id === activeThreadKey);
-  const headingText =
-    currentTitle === "Trợ lý phân tích" && activeThread ? activeThread.title : currentTitle;
 
   function handleToggleInspector() {
     if (!inspectorPayload) return;
@@ -32,25 +21,19 @@ export function TopHeader({ currentTitle }: TopHeaderProps) {
   }
 
   return (
-    <header className="relative sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border/70 bg-background/95 px-4 backdrop-blur-sm">
+    <header
+      className={cn(
+        "relative sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4",
+        !inspectorPayload && "md:hidden",
+      )}
+    >
       <div className="flex min-w-0 items-center gap-2.5">
-        <button
-          type="button"
-          onClick={() => setMobileNavOpen(true)}
+        <DialogTrigger
           aria-label="Mở menu điều hướng"
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
+          className="keyboard-focus flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:hidden"
         >
           <Menu className="size-4" aria-hidden="true" />
-        </button>
-
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="hidden text-[11px] font-medium text-muted-foreground sm:inline">
-            Workspace
-          </span>
-          <span className="hidden text-muted-foreground/50 sm:inline">/</span>
-          <span className="truncate text-sm font-medium text-foreground">{headingText}</span>
-        </div>
-
+        </DialogTrigger>
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
@@ -59,9 +42,10 @@ export function TopHeader({ currentTitle }: TopHeaderProps) {
           <button
             type="button"
             onClick={handleToggleInspector}
+            aria-label="Chi tiết"
             aria-pressed={sidePanelOpen}
             className={cn(
-              "inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors",
+              "keyboard-focus inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors",
               sidePanelOpen
                 ? "border-primary/40 bg-accent text-accent-foreground"
                 : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -71,16 +55,6 @@ export function TopHeader({ currentTitle }: TopHeaderProps) {
             <span className="hidden sm:inline">Chi tiết</span>
           </button>
         )}
-
-        <button
-          type="button"
-          onClick={() => setCommandMenuOpen(true)}
-          aria-label="Mở bảng lệnh"
-          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        >
-          <Search className="size-3.5" aria-hidden="true" />
-          <kbd className="hidden font-mono text-[10px] sm:inline">⌘K</kbd>
-        </button>
       </div>
 
       <div
