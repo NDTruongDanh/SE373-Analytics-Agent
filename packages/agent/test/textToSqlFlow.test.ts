@@ -909,8 +909,9 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     { question: "Có bao nhiêu đơn hàng?", table: "orders", tables: ["orders"], status: null, n: 10 },
     { question: "Có bao nhiêu dòng hàng trong đơn?", table: "order_items", tables: ["order_items", "orders"], status: null, n: 20 },
     { question: "Có bao nhiêu đơn ở trạng thái pending?", table: "orders", tables: ["orders"], status: "pending", n: 0 },
-    { question: "Có bao nhiêu đơn pending của khách vùng Bắc?", table: "orders", tables: ["orders", "customers", "regions"], status: "pending", region: "Bắc", n: 17 },
-    { question: "Có bao nhiêu đơn hàng shipped của khách hàng vùng Nam?", table: "orders", tables: ["orders", "customers", "regions"], status: "shipped", region: "Nam", n: 42 },
+    { question: "Có bao nhiêu đơn pending của khách vùng Bắc?", table: "orders", tables: ["orders", "customers"], status: "pending", region: "Bắc", n: 17 },
+    { question: "Có bao nhiêu đơn thuộc khách ở vùng Tây?", table: "orders", tables: ["orders", "customers"], status: null, region: "Tây", n: 0 },
+    { question: "Có bao nhiêu đơn hàng shipped của khách hàng vùng Nam?", table: "orders", tables: ["orders", "customers"], status: "shipped", region: "Nam", n: 42 },
   ])("requires and applies a selected purchase date range for $question", async ({ question, table, tables, status, region, n }) => {
     const range = "2025-10-01/2026-01-01";
     const described: string[] = [];
@@ -926,7 +927,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
           if (tool === "describe_table") {
             const name = String(args["table"]);
             described.push(name);
-            const columns = name === "orders" ? ["order_id", "customer_id", "purchase_date", "status"] : name === "customers" ? ["customer_id", "province"] : name === "regions" ? ["province", "region_group"] : ["order_id", "order_item_id"];
+            const columns = name === "orders" ? ["order_id", "customer_id", "purchase_date", "status"] : name === "customers" ? ["customer_id", "province", "region_group"] : name === "regions" ? ["province", "region_group"] : ["order_id", "order_item_id"];
             return { table: name, columns: columns.map((column) => ({
               name: column, type: "text", nullable: false, sensitive: false, large: true,
             })) };
@@ -970,8 +971,8 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect(resumed).toMatchObject({ status: "ok", resultPreview: [{ n }] });
     expect(described).toEqual(tables);
     expect(proposals).toEqual([]);
-    const from = region ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id JOIN public.regions r ON r.province = c.province" : table === "orders" ? "public.orders o" : "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id";
-    const filter = (status ? ` AND o.status = '${status}'` : "") + (region ? ` AND r.region_group = '${region}'` : "");
+    const from = region ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id" : table === "orders" ? "public.orders o" : "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id";
+    const filter = (status ? ` AND o.status = '${status}'` : "") + (region ? ` AND c.region_group = '${region}'` : "");
     expect(executed).toEqual([
       `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '2025-10-01' AND o.purchase_date < DATE '2026-01-01'${filter}`,
     ]);
@@ -981,8 +982,9 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     { question: "Có bao nhiêu đơn hàng?", table: "orders", tables: ["orders"], status: null, n: 10 },
     { question: "Có bao nhiêu dòng hàng trong đơn?", table: "order_items", tables: ["order_items", "orders"], status: null, n: 20 },
     { question: "Có bao nhiêu đơn ở trạng thái pending?", table: "orders", tables: ["orders"], status: "pending", n: 0 },
-    { question: "Có bao nhiêu đơn pending của khách vùng Bắc?", table: "orders", tables: ["orders", "customers", "regions"], status: "pending", region: "Bắc", n: 17 },
-    { question: "Có bao nhiêu đơn hàng shipped của khách hàng vùng Nam?", table: "orders", tables: ["orders", "customers", "regions"], status: "shipped", region: "Nam", n: 42 },
+    { question: "Có bao nhiêu đơn pending của khách vùng Bắc?", table: "orders", tables: ["orders", "customers"], status: "pending", region: "Bắc", n: 17 },
+    { question: "Có bao nhiêu đơn thuộc khách ở vùng Tây?", table: "orders", tables: ["orders", "customers"], status: null, region: "Tây", n: 0 },
+    { question: "Có bao nhiêu đơn hàng shipped của khách hàng vùng Nam?", table: "orders", tables: ["orders", "customers"], status: "shipped", region: "Nam", n: 42 },
   ])("requires and applies a selected purchase date range for $question", async ({ question, table, tables, status, region, n }) => {
     const range = "2025-10-01/2026-01-01";
     const described: string[] = [];
@@ -998,7 +1000,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
           if (tool === "describe_table") {
             const name = String(args["table"]);
             described.push(name);
-            const columns = name === "orders" ? ["order_id", "customer_id", "purchase_date", "status"] : name === "customers" ? ["customer_id", "province"] : name === "regions" ? ["province", "region_group"] : ["order_id", "order_item_id"];
+            const columns = name === "orders" ? ["order_id", "customer_id", "purchase_date", "status"] : name === "customers" ? ["customer_id", "province", "region_group"] : name === "regions" ? ["province", "region_group"] : ["order_id", "order_item_id"];
             return { table: name, columns: columns.map((column) => ({
               name: column, type: "text", nullable: false, sensitive: false, large: true,
             })) };
@@ -1042,8 +1044,8 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect(resumed).toMatchObject({ status: "ok", resultPreview: [{ n }] });
     expect(described).toEqual(tables);
     expect(proposals).toEqual([]);
-    const from = region ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id JOIN public.regions r ON r.province = c.province" : table === "orders" ? "public.orders o" : "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id";
-    const filter = (status ? ` AND o.status = '${status}'` : "") + (region ? ` AND r.region_group = '${region}'` : "");
+    const from = region ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id" : table === "orders" ? "public.orders o" : "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id";
+    const filter = (status ? ` AND o.status = '${status}'` : "") + (region ? ` AND c.region_group = '${region}'` : "");
     expect(executed).toEqual([
       `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '2025-10-01' AND o.purchase_date < DATE '2026-01-01'${filter}`,
     ]);

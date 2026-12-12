@@ -523,6 +523,12 @@ const KNOWN_TOOL_NAMES = new Set([
 ]);
 
 function orderCountScope(question: string) {
+  const regionOnly = /^(?:co bao nhieu|dem|tong so) don(?: hang)? (?:thuoc|cua) khach(?: hang)? (?:o )?vung (bac|trung|nam|tay|dong)$/
+    .exec(foldAscii(question));
+  if (regionOnly) {
+    const regions = { bac: "Bắc", trung: "Trung", nam: "Nam", tay: "Tây", dong: "Đông" } as const;
+    return { table: "orders", status: undefined, region: regions[regionOnly[1] as keyof typeof regions] };
+  }
   const regional = /^(?:co bao nhieu|dem|tong so) don(?: hang)? (?:o trang thai )?([a-z][a-z0-9]*) cua khach(?: hang)? (?:o )?vung (bac|trung|nam)$/
     .exec(foldAscii(question));
   if (regional) {
@@ -546,10 +552,10 @@ function scopedOrderCountSql(scope: NonNullable<ReturnType<typeof orderCountScop
   const from = scope.table === "order_items"
     ? "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id"
     : scope.region
-      ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id JOIN public.regions r ON r.province = c.province"
+      ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id"
       : "public.orders o";
   const status = scope.status ? ` AND o.status = '${scope.status}'` : "";
-  const region = scope.region ? ` AND r.region_group = '${scope.region}'` : "";
+  const region = scope.region ? ` AND c.region_group = '${scope.region}'` : "";
   return `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '${dates[1]}' AND o.purchase_date < DATE '${dates[2]}'${status}${region}`;
 }
 
@@ -1899,7 +1905,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       : undefined;
     const publicTables = effectiveCatalogTables.filter(({ schema }) => schema === "public");
     const scopedTables = scope?.table === "order_items" ? ["order_items", "orders"]
-      : scope?.region ? ["orders", "customers", "regions"]
+      : scope?.region ? ["orders", "customers"]
         : ["orders"];
     const countScope = scope && scopedTables.every((name) => publicTables.some((table) => table.name === name))
       ? scope
