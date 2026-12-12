@@ -50,7 +50,7 @@ function baseState(overrides: Partial<AgentState> = {}): AgentState {
 
 describe("synthesizeAnswer & createAnswerSynthesizer", () => {
 
-  it("returns a verified scalar count without another model call when time is nearly exhausted", async () => {
+  it("returns a verified scalar count without another model call while preserving the budget", async () => {
     let calls = 0;
     const model = {
       invoke: async () => { calls++; return { content: "{}" }; },
@@ -75,6 +75,13 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     expect(calls).toBe(0);
     expect(expired.status).toBe("error");
     expect(expired.answerText).toContain("budget_exceeded");
+
+    await createAnswerSynthesizer({ model })({
+      ...state,
+      question: "Giải thích tại sao số đơn này thay đổi?",
+      budget: { ...state.budget, deadlineMs: Date.now() + 10_000 },
+    }, rt);
+    expect(calls).toBeGreaterThan(0);
   });
   it("preserves the metric definition in a verified scalar aggregate fallback", async () => {
     let calls = 0;

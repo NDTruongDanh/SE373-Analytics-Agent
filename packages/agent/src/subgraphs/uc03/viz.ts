@@ -420,7 +420,13 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
       state.columns.includes("net_revenue_vnd") && state.columns.includes("payments_total_vnd") &&
       (state.sql?.split("\n")[0]?.includes("join_rule:orders_items_payments") ?? false) &&
       !/\b(?:chart|graph)\b|biểu\s*đồ|đồ\s*thị/i.test(state.question);
-    const model = hasRcaReportWithoutRows || deterministicReconciliation ? null : resolveModel(deps, state);
+    const simpleQuestion = !/tại sao|vì sao|giải thích|phân tích|nhận định|insight|why|explain|\b(?:chart|graph)\b|biểu\s*đồ|đồ\s*thị/i.test(state.question);
+    const scalarSql = (state.sql ?? "").replace(/^(?:\s*--[^\n]*\n)*/, "").trim();
+    const deterministicScalar = !truncated && selection.chartType === "none" &&
+      buffer.columns.length === 1 && buffer.rows.length === 1 && state.answerText.trim().length > 0 &&
+      /^select\s+(?:count|sum|avg|min|max)\s*\(/i.test(scalarSql) && simpleQuestion;
+    const model = hasRcaReportWithoutRows || deterministicReconciliation || deterministicScalar
+      ? null : resolveModel(deps, state);
     const stateCaveats = state.caveats ?? [];
     const baseCaveats = [
       ...(state.status === "no_data"
@@ -446,7 +452,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
 
     if (model === null || state.status === "no_data") {
       const caveats =
-        model === null && state.status === "ok" && !hasRcaReportWithoutRows && !deterministicReconciliation
+        model === null && state.status === "ok" && !hasRcaReportWithoutRows && !deterministicReconciliation && !deterministicScalar
           ? [...baseCaveats, "Chưa cấu hình mô hình tổng hợp nhận định; đang hiển thị biểu đồ từ dữ liệu thực tế."]
           : baseCaveats;
       report = fallbackReport(buffer, selection.chartType, selection.reason, caveats);

@@ -258,8 +258,9 @@ function shouldAdoptRepair(
 
 function shouldUseScalarAggregateFallback(state: AgentState): boolean {
   const remaining = state.budget.deadlineMs - Date.now();
-  if (state.budget.deadlineMs <= 0 || remaining <= 0 || remaining > 15_000 ||
-      checkBudget(state.budget).tripped || state.resultTruncated || state.rowCount !== 1 ||
+  if (state.budget.deadlineMs <= 0 || remaining <= 0 ||
+      checkBudget(state.budget).tripped || /tại sao|vì sao|giải thích|phân tích|nhận định|insight|why|explain/i.test(state.question) ||
+      state.resultTruncated || state.rowCount !== 1 ||
       state.columns.length !== 1 || state.resultPreview.length !== 1) return false;
   const sql = (state.sql ?? "").replace(/^(?:\s*--[^\n]*\n)*/, "").trim();
   if (!/^select\s+(?:count|sum|avg|min|max)\s*\(/i.test(sql)) return false;

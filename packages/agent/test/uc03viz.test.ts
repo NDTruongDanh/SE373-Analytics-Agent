@@ -113,6 +113,20 @@ function barDraft(claim = "South led with 5,200M VND.") {
 
 describe("UC-03 VIZ seam", () => {
 
+  it("does not request an insight for a simple scalar aggregate already answered", async () => {
+    const { seen, rt } = harness();
+    const buffer = { columns: ["n"], rows: [{ n: 7 }] };
+    const out = await createUc03Viz({ model: scriptedModel([], seen), buffer })(stateOf({
+      status: "ok", question: "Có bao nhiêu đơn?", answerText: "Kết quả là 7.",
+      columns: buffer.columns, resultPreview: buffer.rows, rowCount: 1,
+      sql: "-- @citations: table:orders\nSELECT COUNT(*) AS n FROM public.orders",
+    }), rt);
+    expect(seen.prompts).toHaveLength(0);
+    const report = (out.vizSpec as Uc03VizSpec).report;
+    expect(report.chartType).toBe("none");
+    expect(report.caveats.join(" ")).not.toMatch(/chưa cấu hình mô hình/i);
+  });
+
   it("renders a truncated reconciliation as a table without a speculative model call", async () => {
     const { seen, rt } = harness();
     const buffer = {
