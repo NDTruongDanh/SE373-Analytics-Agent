@@ -14,10 +14,11 @@ import {
   TabsTrigger,
   Tag,
 } from "@openuidev/react-ui";
-import { BarChart3, Code2, Database, FileSearch, X } from "lucide-react";
+import { BarChart3, Code2, Database, FileSearch, ListChecks, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router";
 import { InsightChart } from "@/charts";
+import { RcaExecutionView } from "@/components/shell/RcaExecutionView";
 import { useWorkspace, type InspectorTab } from "@/contexts/WorkspaceContext";
 import { clampSidePanelWidth } from "@/stores/threadStore";
 
@@ -137,7 +138,7 @@ export function SidePanel() {
               onValueChange={(value) => setInspectorTab(value as InspectorTab)}
               className="flex min-h-0 flex-1 flex-col"
             >
-              <TabsList variant="iconTitle" className="shrink-0">
+              <TabsList variant="iconTitle" className="shrink-0 flex-wrap">
                 <TabsTrigger
                   value="sql"
                   text="SQL"
@@ -158,7 +159,24 @@ export function SidePanel() {
                   text="Nguồn & Trace"
                   icon={<FileSearch className="size-3.5" aria-hidden="true" />}
                 />
+                {inspectorPayload.execution && (
+                  <TabsTrigger
+                    value="execution"
+                    text="Thực thi"
+                    icon={<ListChecks className="size-3.5" aria-hidden="true" />}
+                  />
+                )}
               </TabsList>
+
+              {inspectorPayload.execution && (
+                <TabsContent value="execution" className="nao-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto">
+                  <RcaExecutionView
+                    key={inspectorPayload.turnId}
+                    execution={inspectorPayload.execution}
+                    sqlWithheld={inspectorPayload.sqlWithheld}
+                  />
+                </TabsContent>
+              )}
 
               <TabsContent value="sql" className="nao-scrollbar mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto">
                 {inspectorPayload.sqlWithheld ? (
