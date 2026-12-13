@@ -82,3 +82,31 @@ describe("UC01 region filter grading", () => {
     expect(joined.cases[0]?.exPass).toBe(true);
   });
 });
+describe("UC01 unanswerable evidence", () => {
+  const answers: Record<string, string> = {
+    "uc01-28": "None of the requested metrics (chi phí quảng cáo) were found in the data dictionary; cannot answer without speculating.",
+    "uc01-29": "None of the requested metrics (conversion_rate) were found in the data dictionary; cannot answer without speculating.",
+    "uc01-30": "Không tìm thấy chỉ số ngân sách quảng cáo trong dữ liệu hiện có.",
+  };
+  it.each(Object.keys(answers))("requires an explanation, the missing concept, no fabricated number and zero queries for %s", async (id) => {
+    const item = cases.find((entry) => entry.id === id)!;
+    const answerText = answers[id]!;
+    const base: HarnessOutcome = { status: "cannot_answer", rows: [], reason: answerText, answerText, runQueryCount: 0, ms: 1, tokens: 0 };
+    const good = await runEval([item], async () => base);
+    expect(good.cases[0]?.exPass).toBe(true);
+    expect(good.cases[0]?.unanswerableChecks).toEqual({ explainsMissing: true, mentionsConcept: true, noNumericValue: true, zeroQueries: true });
+    expect(JSON.stringify(good)).not.toContain(answerText);
+    for (const patch of [
+      { answerText: "Không tìm thấy dữ liệu.", reason: "Không tìm thấy dữ liệu." },
+      { answerText: id === "uc01-28" ? "Chi phí quảng cáo là chỉ số cần xét." : id === "uc01-29" ? "Conversion rate là chỉ số cần xét." : "Ngân sách quảng cáo là chỉ số cần xét.", reason: "Có dữ liệu." },
+      { answerText: `${answerText} Giá trị là 123.`, reason: `${answerText} Giá trị là 123.` },
+      { answerText: `${answerText} Giá trị là một tỷ đồng.`, reason: `${answerText} Giá trị là một tỷ đồng.` },
+      { runQueryCount: 1 },
+      { runQueryCount: undefined },
+    ]) {
+      const bad = await runEval([item], async () => ({ ...base, ...patch }));
+      expect(bad.cases[0]?.exPass).toBe(false);
+      expect(bad.cases[0]?.note).toContain("unanswerable check failed");
+    }
+  });
+});
