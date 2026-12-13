@@ -42,7 +42,7 @@ export function DataTable<TData, TValue>({
   const rows = table.getRowModel().rows;
 
   return (
-    <div className="space-y-3">
+    <div className="flex min-w-0 flex-col gap-4">
       {searchPlaceholder && (
         <div className="max-w-xs">
           <Input
