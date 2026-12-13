@@ -1,6 +1,10 @@
 // UC-03 web view-model tests (node-safe: chartView.ts has no React/CSS).
 import { describe, expect, it } from "vitest";
-import { buildChartView, isTrustedOpenuiLang } from "../src/chartView.js";
+import {
+  buildChartView,
+  getAvailableChartModes,
+  isTrustedOpenuiLang,
+} from "../src/chartView.js";
 import type { InsightReport } from "@shared/contracts";
 
 const BAR: InsightReport = {
@@ -104,5 +108,59 @@ describe("UC-03 web chart view", () => {
     expect(buildChartView("T", BAR, hostile).renderable).toBe(false);
     expect(buildChartView("T", BAR, hostileCard).renderable).toBe(false);
     expect(buildChartView("T", BAR, "").renderable).toBe(false);
+  });
+
+  it("supports switching between AreaChart, HorizontalBarChart, Radar, Radial, SingleStackedBar, Donut, and Table", () => {
+    const lineReport: InsightReport = {
+      chartType: "line",
+      chartSpec: {
+        chart: "LineChart",
+        labels: ["Tháng 1", "Tháng 2", "Tháng 3", "Tháng 4"],
+        series: [{ category: "Tỷ trọng (%)", values: [20, 25, 30, 25] }],
+        xLabel: "Tháng",
+        yLabel: "Tỷ trọng (%)",
+      },
+      chartReason: "Monthly share",
+      insights: [{ claim: "Tháng 3 cao nhất với 30%.", evidence: [{ column: "share_pct", rowKey: "Tháng 3", value: 30 }] }],
+      caveats: [],
+    };
+    const defaultLang = [
+      "root = Card([title, chart, notes])",
+      'title = TextContent("Tỷ trọng", "large-heavy")',
+      'chart = LineChart(labels, [s1], "linear", "Tháng", "Tỷ trọng (%)")',
+      'labels = ["Tháng 1","Tháng 2","Tháng 3","Tháng 4"]',
+      's1 = Series("Tỷ trọng (%)", [20,25,30,25])',
+      'notes = TextContent("Tháng 3 cao nhất với 30%.", "default")',
+    ].join("\n");
+
+    const modes = getAvailableChartModes(lineReport.chartSpec).map((m) => m.mode);
+    expect(modes).toEqual([
+      "line",
+      "area",
+      "bar",
+      "horizontalBar",
+      "radar",
+      "pie",
+      "donut",
+      "radial",
+      "singleStackedBar",
+      "table",
+    ]);
+
+    for (const mode of modes) {
+      const view = buildChartView("Tỷ trọng", lineReport, defaultLang, mode);
+      expect(view.renderable).toBe(true);
+      expect(isTrustedOpenuiLang(view.lang)).toBe(true);
+    }
+
+    expect(buildChartView("Tỷ trọng", lineReport, defaultLang, "area").lang).toContain("AreaChart(");
+    expect(buildChartView("Tỷ trọng", lineReport, defaultLang, "horizontalBar").lang).toContain("HorizontalBarChart(");
+    expect(buildChartView("Tỷ trọng", lineReport, defaultLang, "radar").lang).toContain("RadarChart(");
+    expect(buildChartView("Tỷ trọng", lineReport, defaultLang, "radial").lang).toContain("RadialChart(");
+    expect(buildChartView("Tỷ trọng", lineReport, defaultLang, "singleStackedBar").lang).toContain(
+      "SingleStackedBarChart(",
+    );
+    expect(buildChartView("Tỷ trọng", lineReport, defaultLang, "donut").lang).toContain('"donut"');
+    expect(buildChartView("Tỷ trọng", lineReport, defaultLang, "table").lang).toContain("Table(");
   });
 });

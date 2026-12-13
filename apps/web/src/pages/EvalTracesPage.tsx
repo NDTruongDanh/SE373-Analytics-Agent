@@ -2,9 +2,7 @@ import {
   Button,
   Callout,
   Card,
-  CardHeader,
   CodeBlock,
-  MetricIndicatorInline,
   Steps,
   StepsItem,
   Table,
@@ -19,8 +17,15 @@ import {
   TabsTrigger,
   Tag,
 } from "@openuidev/react-ui";
-import { Code2, Eye, Layers, Terminal } from "lucide-react";
+import { Code2, Eye, Terminal, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   useOptionalWorkspace,
   type SessionTraceEntry,
@@ -45,6 +50,7 @@ function traceStatusTag(status: SessionTraceEntry["status"]): {
 export function EvalTracesPage() {
   const workspace = useOptionalWorkspace();
   const traces = workspace?.sessionTraces ?? [];
+  const clearSessionTraces = workspace?.clearSessionTraces;
   const [activeTab, setActiveTab] = useState<string>("session");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
@@ -76,66 +82,61 @@ export function EvalTracesPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
-        <div className="space-y-1.5">
-          <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
+    <div className="workspace-page">
+      <header className="workspace-page-header flex-col items-stretch gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h1 className="workspace-page-title">
             Trace &amp; Đánh giá
           </h1>
-          <p className="m-0 text-sm text-muted-foreground">
-            Theo dõi dấu vết thực thi trực tiếp từ luồng SSE trong phiên hiện tại, bảng dữ liệu đã
-            truy cập và truy vấn SQL đề xuất đã ẩn PII.
-          </p>
+          {traces.length > 0 && clearSessionTraces && (
+            <Button
+              variant="secondary"
+              size="small"
+              onClick={() => {
+                clearSessionTraces();
+                setSelectedRunId(null);
+              }}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              Xóa lịch sử trace
+            </Button>
+          )}
         </div>
+        <p className="m-0 max-w-[72ch] text-base text-muted-foreground">
+          Theo dõi dấu vết thực thi trực tiếp từ luồng SSE (được lưu cục bộ qua các lần tải lại
+          trang), bảng dữ liệu đã truy cập và truy vấn SQL đề xuất đã ẩn PII.
+        </p>
       </header>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card variant="card" width="full">
-          <MetricIndicatorInline value={String(summary.total)} subtext="Phiên chạy (Session Runs)" />
-        </Card>
-        <Card variant="card" width="full">
-          <MetricIndicatorInline
-            value={String(summary.completed)}
-            subtext="Hoàn tất (Completed)"
-          />
-        </Card>
-        <Card variant="card" width="full">
-          <MetricIndicatorInline
-            value={String(summary.waitingOrFailed)}
-            subtext="Chờ duyệt / Lỗi"
-          />
-        </Card>
-        <Card variant="card" width="full">
-          <MetricIndicatorInline
-            value={String(summary.uniqueTablesCount)}
-            subtext="Bảng đã truy cập"
-          />
-        </Card>
+      <div className="grid gap-3 @md:grid-cols-2 @3xl:grid-cols-4 @3xl:gap-4">
+        <div className="flex items-center gap-3 rounded-xl border border-info/30 bg-info-surface/40 px-4 py-3">
+          <span className="text-lg font-bold text-info tabular-nums">{summary.total}</span>
+          <span className="text-xs font-medium text-foreground/85">Phiên chạy</span>
+        </div>
+        <div className="flex items-center gap-3 rounded-xl border border-success/35 bg-success-surface/40 px-4 py-3">
+          <span className="text-lg font-bold text-success tabular-nums">{summary.completed}</span>
+          <span className="text-xs font-medium text-success">Hoàn tất</span>
+        </div>
+        <div className="flex items-center gap-3 rounded-xl border border-warning/40 bg-warning-surface/50 px-4 py-3">
+          <span className="text-lg font-bold text-warning tabular-nums">{summary.waitingOrFailed}</span>
+          <span className="text-xs font-medium text-warning">Chờ duyệt / Lỗi</span>
+        </div>
+        <div className="flex items-center gap-3 rounded-xl border border-primary/30 bg-accent/40 px-4 py-3">
+          <span className="text-lg font-bold text-primary tabular-nums">{summary.uniqueTablesCount}</span>
+          <span className="text-xs font-medium text-foreground/85">Bảng đã truy cập</span>
+        </div>
       </div>
 
-      <Callout
-        variant="info"
-        title="Lưu trữ Trace & Bộ benchmark ngoại tuyến"
-        description={
-          <span>
-            Trang này hiển thị các phiên chạy thực tế thu thập từ luồng SSE trên trình duyệt hiện
-            tại. Nhật ký trace dài hạn đã che PII được lưu phía máy chủ tại{" "}
-            <code>traces/*.jsonl</code> và chỉ số đánh giá chuẩn (Execution Accuracy EX, độ trễ, chi
-            phí) được chạy bằng <code>pnpm eval</code>.
-          </span>
-        }
-      />
-
-      <Card variant="card" width="full" className="space-y-4 text-xs">
+      <Card variant="card" width="full" className="workspace-card text-sm">
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="keyboard-focus">
-            <TabsTrigger value="session" text="Phiên hiện tại" />
+            <TabsTrigger value="session" text="Danh sách phiên" />
             <TabsTrigger value="detail" text="Chi tiết Trace" />
           </TabsList>
 
-          <TabsContent value="session" className="keyboard-focus pt-4">
+          <TabsContent value="session" className="keyboard-focus">
             {traces.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border py-12 text-center text-muted-foreground">
+              <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border px-4 py-8 text-center text-muted-foreground">
                 <Terminal className="size-5 text-primary" aria-hidden="true" />
                 <p className="m-0 text-sm font-medium text-foreground">
                   Chưa có trace nào trong phiên làm việc này
@@ -146,16 +147,20 @@ export function EvalTracesPage() {
                 </p>
               </div>
             ) : (
-              <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <div className="overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Run ID</TableHead>
+                      <TableHead className="w-36 whitespace-nowrap">Run ID</TableHead>
                       <TableHead>Câu hỏi</TableHead>
-                      <TableHead>Trạng thái</TableHead>
+                      <TableHead className="whitespace-nowrap">Trạng thái</TableHead>
                       <TableHead>Bảng sử dụng</TableHead>
-                      <TableHead align="right">Số bước</TableHead>
-                      <TableHead align="right">Chi tiết</TableHead>
+                      <TableHead align="right" className="whitespace-nowrap">
+                        Số bước
+                      </TableHead>
+                      <TableHead align="center" className="whitespace-nowrap">
+                        <div className="flex justify-center">Chi tiết</div>
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -163,13 +168,16 @@ export function EvalTracesPage() {
                       const badge = traceStatusTag(trace.status);
                       return (
                         <TableRow key={trace.runId}>
-                          <TableCell className="font-mono text-[11px] text-foreground">
+                          <TableCell
+                            title={trace.runId}
+                            className="max-w-36 truncate font-mono text-xs text-foreground"
+                          >
                             {trace.runId}
                           </TableCell>
                           <TableCell className="max-w-xs truncate font-medium text-foreground">
                             {trace.question}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="whitespace-nowrap">
                             <Tag variant={badge.variant} size="sm" text={badge.label} />
                           </TableCell>
                           <TableCell>
@@ -183,19 +191,21 @@ export function EvalTracesPage() {
                               )}
                             </div>
                           </TableCell>
-                          <TableCell align="right" className="tabular-nums">
+                          <TableCell align="right" className="whitespace-nowrap tabular-nums">
                             {trace.steps.length}
                           </TableCell>
-                          <TableCell align="right">
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="extra-small"
-                              iconLeft={<Eye className="size-3" aria-hidden="true" />}
-                              onClick={() => inspectTrace(trace.runId)}
-                            >
-                              Xem
-                            </Button>
+                          <TableCell align="center" className="whitespace-nowrap">
+                            <div className="flex justify-center">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="extra-small"
+                                iconLeft={<Eye className="size-3" aria-hidden="true" />}
+                                onClick={() => inspectTrace(trace.runId)}
+                              >
+                                Xem
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       );
@@ -206,52 +216,31 @@ export function EvalTracesPage() {
             )}
           </TabsContent>
 
-          <TabsContent value="detail" className="keyboard-focus space-y-4 pt-4">
+          <TabsContent value="detail" className="keyboard-focus space-y-4">
             {!selectedTrace ? (
               <p className="m-0 py-8 text-center text-muted-foreground">
                 Chưa có trace nào để hiển thị chi tiết.
               </p>
             ) : (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                  <CardHeader
-                    icon={<Layers className="size-4 text-primary" aria-hidden="true" />}
-                    title={
-                      <span className="text-sm font-semibold text-foreground">
-                        {selectedTrace.question}
-                      </span>
-                    }
-                    subtitle={
-                      <span className="font-mono text-[11px] text-muted-foreground">
-                        runId: {selectedTrace.runId}
-                        {selectedTrace.threadId ? ` · threadId: ${selectedTrace.threadId}` : ""} ·
-                        bắt đầu: {selectedTrace.startedAt}
-                      </span>
-                    }
-                  />
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Tag
-                      variant={traceStatusTag(selectedTrace.status).variant}
-                      size="sm"
-                      text={traceStatusTag(selectedTrace.status).label}
-                    />
-                  </div>
-                </div>
-
                 {traces.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-3">
                     <span className="text-muted-foreground">Chọn phiên chạy:</span>
-                    {traces.map((trace) => (
-                      <Button
-                        key={trace.runId}
-                        type="button"
-                        variant={trace.runId === selectedTrace.runId ? "primary" : "secondary"}
-                        size="extra-small"
-                        onClick={() => setSelectedRunId(trace.runId)}
+                    <Select value={selectedTrace.runId} onValueChange={setSelectedRunId}>
+                      <SelectTrigger
+                        aria-label="Chọn phiên chạy"
+                        className="min-h-11 w-full max-w-sm font-mono text-xs"
                       >
-                        {trace.runId}
-                      </Button>
-                    ))}
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {traces.map((trace) => (
+                          <SelectItem key={trace.runId} value={trace.runId} className="font-mono text-xs">
+                            {trace.runId}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 )}
 
@@ -263,12 +252,12 @@ export function EvalTracesPage() {
                   />
                 )}
 
-                <div className="flex flex-wrap gap-4">
+                <div className="flex flex-col gap-4">
                   <div className="space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                       Bảng đã truy cập
                     </span>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {selectedTrace.tablesUsed.length > 0 ? (
                         selectedTrace.tablesUsed.map((table) => (
                           <Tag key={table} variant="info" size="sm" text={table} />
@@ -280,10 +269,10 @@ export function EvalTracesPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Công cụ đã gọi (Tools)
+                    <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Công cụ đã gọi
                     </span>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {selectedTrace.toolsCalled.length > 0 ? (
                         selectedTrace.toolsCalled.map((tool) => (
                           <Tag key={tool} variant="neutral" size="sm" text={tool} />
@@ -296,7 +285,7 @@ export function EvalTracesPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     Dòng thời gian sự kiện SSE ({selectedTrace.steps.length})
                   </span>
                   {selectedTrace.steps.length > 0 ? (
@@ -315,8 +304,8 @@ export function EvalTracesPage() {
                 </div>
 
                 {selectedTrace.sql && (
-                  <div className="space-y-1.5">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <div className="space-y-2">
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                       <Code2 className="size-3.5 text-primary" aria-hidden="true" />
                       SQL ghi nhận
                     </span>

@@ -104,17 +104,17 @@ describe("streaming thought summaries and answer deltas", () => {
       }),
     );
 
-    const thoughtPanel = (await screen.findByTestId("thought-summary-panel")) as HTMLDetailsElement;
-    expect(thoughtPanel.open).toBe(false);
-    expect(within(thoughtPanel).getByText("Phân tích chỉ số doanh thu")).not.toBeVisible();
+    const thoughtPanel = await screen.findByTestId("thought-summary-panel");
+    const toggleBtn = within(thoughtPanel).getByRole("button");
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
 
-    fireEvent.click(thoughtPanel.querySelector("summary")!);
-    expect(thoughtPanel.open).toBe(true);
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
     expect(within(thoughtPanel).getByText("Phân tích chỉ số doanh thu")).toBeVisible();
-    fireEvent.click(thoughtPanel.querySelector("summary")!);
-    expect(thoughtPanel.open).toBe(false);
-    fireEvent.click(thoughtPanel.querySelector("summary")!);
-    expect(thoughtPanel.open).toBe(true);
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
 
     streamController.enqueue(
       encodeFrame({
@@ -148,7 +148,9 @@ describe("streaming thought summaries and answer deltas", () => {
 
     const streamingAnswer = await screen.findByTestId("streaming-answer");
     expect(streamingAnswer.textContent).toContain("Khu vực Nam đạt 5.200.");
-    expect(thoughtPanel.open).toBe(true);
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
 
     streamController.enqueue(
       encodeFrame({
@@ -162,10 +164,11 @@ describe("streaming thought summaries and answer deltas", () => {
     streamController.close();
 
     expect(await screen.findByText("Khu vực Nam đạt 5.200.")).toBeTruthy();
-    const persistedPanel = screen.getByTestId("thought-summary-panel") as HTMLDetailsElement;
-    expect(persistedPanel.open).toBe(false);
-    fireEvent.click(persistedPanel.querySelector("summary")!);
-    expect(persistedPanel.open).toBe(true);
+    const persistedPanel = screen.getByTestId("thought-summary-panel");
+    const persistedToggle = within(persistedPanel).getByRole("button");
+    expect(persistedToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(persistedToggle);
+    expect(persistedToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Phân tích chỉ số doanh thu")).toBeTruthy();
     expect(screen.getByText("Kiểm tra bảng orders")).toBeTruthy();
   });

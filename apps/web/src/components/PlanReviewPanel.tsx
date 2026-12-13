@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { cn } from "@/lib/utils";
+import { displayColumnLabel } from "@/lib/vietnameseLabels";
 import { StreamHttpError } from "@/stream";
 
 export interface PlanResumeSubmission {
@@ -150,7 +151,6 @@ function stepDisplayLabel(step: PlanStep): string {
 export function PlanReviewPanel({
   plan,
   runId,
-  threadId,
   checkpointId,
   asOf,
   busy = false,
@@ -411,20 +411,20 @@ export function PlanReviewPanel({
     <Card
       variant="card"
       width="full"
-      className="my-3 space-y-4 border-primary/30 text-xs"
+      className="@container flex min-w-0 flex-col gap-4 rounded-2xl border border-primary/30 bg-card/85 p-4 text-sm shadow-sm"
       data-testid="plan-review-panel"
-      aria-label="Kiểm duyệt kế hoạch phân tích nguyên nhân gốc rễ UC-05"
+      aria-label="Kiểm duyệt kế hoạch phân tích nguyên nhân gốc rễ"
     >
       <div className="space-y-3 border-b border-border pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <Tag
               variant="success"
               size="sm"
               icon={<GitBranch className="size-3" aria-hidden="true" />}
-              text="UC-05 · Duyệt kế hoạch HITL"
+              text="Duyệt kế hoạch phân tích"
             />
-            <Tag variant="neutral" size="sm" text={`${plan.metricName} (${plan.metricType})`} />
+            <Tag variant="neutral" size="sm" text={displayColumnLabel(plan.metricName)} />
             {plan.direction && (
               <Tag
                 variant={plan.direction === "decrease" ? "danger" : "success"}
@@ -434,16 +434,6 @@ export function PlanReviewPanel({
             )}
             {isModified && <Tag variant="warning" size="sm" text="Đã chỉnh sửa" />}
           </div>
-          {checkpointId && (
-            <span data-testid="plan-review-checkpoint">
-              <Tag
-                variant="info"
-                size="sm"
-                text={`Checkpoint: ${checkpointId}`}
-                styles={{ fontFamily: "var(--openui-font-code, monospace)" }}
-              />
-            </span>
-          )}
         </div>
 
         <CardHeader
@@ -452,40 +442,39 @@ export function PlanReviewPanel({
             <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1" data-testid="plan-review-asof">
                 <Clock className="size-3.5" aria-hidden="true" />
-                Snapshot (asOf): <strong>{asOf ?? "Theo dữ liệu tại thời điểm khởi chạy"}</strong>
+                Dữ liệu tính đến: <strong>{asOf ?? "Theo dữ liệu tại thời điểm khởi chạy"}</strong>
               </span>
-              {threadId && <span className="font-mono">Thread: {threadId}</span>}
             </div>
           }
         />
       </div>
 
       <div
-        className="grid gap-3 sm:grid-cols-3"
+        className="grid gap-3 @xl:grid-cols-3"
         data-testid="plan-review-baseline"
       >
-        <Card variant="sunk" width="full" className="space-y-1">
-          <span className="text-[11px] font-semibold text-muted-foreground">Kỳ cơ sở (V_base)</span>
+        <Card variant="sunk" width="full" className="flex min-w-0 flex-col gap-2">
+          <span className="text-xs font-semibold text-muted-foreground">Kỳ cơ sở</span>
           <MetricIndicatorInline
             value={formatMetricValue(plan.baselineVal, plan.metricName, plan.metricType)}
             subtext={`${plan.baselinePeriod.start} → ${plan.baselinePeriod.end}`}
           />
         </Card>
-        <Card variant="sunk" width="full" className="space-y-1">
-          <span className="text-[11px] font-semibold text-muted-foreground">Kỳ phân tích (V_curr)</span>
+        <Card variant="sunk" width="full" className="flex min-w-0 flex-col gap-2">
+          <span className="text-xs font-semibold text-muted-foreground">Kỳ phân tích</span>
           <MetricIndicatorInline
             value={formatMetricValue(plan.currentVal, plan.metricName, plan.metricType)}
             subtext={`${plan.currentPeriod.start} → ${plan.currentPeriod.end}`}
           />
         </Card>
-        <Card variant="sunk" width="full" className="space-y-1">
-          <span className="text-[11px] font-semibold text-muted-foreground">
-            Biến động xác nhận (Δ)
+        <Card variant="sunk" width="full" className="flex min-w-0 flex-col gap-2">
+          <span className="text-xs font-semibold text-muted-foreground">
+            Biến động xác nhận
           </span>
           <MetricIndicatorInline
             className={plan.absDelta < 0 ? "text-destructive" : "text-primary"}
             value={`${formatSignedDelta(plan.absDelta, plan.metricName, plan.metricType)} (${relativeChange === null ? "không xác định % tương đối" : formatSignedPct(relativeChange)})`}
-            subtext={`Tối đa ${plan.maxDepthLimit} tầng · ${plan.maxQueriesLimit} truy vấn · Ngưỡng ≥ ${plan.drilldownThreshold}%`}
+            subtext={`Tối đa ${plan.maxDepthLimit} cấp · Ngưỡng đóng góp ≥ ${plan.drilldownThreshold}%`}
           />
         </Card>
       </div>
@@ -547,12 +536,12 @@ export function PlanReviewPanel({
                   data-testid={`plan-step-row-${step.stepId}`}
                   data-step-status={step.status}
                   className={cn(
-                    "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 transition-colors",
-                    isSkipped ? "bg-muted/60 opacity-75" : "bg-card",
+                    "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 p-3 shadow-xs transition-all duration-200 motion-reduce:transition-none",
+                    isSkipped ? "bg-muted/50 opacity-75" : "bg-background/75 hover:border-border hover:bg-card hover:shadow-sm",
                   )}
                 >
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Tag
                         variant="neutral"
                         size="sm"
@@ -643,10 +632,10 @@ export function PlanReviewPanel({
       <Card variant="sunk" width="full" className="space-y-3">
         <form
           onSubmit={handleAddStepForm}
-          className="grid gap-2.5 sm:grid-cols-4 sm:items-end"
+          className="grid gap-4 @lg:grid-cols-2 @3xl:grid-cols-4 @lg:items-end"
           aria-label="Thêm chiều phân tích tùy chỉnh"
         >
-          <div className="space-y-1">
+          <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={axisSelectId} className="block font-semibold text-foreground">
               Trục phân rã
             </label>
@@ -658,14 +647,14 @@ export function PlanReviewPanel({
                 setNewAxis(event.target.value as PlanStepAxis);
                 setNewParentId("");
               }}
-              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base font-normal text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <option value="dimension">Chiều ngang (dimension)</option>
               <option value="formula" disabled={factorOptions.length === 0}>Chiều dọc (formula)</option>
             </select>
           </div>
 
-          <div className="space-y-1">
+          <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={dimInputId} className="block font-semibold text-foreground">
               Chiều / Nhân tử
             </label>
@@ -677,7 +666,7 @@ export function PlanReviewPanel({
                 setNewDimension(event.target.value);
                 setNewParentId("");
               }}
-              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs"
+              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {stepOptions.map((option) => (
                 <option key={option} value={option}>{DIMENSION_LABELS[option as keyof typeof DIMENSION_LABELS] ?? option}</option>
@@ -685,7 +674,7 @@ export function PlanReviewPanel({
             </select>
           </div>
 
-          {newAxis === "dimension" && <div className="space-y-1">
+          {newAxis === "dimension" && <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={valInputId} className="block font-semibold text-foreground">
               Giá trị phân khúc
             </label>
@@ -700,14 +689,14 @@ export function PlanReviewPanel({
             />
           </div>}
 
-          {possibleParents.length > 0 && <div className="space-y-1">
+          {possibleParents.length > 0 && <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={parentInputId} className="block font-semibold text-foreground">Nhánh cha</label>
             <select
               id={parentInputId}
               value={selectedParent?.stepId ?? ""}
               disabled={isDisabled}
               onChange={(event) => setNewParentId(event.target.value)}
-              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs"
+              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <option value="">Cấp gốc</option>
               {possibleParents.map((parent) => (
@@ -716,7 +705,7 @@ export function PlanReviewPanel({
             </select>
           </div>}
 
-          <div className="space-y-1">
+          <div className="flex min-w-0 flex-col gap-2">
             <Button
               type="submit"
               variant="secondary"

@@ -198,6 +198,72 @@ describe("ValidatedQueryExecutor prompt & safety integration", () => {
     },
   };
 
+  it("re-proposes a share-of-total query after a local CROSS JOIN denial", async () => {
+    const grouped = `WITH monthly AS (
+      SELECT DATE_TRUNC('month', o.purchase_date) AS month,
+        SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd ELSE -i.price_vnd END) AS revenue
+      FROM public.orders o JOIN public.order_items i ON i.order_id = o.order_id
+      WHERE o.purchase_date >= DATE '2025-01-01' AND o.purchase_date < DATE '2026-01-01'
+        AND o.status IN ('delivered', 'returned')
+      GROUP BY 1
+    )`;
+    const rejected = `${grouped}, total AS (SELECT SUM(revenue) AS grand_total FROM monthly) SELECT m.month, m.revenue / NULLIF(t.grand_total, 0) AS share_pct FROM monthly m CROSS JOIN total t`;
+    const corrected = `${grouped} SELECT month, 100.0 * revenue / NULLIF(SUM(revenue) OVER (), 0) AS share_pct FROM monthly ORDER BY month`;
+    const tablesUsed = ["orders", "order_items"];
+    const { model, prompts } = captureModel([
+      { sql: rejected, tablesUsed },
+      { sql: corrected, tablesUsed },
+    ]);
+    const executed: unknown[] = [];
+    const mcp: McpToolCaller = {
+      call: async (tool, args) => {
+        if (tool === "describe_table") {
+          return args["table"] === "orders"
+            ? {
+                table: "orders",
+                columns: [
+                  { name: "order_id", type: "bigint", nullable: false, sensitive: false, large: true },
+                  { name: "purchase_date", type: "date", nullable: false, sensitive: false, large: true },
+                  { name: "status", type: "text", nullable: false, sensitive: false, large: true },
+                ],
+              }
+            : {
+                table: "order_items",
+                columns: [
+                  { name: "order_id", type: "bigint", nullable: false, sensitive: false, large: true },
+                  { name: "price_vnd", type: "numeric", nullable: false, sensitive: false, large: true },
+                ],
+              };
+        }
+        executed.push(args["sql"]);
+        if (tool === "explain_query") return { estimatedCost: 10, estimatedRows: 2 };
+        if (tool === "run_query") {
+          return {
+            columns: ["month", "share_pct"],
+            rows: [{ month: "2025-01-01", share_pct: 75 }, { month: "2025-02-01", share_pct: 25 }],
+            rowCount: 2,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 5,
+          };
+        }
+        throw new Error(`unexpected tool: ${tool}`);
+      },
+    };
+
+    const result = await new ValidatedQueryExecutor({ model, mcp, maxAttempts: 3 }).run({
+      question: "Tính tỷ trọng doanh thu của từng tháng trong tổng doanh thu năm 2025",
+      candidateTables: tablesUsed,
+      principal: { runId: "r-share", userId: "u1" },
+    });
+
+    expect(result.status).toBe("ok");
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain("NULLIF(SUM(group_value) OVER (), 0)");
+    expect(prompts[1]).toContain("CROSS JOIN is not allowed");
+    expect(executed).toEqual([corrected, corrected]);
+  });
+
   it("passes described schema + PK/FK + semantic references on attempt 1 and repair attempt", async () => {
     const describedRequested: string[] = [];
     let explainCalls = 0;

@@ -51,34 +51,40 @@ describe("AlertsView (UC-10)", () => {
     expect(screen.getByText("metric:return_rate")).toBeTruthy();
     expect(screen.getByText("metric:review_score_avg")).toBeTruthy();
     expect(screen.getByText("z=+63.74, WoW=+340.5%")).toBeTruthy();
-    expect(
-      screen.getByText("regions.province = 'Đà Nẵng' AND categories.name_vi = 'Thực phẩm tươi sống'"),
-    ).toBeTruthy();
-    expect(screen.getByText("fp-critical-a1")).toBeTruthy();
     expect(screen.getByText("18.50%")).toBeTruthy();
     expect(screen.getByText("4.20%")).toBeTruthy();
 
-    // evidenceSql starts collapsed and expands on toggle click
+    // detail panel starts closed and opens when clicking a table row
+    expect(
+      screen.queryByText("regions.province = 'Đà Nẵng' AND categories.name_vi = 'Thực phẩm tươi sống'"),
+    ).toBeNull();
+    fireEvent.click(screen.getByText("metric:return_rate"));
+    expect(
+      screen.getByText("regions.province = 'Đà Nẵng' AND categories.name_vi = 'Thực phẩm tươi sống'"),
+    ).toBeTruthy();
+
+    // technical details (fingerprint + evidenceSql) start collapsed and expand on toggle click
+    expect(screen.queryByText("fp-critical-a1")).toBeNull();
     expect(screen.queryByText(SAMPLE_ALERTS[0]!.evidenceSql)).toBeNull();
-    const toggleButtons = screen.getAllByRole("button", { name: /Xem SQL dẫn chứng/ });
-    fireEvent.click(toggleButtons[0]!);
+    fireEvent.click(screen.getByRole("button", { name: /Xem chi tiết kỹ thuật/ }));
+    expect(screen.getByText("fp-critical-a1")).toBeTruthy();
     expect(screen.getByText(SAMPLE_ALERTS[0]!.evidenceSql)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Ẩn SQL dẫn chứng/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Ẩn chi tiết kỹ thuật/ }));
+    expect(screen.queryByText("fp-critical-a1")).toBeNull();
     expect(screen.queryByText(SAMPLE_ALERTS[0]!.evidenceSql)).toBeNull();
   });
 
   it("filters anomaly cards by severity, recipient, and metric/segment search", () => {
     render(<AlertsView alerts={SAMPLE_ALERTS} />);
 
-    fireEvent.change(screen.getByLabelText("Mức độ"), {
-      target: { value: "warning" },
-    });
+    const severity = screen.getByRole("combobox", { name: "Mức độ" });
+    fireEvent.keyDown(severity, { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("option", { name: "warning" }));
     expect(screen.queryByText("metric:return_rate")).toBeNull();
     expect(screen.getByText("metric:review_score_avg")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Mức độ"), {
-      target: { value: "all" },
-    });
+    fireEvent.keyDown(severity, { key: "Enter" });
+    fireEvent.click(screen.getByRole("option", { name: "Tất cả mức độ" }));
     fireEvent.change(screen.getByLabelText("Người nhận"), {
       target: { value: "ops_lead" },
     });
@@ -100,8 +106,9 @@ describe("AlertsView (UC-10)", () => {
     };
 
     const { container } = render(<AlertsView alerts={[xssAlert]} />);
-    expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Xem SQL dẫn chứng/ }));
+    fireEvent.click(screen.getByText("metric:return_rate"));
+    expect(screen.getAllByText("<img src=x onerror=alert(1)>").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: /Xem chi tiết kỹ thuật/ }));
     expect(screen.getByText("SELECT '<img src=x onerror=alert(2)>' AS payload")).toBeTruthy();
     expect(container.querySelector("img")).toBeNull();
   });
@@ -123,7 +130,7 @@ describe("AlertsView (UC-10)", () => {
       />,
     );
 
-    fireEvent.click(screen.getByLabelText(/Gửi ngay hàng đợi digest/));
+    fireEvent.click(screen.getByLabelText(/Gửi ngay cảnh báo đang chờ gom/));
     fireEvent.click(screen.getByRole("button", { name: "Chạy kiểm tra bất thường" }));
 
     await waitFor(() => {
@@ -132,8 +139,10 @@ describe("AlertsView (UC-10)", () => {
         flushDigest: true,
       });
     });
-    expect(await screen.findByRole("status")).toBeTruthy();
-    expect(screen.getByText("Bỏ qua trùng lặp 24h: 1")).toBeTruthy();
+    const dedupCard = screen.getByText("Khử trùng lặp 24h").parentElement!;
+    await waitFor(() => {
+      expect(dedupCard.textContent).toContain("1");
+    });
   });
 
   it("calls /api/alerts/run on manual trigger and handles API errors safely", async () => {

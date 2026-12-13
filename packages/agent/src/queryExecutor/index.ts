@@ -15,6 +15,7 @@ export {
   MAX_ATTEMPTS,
   TIMEOUT_RETRY_LIMIT,
 } from "../constants.js";
+export { callMcpTool } from "../mcpClient.js";
 export {
   localQuerySafetyGate,
   clampLimit,

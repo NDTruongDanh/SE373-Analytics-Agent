@@ -46,7 +46,7 @@ function PreviewRows({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+        <h3 className="m-0 flex items-center gap-2 text-xs font-semibold text-foreground">
           <Database className="size-3.5 text-primary" aria-hidden="true" />
           <span>
             Dữ liệu xem trước <small className="font-normal text-muted-foreground tabular-nums">({rows.length}/50 dòng)</small>
@@ -54,7 +54,7 @@ function PreviewRows({
         </h3>
       </div>
       {rows.length > 0 ? (
-        <div className="table-wrap overflow-hidden rounded-lg border border-border bg-card">
+        <div className="table-wrap">
           <Table>
             <TableHeader>
               <TableRow>
@@ -200,9 +200,9 @@ export function ResultDrawer({
   const effectiveTables = artifacts?.tablesUsed.length ? artifacts.tablesUsed : tables;
 
   return (
-    <section className="details mt-3 overflow-hidden rounded-xl border border-border bg-card">
+    <section className="details min-w-0 overflow-hidden rounded-xl border border-border bg-card">
       <button
-        className="details-toggle flex w-full items-center justify-between gap-2 bg-transparent px-3.5 py-2.5 text-left text-xs font-semibold text-foreground transition-colors hover:bg-muted/50"
+        className="details-toggle keyboard-focus flex min-h-11 w-full flex-wrap items-center justify-between gap-2 bg-transparent px-4 py-3 text-left text-xs font-semibold text-foreground transition-colors hover:bg-muted/50"
         type="button"
         onClick={() => setOpen(!open)}
         aria-expanded={open}
@@ -217,7 +217,7 @@ export function ResultDrawer({
           <Code2 className="size-3.5 text-primary" aria-hidden="true" />
           <span>SQL &amp; nguồn tham chiếu</span>
         </span>
-        <span className="flex items-center gap-1.5">
+        <span className="flex items-center gap-2">
           {effectiveTables.length > 0 && (
             <Tag size="sm" variant="neutral" text={`${effectiveTables.length} bảng`} />
           )}
@@ -230,14 +230,14 @@ export function ResultDrawer({
       {open && (
         <div
           id={id}
-          className="details-body space-y-4 border-t border-border p-3.5 text-xs text-muted-foreground"
+          className="details-body flex flex-col gap-6 border-t border-border p-4 text-xs text-muted-foreground"
         >
           {!answer ? (
             <>
               {typeof sqlData?.sql === "string" && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="m-0 text-xs font-semibold text-foreground">SQL đề xuất</h3>
+                    <h3 className="m-0 text-base font-semibold text-foreground">SQL đề xuất</h3>
                     {typeof metadata?.statementType === "string" && (
                       <Tag size="sm" variant="info" text={metadata.statementType} />
                     )}
@@ -267,13 +267,13 @@ export function ResultDrawer({
               {(typeof metadata?.statementType === "string" || effectiveTables.length > 0) && (
                 <div className="flex flex-wrap items-center gap-2">
                   {typeof metadata?.statementType === "string" && (
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-2">
                       <span>Loại truy vấn:</span>
                       <Tag size="sm" variant="info" text={metadata.statementType} />
                     </span>
                   )}
                   {effectiveTables.length > 0 && (
-                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex flex-wrap items-center gap-2">
                       <span>Bảng:</span>
                       {effectiveTables.map((table) => (
                         <Tag key={table} size="sm" variant="neutral" text={table} />
@@ -286,12 +286,12 @@ export function ResultDrawer({
               {artifacts && (
                 <>
                   <div className="space-y-2">
-                    <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <h3 className="m-0 flex items-center gap-2 text-xs font-semibold text-foreground">
                       <FileText className="size-3.5 text-primary" aria-hidden="true" />
                       <span>Nguồn tham chiếu</span>
                     </h3>
                     {artifacts.citations.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="flex flex-wrap gap-2">
                         {artifacts.citations.map((citation) => (
                           <Tag key={citation} size="sm" variant="success" text={citation} />
                         ))}
@@ -329,7 +329,7 @@ export function ResultDrawer({
             <>
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="m-0 text-xs font-semibold text-foreground">SQL</h3>
+                  <h3 className="m-0 text-base font-semibold text-foreground">SQL</h3>
                   {answer.tablesUsed.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1">
                       {answer.tablesUsed.map((table) => (
@@ -358,7 +358,7 @@ export function ResultDrawer({
                     className="attempt space-y-2 text-xs"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <strong className="text-foreground">Lần {attempt.attemptNo}</strong>
                         <Tag
                           size="sm"
@@ -379,7 +379,7 @@ export function ResultDrawer({
                         <summary className="cursor-pointer font-medium text-foreground">
                           So sánh với lần trước
                         </summary>
-                        <pre className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-[11px] text-foreground">
+                        <pre className="mt-2 overflow-x-auto wrap-anywhere whitespace-pre-wrap font-mono text-sm text-foreground">
                           {changes(answer.attempts[index - 1]!.sql!, attempt.sql)}
                         </pre>
                       </details>
@@ -389,12 +389,12 @@ export function ResultDrawer({
               </div>
 
               <div className="space-y-2">
-                <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <h3 className="m-0 flex items-center gap-2 text-xs font-semibold text-foreground">
                   <FileText className="size-3.5 text-primary" aria-hidden="true" />
                   <span>Nguồn tham chiếu</span>
                 </h3>
                 {answer.citations.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-2">
                     {answer.citations.map((citation, i) => (
                       <Tag key={`${citation}-${i}`} size="sm" variant="success" text={citation} />
                     ))}
@@ -410,7 +410,7 @@ export function ResultDrawer({
               />
 
               <div className="space-y-2">
-                <h3 className="m-0 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                <h3 className="m-0 flex items-center gap-2 text-xs font-semibold text-foreground">
                   <Gauge className="size-3.5 text-primary" aria-hidden="true" />
                   <span>Thống kê</span>
                 </h3>

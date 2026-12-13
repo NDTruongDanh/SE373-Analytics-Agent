@@ -7,6 +7,7 @@ export interface InspectorExecution {
   metricName: string;
   metricType: AnalysisPlan["metricType"];
   verifiedStepIds: string[];
+  causeEvidence: Array<{ stepId: string; label: string; sql: string }>;
 }
 
 export function formatMetricValue(
@@ -60,6 +61,66 @@ export function unexploredReasonLabel(reason: string): string {
     default:
       return reason;
   }
+}
+
+const RCA_SEGMENT_LABELS: Record<string, string> = {
+  formula: "Yếu tố cấu thành",
+  delivered_aov: "Giá trị đơn hàng trung bình",
+  aov: "Giá trị đơn hàng trung bình",
+  delivered_orders: "Số lượng đơn giao thành công",
+  orders: "Số lượng đơn hàng",
+  delivered_revenue: "Doanh thu từ đơn giao thành công",
+  return_deductions: "Khoản khấu trừ do hoàn trả",
+  returns: "Đơn hoàn trả",
+  return_rate: "Tỷ lệ hoàn trả",
+  cancellation_rate: "Tỷ lệ hủy đơn",
+  net_revenue: "Doanh thu thuần",
+  gmv: "Tổng giá trị giao dịch",
+  review_score_avg: "Điểm đánh giá trung bình",
+  region: "Khu vực",
+  region_group: "Khu vực",
+  channel: "Kênh bán",
+  channel_id: "Kênh bán",
+  category: "Ngành hàng",
+  payment_method: "Phương thức thanh toán",
+  province: "Tỉnh/Thành phố",
+};
+
+export function formatRcaSegmentLabel(segment: string): string {
+  const trimmed = segment.trim();
+  const mapped = RCA_SEGMENT_LABELS[trimmed.toLowerCase()];
+  if (mapped) return mapped;
+  if (/^[a-z0-9_]+$/i.test(trimmed)) {
+    return trimmed.replaceAll("_", " ");
+  }
+  return trimmed;
+}
+
+export function formatRcaPathLabel(
+  dimensionPath: readonly string[],
+  fallback?: string,
+  separator = " → ",
+): string {
+  const parts =
+    dimensionPath.length > 0 && dimensionPath[0]?.toLowerCase() === "formula"
+      ? dimensionPath.slice(1)
+      : dimensionPath;
+  if (parts.length > 0) {
+    return parts.map(formatRcaSegmentLabel).join(separator);
+  }
+  return fallback ? formatRcaSegmentLabel(fallback) : "";
+}
+
+export function formatRcaSummaryNatural(summaryVi: string): string {
+  const trimmed = summaryVi.trim();
+  if (!trimmed) return "";
+  let text = trimmed.replace(/^Tổ hợp\s*\[[^\]]+\]\s*:\s*/i, "");
+  text = text.replace(/\b(giảm|tăng)\s+-(\d)/gi, "$1 $2");
+  text = text.replace(/\(([\d.,]+%)\s+tổng biến động\)\.?$/i, "— chiếm $1 tổng biến động.");
+  if (text.length > 0) {
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  return text;
 }
 
 export function resolveRcaSteps(
@@ -122,9 +183,9 @@ export function detectPremiseContradiction(
   return false;
 }
 
-export function buildInspectorExecution(rootCause: ChatRootCauseState): InspectorExecution | undefined {
+export function hasFalseRcaPremise(rootCause: ChatRootCauseState): boolean {
   const { answer, plan } = rootCause;
-  if (
+  return Boolean(
     rootCause.falsePremise ||
     rootCause.status === "false_premise" ||
     plan?.isValidBaseline === false ||
@@ -133,13 +194,24 @@ export function buildInspectorExecution(rootCause: ChatRootCauseState): Inspecto
       plan?.direction,
       rootCause.absDelta ?? answer?.absDelta ?? plan?.absDelta,
     )
-  ) {
-    return undefined;
-  }
+  );
+}
 
+export function buildInspectorExecution(rootCause: ChatRootCauseState): InspectorExecution | undefined {
+  if (hasFalseRcaPremise(rootCause)) return undefined;
+  const { answer, plan } = rootCause;
   const steps = resolveRcaSteps(rootCause.steps, plan, answer);
   const unexploredBranches = answer?.unexploredBranches ?? plan?.unexploredBranches ?? [];
   if (steps.length === 0 && unexploredBranches.length === 0) return undefined;
+  const causeEvidence = (answer?.primaryCauses ?? []).flatMap((cause) => {
+    if (!cause.sql || steps.some((step) => step.stepId === cause.stepId && step.sql === cause.sql)) {
+      return [];
+    }
+    const label = cause.dimensionPath.length > 0
+      ? cause.dimensionPath.join(" → ")
+      : (cause.dimensionValue ?? cause.dimensionOrFactor);
+    return [{ stepId: cause.stepId, label, sql: cause.sql }];
+  });
 
   const verifiedStepIds = plan
     ? (plan.segmentAttributionStatus === "verified" ? steps.map((step) => step.stepId) : [])
@@ -149,6 +221,7 @@ export function buildInspectorExecution(rootCause: ChatRootCauseState): Inspecto
     steps,
     unexploredBranches,
     verifiedStepIds,
+    causeEvidence,
     metricName: rootCause.metricName ?? answer?.metricName ?? plan?.metricName ?? "net_revenue",
     metricType: answer?.metricType ?? plan?.metricType ?? "additive",
   };

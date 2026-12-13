@@ -910,6 +910,7 @@ export class ValidatedQueryExecutor {
     let forcedSql: string | null = input.initialSql ?? null;
     let lastTablesUsed: string[] = [];
     let timeoutSimplified = false;
+    let joinShapeRetried = false;
     let diagnosticBaseline: { tables: string; projection: string } | null = null;
     const compiler = new GovernedQueryCompiler();
     let isGoverned = false;
@@ -1277,13 +1278,22 @@ export class ValidatedQueryExecutor {
           });
           continue;
         }
-        if (isRepairable(gate.error.code) && attempt < effectiveMaxAttempts) {
+        const retryJoinShape = gate.groupedJoinRejected && !joinShapeRetried && !input.initialSql && !isGoverned;
+        if (attempt < effectiveMaxAttempts && (retryJoinShape || isRepairable(gate.error.code))) {
           repairFeedback = feedbackFor(lastError);
+          if (retryJoinShape) {
+            joinShapeRetried = true;
+            repairFeedback += ". Remove the unconditioned join. For a share of total, compute the denominator with SUM(group_value) OVER () over the grouped results.";
+          }
           this.span({
             node: "repair",
             type: "node_done",
             attempt,
-            payload: { code: lastError.code, nextAttempt: attempt + 1 },
+            payload: {
+              code: lastError.code,
+              ...(retryJoinShape ? { strategy: "join_shape" } : {}),
+              nextAttempt: attempt + 1,
+            },
           });
           continue;
         }

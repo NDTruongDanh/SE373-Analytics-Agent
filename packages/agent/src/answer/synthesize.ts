@@ -116,6 +116,31 @@ function formatCellValue(value: unknown, column?: string): string {
   return (JSON.stringify(value) ?? "—").slice(0, 100);
 }
 
+function formatPreviewNumber(value: number): string {
+  if (!Number.isFinite(value) || Number.isInteger(value)) {
+    return formatVietnameseNumber(value);
+  }
+  const factor = Math.abs(value) >= 0.01 ? 100 : 10000;
+  return formatVietnameseNumber(Math.round(value * factor) / factor);
+}
+
+function formatPreviewCellValue(value: unknown, column?: string): string {
+  if (typeof value === "number") {
+    return formatPreviewNumber(value);
+  }
+  if (
+    typeof value === "string" &&
+    !/^(?:.*_)?(?:id|code|sku|zip|postal|phone|year|nam|năm)$/i.test((column ?? "").trim()) &&
+    /^-?(?:0|[1-9]\d*)(?:\.\d+)$/.test(value.trim())
+  ) {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed)) {
+      return formatPreviewNumber(parsed);
+    }
+  }
+  return formatCellValue(value, column);
+}
+
 function previewCaveat(state: AgentState, shown: number): string {
   if (shown === 0) return "";
   const cap = cappedLimit(state.sql, state.rowCount);
@@ -153,16 +178,16 @@ function formatPreviewSummary(state: AgentState): string {
   const formattedRows = shown.map((row) => {
     const cols = activeColumns.slice(0, 5);
     if (cols.length >= 2 && typeof row[cols[0]!] === "string") {
-      const lead = formatCellValue(row[cols[0]!], cols[0]!);
+      const lead = formatPreviewCellValue(row[cols[0]!], cols[0]!);
       const rest = cols
         .slice(1)
-        .map((key) => `${labelMap[key] ?? displayColumnLabel(key)}: ${formatCellValue(row[key], key)}`)
-        .join(", ");
-      return `• ${lead} — ${rest}`;
+        .map((key) => `${labelMap[key] ?? displayColumnLabel(key)}: ${formatPreviewCellValue(row[key], key)}`)
+        .join(" · ");
+      return `- ${lead} — ${rest}`;
     }
-    return `• ${cols
-      .map((key) => `${labelMap[key] ?? displayColumnLabel(key)}: ${formatCellValue(row[key], key)}`)
-      .join(", ")}`;
+    return `- ${cols
+      .map((key) => `${labelMap[key] ?? displayColumnLabel(key)}: ${formatPreviewCellValue(row[key], key)}`)
+      .join(" · ")}`;
   });
   const cap = cappedLimit(state.sql, state.rowCount);
   const intro = cap !== null
@@ -170,9 +195,9 @@ function formatPreviewSummary(state: AgentState): string {
     : state.rowCount !== null && !state.resultTruncated
       ? `Tìm thấy ${state.rowCount} dòng kết quả:`
       : "Kết quả xem trước:";
-  return [intro, `${formattedRows.join("; ")}.`, previewCaveat(state, shown.length)]
+  return [intro, formattedRows.join("\n"), previewCaveat(state, shown.length)]
     .filter(Boolean)
-    .join(" ");
+    .join("\n\n");
 }
 
 export function synthesizeAnswer(state: AgentState): AgentUpdate {
@@ -200,7 +225,7 @@ export function synthesizeAnswer(state: AgentState): AgentUpdate {
   const report = readVerifiedInsights(state.vizSpec);
   if (report) {
     const combined = [...report.claims, ...report.caveats,
-      previewCaveat(state, state.resultPreview.length)].filter(Boolean).join(" ");
+      previewCaveat(state, state.resultPreview.length)].filter(Boolean).join("\n\n");
     return { answerText: redactPII(combined).redacted };
   }
 
@@ -367,7 +392,7 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
                             claimStreamAborted = true;
                             break;
                           }
-                          const piece = streamedText.length > 0 ? ` ${verified}` : verified;
+                          const piece = streamedText.length > 0 ? `\n\n${verified}` : verified;
                           emitAnswerChunks(rt.stream, "answer", piece);
                           streamedText += piece;
                         }
@@ -429,12 +454,12 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
               failedClaims = evaluation.failures;
               const keepVerified = canKeepPartialClaims(activeDraft.claims, evaluation);
               const checkedText = keepVerified
-                ? redactPII(evaluation.verified.map((claim) => claim.claim.trim()).join(" ")).redacted
+                ? redactPII(evaluation.verified.map((claim) => claim.claim.trim()).join("\n\n")).redacted
                 : null;
               update = {
                 ...update,
                 ...(checkedText !== null ? {
-                  answerText: [checkedText, previewCaveat(state, prepared.rows.length)].filter(Boolean).join(" "),
+                  answerText: [checkedText, previewCaveat(state, prepared.rows.length)].filter(Boolean).join("\n\n"),
                 } : {}),
                 budget: { llmCalls: budget.llmCalls - startCalls, tokensUsed: budget.tokensUsed - startTokens },
                 telemetry: {

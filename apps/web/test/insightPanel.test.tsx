@@ -242,12 +242,10 @@ describe("InsightPanel (verified claims, evidence badges & caveats)", () => {
     { region: "Bac", revenue: 2800 },
   ];
 
-  it("displays chartReason, verified claims, and highlights matching preview row/cell on evidence badge click", () => {
+  it("displays verified claims and highlights matching preview row/cell on evidence badge click", () => {
     render(<InsightPanel report={BAR_REPORT} resultPreview={preview} />);
 
-    expect(screen.getByTestId("insight-chart-reason").textContent).toContain(
-      "Three regions compared",
-    );
+    expect(screen.queryByText(BAR_REPORT.chartReason)).not.toBeInTheDocument();
     expect(screen.getByText("Miền Nam dẫn đầu với 5,200M VND.")).toBeInTheDocument();
     expect(screen.getByText("Miền Bắc đạt 2,800M VND.")).toBeInTheDocument();
 
@@ -305,7 +303,7 @@ describe("InsightPanel (verified claims, evidence badges & caveats)", () => {
     expect(within(caveatsBox).getByText(/1 nhận định đã bị loại/)).toBeInTheDocument();
     expect(within(caveatsBox).getByText(/Toàn bộ nhận định đã bị ẩn/)).toBeInTheDocument();
     expect(within(caveatsBox).getByText(/đã bị cắt bớt/i)).toBeInTheDocument();
-    expect(screen.getByText("Biểu đồ cột")).toBeInTheDocument();
+    expect(screen.queryByText("Biểu đồ cột")).not.toBeInTheDocument();
   });
 
   it("formats BIGINT numeric string cells with Vietnamese thousands separators in the preview table", () => {

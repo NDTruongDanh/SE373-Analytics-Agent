@@ -259,6 +259,44 @@ describe("nao-style OpenUI workspace shell", () => {
     expect(titles()).toEqual([...initialOrder].reverse());
   });
 
+  it("recalls sent prompts in the current thread and restores the draft at the end", async () => {
+    window.localStorage.setItem("se373:workspace:threads:v1", JSON.stringify([{
+      id: "thread-history",
+      title: "Lịch sử câu hỏi",
+      updatedAt: "2026-12-12T12:00:00.000Z",
+      messageCount: 3,
+      history: [
+        { role: "user", text: "Câu hỏi đầu" },
+        { role: "assistant", text: "Câu trả lời" },
+        { role: "user", text: "Câu hỏi mới\nCó hai dòng" },
+      ],
+    }]));
+    const user = userEvent.setup();
+    render(<App initialEntries={["/"]} />);
+
+    await user.click(screen.getByRole("button", { name: "Lịch sử câu hỏi" }));
+    const composer = screen.getByLabelText<HTMLTextAreaElement>("Câu hỏi");
+    await user.type(composer, "Bản nháp");
+    await user.keyboard("{ArrowUp}");
+    expect(composer).toHaveValue("Câu hỏi mới\nCó hai dòng");
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(composer).toHaveValue("Câu hỏi đầu");
+    await user.keyboard("{ArrowDown}");
+    expect(composer).toHaveValue("Câu hỏi mới\nCó hai dòng");
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(composer).toHaveValue("Bản nháp");
+
+    fireEvent.change(composer, { target: { value: "Dòng một\nDòng hai" } });
+    composer.setSelectionRange(composer.value.length, composer.value.length);
+    expect(fireEvent.keyDown(composer, { key: "ArrowUp" })).toBe(true);
+    expect(composer).toHaveValue("Dòng một\nDòng hai");
+
+    await user.click(screen.getByRole("button", { name: "Cuộc hội thoại mới" }));
+    const emptyComposer = screen.getByLabelText("Câu hỏi");
+    fireEvent.keyDown(emptyComposer, { key: "ArrowUp" });
+    expect(emptyComposer).toHaveValue("");
+  });
+
   it("persists chat threads in sidebar, resets on new chat, and restores saved threads", async () => {
     const user = userEvent.setup();
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
@@ -361,11 +399,13 @@ describe("nao-style OpenUI workspace shell", () => {
       ]),
     );
 
-    render(<App initialEntries={["/"]} />);
+    const app = render(<App initialEntries={["/"]} />);
 
     await user.type(screen.getByLabelText("Câu hỏi"), "Doanh thu theo khu vực?");
     await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
     expect(await screen.findByTestId("insight-panel")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Lưu biểu đồ" }));
+    expect(await screen.findByRole("button", { name: "Đã lưu biểu đồ" })).toHaveAttribute("aria-disabled", "true");
 
     expect(screen.queryByRole("button", { name: "Mở bảng chi tiết" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Chi tiết" }));
@@ -381,6 +421,7 @@ describe("nao-style OpenUI workspace shell", () => {
 
     await user.click(within(sidePanel).getByRole("tab", { name: "Biểu đồ" }));
     expect(within(sidePanel).getByTestId("insight-chart")).toBeInTheDocument();
+    expect(within(sidePanel).getByRole("button", { name: "Đã lưu biểu đồ" })).toHaveAttribute("aria-disabled", "true");
     expect(
       within(sidePanel).getByText("So sánh doanh thu theo khu vực bằng biểu đồ cột."),
     ).toBeInTheDocument();
@@ -396,6 +437,19 @@ describe("nao-style OpenUI workspace shell", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("workspace-side-panel")).not.toBeInTheDocument();
     });
+
+    await user.click(screen.getByRole("link", { name: "Biểu đồ đã lưu" }));
+    expect(screen.getByRole("heading", { name: "Biểu đồ đã lưu" })).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByText("Doanh thu theo khu vực?")).toBeInTheDocument();
+    app.unmount();
+
+    render(<App initialEntries={["/saved-charts"]} />);
+    await user.click(within(screen.getByRole("main")).getByText("Doanh thu theo khu vực?"));
+    expect(screen.getByTestId("insight-chart")).toHaveAttribute("data-chart-type", "bar");
+    expect(within(screen.getByRole("main")).getAllByText("Doanh thu theo khu vực?")).toHaveLength(1);
+    expect(within(screen.getByTestId("insight-chart")).getByText("Khu vực Nam dẫn đầu với 5,200M VND.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Xóa biểu đồ Doanh thu theo khu vực?" }));
+    expect(await screen.findByText(/Chưa có biểu đồ nào được lưu/)).toBeInTheDocument();
   });
 
   it("navigates Context Hub items and OpenUI tabs and triggers semantic reindex", async () => {
@@ -524,7 +578,8 @@ describe("nao-style OpenUI workspace shell", () => {
       checkpointId: "cp-hitl-1",
     });
 
-    await user.click(screen.getByRole("button", { name: "YOLO" }));
+    await user.click(screen.getByRole("combobox", { name: "Chế độ phê duyệt" }));
+    await user.click(screen.getByRole("option", { name: "YOLO" }));
     await user.type(screen.getByLabelText("Câu hỏi"), "Chạy ngay không cần hỏi");
     await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
     expect(await screen.findByText("Đã chạy tự động ở chế độ YOLO.")).toBeInTheDocument();
@@ -594,10 +649,157 @@ describe("nao-style OpenUI workspace shell", () => {
 
     await user.click(within(table).getByRole("button", { name: /Xem/ }));
 
-    expect(await screen.findByText(/runId: run-trace-99/)).toBeInTheDocument();
+    expect(await screen.findByText("Dòng thời gian sự kiện SSE (4)")).toBeInTheDocument();
     expect(screen.getByText("describe_table")).toBeInTheDocument();
     expect(screen.getByText("run_query")).toBeInTheDocument();
-    expect(screen.getByText("Dòng thời gian sự kiện SSE (4)")).toBeInTheDocument();
     expect(document.body.textContent).toContain(sqlText);
+  });
+
+  it("keeps SSE stream alive across route navigation and restores completed response when returning to /", async () => {
+    const user = userEvent.setup();
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    let aborted = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementationOnce(async (_url, init) => {
+      init?.signal?.addEventListener("abort", () => {
+        aborted = true;
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    });
+
+    render(<App initialEntries={["/"]} />);
+
+    await user.type(screen.getByLabelText("Câu hỏi"), "Doanh thu tháng này?");
+    await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
+
+    streamController.enqueue(
+      new TextEncoder().encode(
+        `event: intent_parsed\ndata: ${JSON.stringify({
+          event: "intent_parsed",
+          runId: "run-nav-1",
+          threadId: "chat:nav-1",
+          data: { phase: "starting" },
+        })}\n\n`,
+      ),
+    );
+
+    const nav = screen.getByRole("navigation", { name: "Điều hướng chính" });
+    await user.click(within(nav).getByRole("link", { name: /Cảnh báo/ }));
+    expect(screen.getByRole("heading", { name: "Cảnh báo bất thường" })).toBeInTheDocument();
+    expect(aborted).toBe(false);
+    expect(screen.getByRole("status", { name: "Đang phản hồi" })).toBeInTheDocument();
+
+    streamController.enqueue(
+      new TextEncoder().encode(
+        `event: completed\ndata: ${JSON.stringify({
+          event: "completed",
+          runId: "run-nav-1",
+          threadId: "chat:nav-1",
+          data: {
+            status: "ok",
+            answerText: "Doanh thu đạt 1,250M VND.",
+            tablesUsed: ["orders"],
+          },
+        })}\n\n`,
+      ),
+    );
+    streamController.close();
+
+    await waitFor(() =>
+      expect(screen.queryByRole("status", { name: "Đang phản hồi" })).not.toBeInTheDocument(),
+    );
+
+    await user.click(screen.getByRole("button", { name: /Analytics/ }));
+    const chatRegion = await screen.findByRole("region", { name: "Cuộc trò chuyện" });
+    expect(within(chatRegion).getByText("Doanh thu tháng này?")).toBeInTheDocument();
+    expect(within(chatRegion).getByText("Doanh thu đạt 1,250M VND.")).toBeInTheDocument();
+  });
+
+  it("keeps SSE stream alive when returning to / mid-stream and still allows stopping", async () => {
+    const user = userEvent.setup();
+    let streamController!: ReadableStreamDefaultController<Uint8Array>;
+    let aborted = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementationOnce(async (_url, init) => {
+      init?.signal?.addEventListener("abort", () => {
+        aborted = true;
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    });
+
+    render(<App initialEntries={["/"]} />);
+
+    await user.type(screen.getByLabelText("Câu hỏi"), "Phân tích đơn hàng?");
+    await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
+
+    streamController.enqueue(
+      new TextEncoder().encode(
+        `event: answer_delta\ndata: ${JSON.stringify({
+          event: "answer_delta",
+          runId: "run-nav-2",
+          threadId: "chat:nav-2",
+          data: { delta: "Đang tổng hợp dữ liệu..." },
+        })}\n\n`,
+      ),
+    );
+    expect(await screen.findByTestId("streaming-answer")).toHaveTextContent(
+      "Đang tổng hợp dữ liệu...",
+    );
+
+    const nav = screen.getByRole("navigation", { name: "Điều hướng chính" });
+    await user.click(within(nav).getByRole("link", { name: /Trace & Eval/ }));
+    expect(screen.getByRole("heading", { name: /Trace & Đánh giá/i })).toBeInTheDocument();
+    expect(aborted).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: /Analytics/ }));
+    expect(await screen.findByTestId("streaming-answer")).toHaveTextContent(
+      "Đang tổng hợp dữ liệu...",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Dừng phân tích" }));
+    expect(aborted).toBe(true);
+    expect(await screen.findByText("Bạn đã dừng phiên phân tích.")).toBeInTheDocument();
+  });
+
+  it("restores the active conversation after a full page reload (F5)", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      sseResponse([
+        {
+          event: "completed",
+          runId: "run-reload-1",
+          threadId: "chat:reload-1",
+          data: { status: "ok", answerText: "Có 350 đơn hàng hợp lệ." },
+        },
+      ]),
+    );
+
+    const firstRender = render(<App initialEntries={["/"]} />);
+    await user.type(screen.getByLabelText("Câu hỏi"), "Tổng số đơn hợp lệ?");
+    await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
+    expect(await screen.findByText("Có 350 đơn hàng hợp lệ.")).toBeInTheDocument();
+
+    firstRender.unmount();
+
+    const reloadedRender = render(<App initialEntries={["/"]} />);
+    const chatRegion = await screen.findByRole("region", { name: "Cuộc trò chuyện" });
+    expect(within(chatRegion).getByText("Tổng số đơn hợp lệ?")).toBeInTheDocument();
+    expect(within(chatRegion).getByText("Có 350 đơn hàng hợp lệ.")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cuộc hội thoại mới" }));
+    reloadedRender.unmount();
+
+    render(<App initialEntries={["/"]} />);
+    expect(
+      screen.getByRole("heading", { name: "Bạn muốn phân tích dữ liệu gì?" }),
+    ).toBeInTheDocument();
   });
 });

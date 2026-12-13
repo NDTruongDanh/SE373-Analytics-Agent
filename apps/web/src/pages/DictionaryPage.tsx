@@ -350,20 +350,20 @@ export function DictionaryPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
-        <div className="space-y-1.5">
-          <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
+    <div className="workspace-page">
+      <header className="workspace-page-header">
+        <div className="flex flex-col gap-2">
+          <h1 className="workspace-page-title">
             Từ điển dữ liệu &amp; Chỉ số
           </h1>
-          <p className="m-0 text-sm text-muted-foreground">
+          <p className="m-0 text-base text-muted-foreground">
             Khám phá bảng dữ liệu, định nghĩa chỉ số, quy tắc nối bảng, chính sách bảo vệ PII và đồng
             bộ chỉ mục vector ngữ nghĩa.
           </p>
         </div>
       </header>
 
-      <Card variant="card" width="full" className="space-y-4">
+      <Card variant="card" width="full" className="workspace-card gap-4">
         <CardHeader
           icon={<RefreshCw className="size-4 text-primary" aria-hidden="true" />}
           title={
@@ -415,7 +415,7 @@ export function DictionaryPage() {
               <Tag variant="neutral" size="sm" text={`Skipped: ${reindex.data.skipped}`} />
               <Tag variant="warning" size="sm" text={`Deleted: ${reindex.data.deleted}`} />
             </div>
-            <div className="grid gap-2.5 sm:grid-cols-4">
+            <div className="grid gap-3 @md:grid-cols-2 @3xl:grid-cols-4">
               <Card variant="sunk" width="full">
                 <MetricIndicatorInline value={String(reindex.data.added)} subtext="Chunks mới" />
               </Card>
@@ -436,9 +436,9 @@ export function DictionaryPage() {
         )}
       </Card>
 
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
-        <aside className="w-full shrink-0 lg:w-72" aria-label="Danh mục Context Hub">
-          <Card variant="card" width="full" className="space-y-3">
+      <div className="flex flex-col gap-6 @4xl:flex-row @4xl:items-start">
+        <aside className="w-full shrink-0 @4xl:w-72" aria-label="Danh mục Context Hub">
+          <Card variant="card" width="full" className="gap-3 p-4">
             <div className="relative">
               <label htmlFor="context-hub-search" className="sr-only">
                 Tìm kiếm bảng, chỉ số hoặc quy tắc
@@ -464,9 +464,9 @@ export function DictionaryPage() {
                       type="button"
                       onClick={() => toggleSection(section.id)}
                       aria-expanded={!isCollapsed}
-                      className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left font-semibold text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+                      className="flex w-full min-h-11 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left font-semibold text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
                     >
-                      <span className="inline-flex items-center gap-1.5">
+                      <span className="inline-flex items-center gap-2">
                         {isCollapsed ? (
                           <ChevronRight className="size-3.5" aria-hidden="true" />
                         ) : (
@@ -475,11 +475,11 @@ export function DictionaryPage() {
                         <Icon className="size-3.5 text-primary" aria-hidden="true" />
                         <span>{section.label}</span>
                       </span>
-                      <span className="tabular-nums text-[11px]">{sectionItems.length}</span>
+                      <span className="text-xs tabular-nums">{sectionItems.length}</span>
                     </button>
 
                     {!isCollapsed && sectionItems.length > 0 && (
-                      <ul className="m-0 list-none space-y-0.5 pl-3">
+                      <ul className="m-0 list-none space-y-1 pl-3">
                         {sectionItems.map((item) => {
                           const isSelected = activeItem.id === item.id;
                           return (
@@ -488,13 +488,13 @@ export function DictionaryPage() {
                                 type="button"
                                 onClick={() => setSelectedId(item.id)}
                                 className={cn(
-                                  "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors",
+                                  "flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left transition-colors",
                                   isSelected
                                     ? "bg-accent font-semibold text-accent-foreground"
                                     : "text-foreground hover:bg-muted/50",
                                 )}
                               >
-                                <span className="truncate font-mono text-[12px]">{item.name}</span>
+                                <span className="truncate font-mono text-xs">{item.name}</span>
                                 <Tag variant={item.badgeVariant} size="sm" text={item.badge} />
                               </button>
                             </li>
@@ -507,7 +507,7 @@ export function DictionaryPage() {
               })}
 
               {filteredItems.length === 0 && (
-                <div className="flex flex-col items-center gap-1.5 py-6 text-center text-muted-foreground">
+                <div className="flex flex-col items-center gap-2 py-6 text-center text-muted-foreground">
                   <Search className="size-4" aria-hidden="true" />
                   <span>Không tìm thấy mục nào khớp từ khóa.</span>
                 </div>
@@ -517,11 +517,11 @@ export function DictionaryPage() {
         </aside>
 
         <section className="min-w-0 flex-1" aria-label="Chi tiết mục ngữ nghĩa">
-          <Card variant="card" width="full" className="space-y-4 text-xs">
+          <Card variant="card" width="full" className="workspace-card gap-4 text-sm">
             <CardHeader
               title={
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-base font-semibold text-foreground">
+                  <span className="font-mono text-base font-semibold wrap-anywhere text-foreground">
                     {activeItem.name}
                   </span>
                   <Tag variant={activeItem.badgeVariant} size="sm" text={activeItem.badge} />
@@ -540,17 +540,17 @@ export function DictionaryPage() {
                 <TabsTrigger value="access" text="Quy tắc truy cập" />
               </TabsList>
 
-              <TabsContent value="description" className="space-y-4 pt-3">
+              <TabsContent value="description" className="space-y-4">
                 <p className="m-0 text-sm leading-relaxed text-foreground">
                   {activeItem.description}
                 </p>
 
                 {activeItem.aliases.length > 0 && (
-                  <div className="space-y-1.5">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <div className="space-y-2">
+                    <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                       Tên gọi &amp; từ đồng nghĩa (Aliases)
                     </span>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {activeItem.aliases.map((alias) => (
                         <Tag key={alias} variant="neutral" size="sm" text={alias} />
                       ))}
@@ -559,8 +559,8 @@ export function DictionaryPage() {
                 )}
 
                 {activeItem.sqlSnippet && (
-                  <div className="space-y-1.5">
-                    <span className="block text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <div className="space-y-2">
+                    <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                       Mẫu SQL chuẩn tham khảo
                     </span>
                     <CodeBlock language="sql" codeString={activeItem.sqlSnippet} />
@@ -568,8 +568,8 @@ export function DictionaryPage() {
                 )}
               </TabsContent>
 
-              <TabsContent value="schema" className="space-y-3 pt-3">
-                <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <TabsContent value="schema" className="space-y-3">
+                <div>
                   <Table>
                     <TableHeader>
                       <TableRow>
@@ -599,7 +599,7 @@ export function DictionaryPage() {
                 </div>
               </TabsContent>
 
-              <TabsContent value="access" className="space-y-3 pt-3">
+              <TabsContent value="access" className="space-y-3">
                 <Callout
                   variant="info"
                   title="Tóm tắt phạm vi truy cập"
@@ -614,7 +614,7 @@ export function DictionaryPage() {
                   />
                 )}
 
-                <ul className="m-0 list-disc space-y-1.5 pl-4 text-foreground">
+                <ul className="m-0 list-disc space-y-2 pl-4 text-foreground">
                   {activeItem.accessRules.map((rule) => (
                     <li key={rule} className="leading-relaxed">
                       {rule}

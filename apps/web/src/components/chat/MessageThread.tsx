@@ -14,7 +14,6 @@ import {
   ChevronDown,
   Copy,
   CornerDownRight,
-  PanelRightOpen,
   RotateCw,
   Send,
   ShieldCheck,
@@ -24,15 +23,24 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { InsightChart } from "@/charts";
-import type { ChatRootCauseState, ChatState, ChatVizState } from "@/chat";
+import {
+  describeSseEvent,
+  type ChatRootCauseState,
+  type ChatState,
+  type ChatVizState,
+  type ThoughtSection,
+} from "@/chat";
 import { InsightPanel } from "@/components/InsightPanel";
 import { PlanReviewPanel, type PlanResumeSubmission } from "@/components/PlanReviewPanel";
 import { RootCauseView } from "@/components/RootCauseView";
+import { ChatInsightResult } from "@/components/chat/ChatInsightResult";
+import { OpenInspectorButton } from "@/components/chat/OpenInspectorButton";
 import { SafeMarkdown } from "@/components/chat/SafeMarkdown";
 import { ThoughtSummaryPanel } from "@/components/chat/ThoughtSummaryPanel";
 import type { InspectorPayload, InspectorTab } from "@/contexts/WorkspaceContext";
-import { ResultDrawer } from "@/drawer";
-import type { ChatMessageItem } from "@/pages/ChatPage";
+import type { ChatMessageItem } from "@/hooks/useChatSession";
+import { cn } from "@/lib/utils";
+import { hasFalseRcaPremise } from "@/rcaPresentation";
 
 export interface TurnInspectorInput {
   turnId: string;
@@ -41,6 +49,7 @@ export interface TurnInspectorInput {
   answerDetail?: SQLAnswer | null;
   rootCause?: ChatRootCauseState | null;
   viz?: ChatVizState | null;
+  streaming?: boolean;
   resultPreview?: Record<string, unknown>[];
   runId?: string | null;
   threadId?: string | null;
@@ -105,6 +114,46 @@ function buildFollowUps(
   ];
 }
 
+function deriveFallbackThoughts(
+  events: SseProgressEvent[],
+  streaming: boolean,
+): ThoughtSection[] {
+  const seen = new Set<string>();
+  const list: ThoughtSection[] = [];
+  for (const event of events) {
+    if (event.event === "completed" || event.event === "failed" || event.event === "viz") {
+      continue;
+    }
+    const label = describeSseEvent(event).label;
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    list.push({
+      sectionId: `event-${event.event}-${list.length}`,
+      title: label,
+      index: list.length,
+      phase: "done",
+    });
+  }
+  if (streaming && list.length > 0) {
+    const last = list[list.length - 1]!;
+    list[list.length - 1] = { ...last, phase: "streaming" };
+  }
+  return list;
+}
+
+function hasDisplayableViz(
+  viz: ChatVizState | null | undefined,
+  preview: Record<string, unknown>[] | undefined,
+): viz is ChatVizState {
+  if (!viz) return false;
+  const rows = preview ?? viz.resultPreview ?? [];
+  return !(
+    viz.report.chartType === "none" &&
+    viz.report.insights.length === 0 &&
+    rows.length === 0
+  );
+}
+
 export function MessageThread({
   history,
   state,
@@ -127,6 +176,7 @@ export function MessageThread({
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [customClarification, setCustomClarification] = useState("");
+  const [previewRequest, setPreviewRequest] = useState<{ turnId: string; revision: number }>();
 
   const busy = state.phase === "streaming";
   const waiting = state.phase === "waiting";
@@ -227,13 +277,15 @@ export function MessageThread({
     onChooseClarification(trimmed);
   }
 
+  const liveThoughtSections =
+    state.thoughtSections.length > 0
+      ? state.thoughtSections
+      : deriveFallbackThoughts(state.events, busy && state.streamingAnswer.length === 0);
   const showLiveThought =
-    state.thoughtSections.length > 0 &&
-    (busy || state.phase === "waiting" || state.phase === "failed" || lastAssistantIndex < 0);
-  const isThinking =
-    busy &&
-    state.streamingAnswer.length === 0 &&
-    state.thoughtSections.some((section) => section.phase === "streaming");
+    (busy && state.streamingAnswer.length === 0) ||
+    (liveThoughtSections.length > 0 &&
+      (busy || state.phase === "waiting" || state.phase === "failed" || lastAssistantIndex < 0));
+  const isThinking = busy && state.streamingAnswer.length === 0;
 
   const activeInspectorPayload = useMemo(
     () =>
@@ -244,6 +296,7 @@ export function MessageThread({
         answerDetail: state.answerDetail,
         rootCause: state.rootCause,
         viz: state.viz,
+        streaming: true,
         resultPreview: state.viz?.resultPreview ?? state.answerDetail?.resultPreview,
         runId: state.runId,
         threadId: state.threadId,
@@ -264,30 +317,30 @@ export function MessageThread({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="nao-scrollbar flex-1 overflow-y-auto"
+        className="nao-scrollbar chat-gutter flex-1 overflow-y-auto"
         aria-live="polite"
       >
-        <div className="mx-auto w-full max-w-3xl space-y-6 px-4 pt-6 pb-8">
+        <div className="chat-thread mx-auto flex w-full max-w-chat flex-col pt-6 pb-8">
           {history.map((message, index) => {
             const key = message.id ?? `${message.role}-${index}`;
             const timeLabel = formatTime(message.createdAt);
 
             if (message.role === "user") {
               return (
-                <div key={key} className="group flex flex-col items-end gap-1">
+                <div key={key} data-message-role="user" className="group flex flex-col items-end gap-1">
                   <div
                     ref={openingMessageMotion?.messageId === key ? openingBubbleRef : undefined}
-                    className="max-w-[85%] rounded-2xl rounded-br-md bg-muted/80 px-4 py-2.5 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-foreground"
+                    className="max-w-[85%] rounded-2xl rounded-br-md bg-muted/80 px-4 py-3 text-base wrap-anywhere whitespace-pre-wrap text-foreground"
                   >
                     {message.text}
                   </div>
-                  <div className="flex items-center gap-1 text-[11px] text-muted-foreground opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                  <div className="flex items-center gap-1 text-xs text-muted-foreground transition-opacity pointer-fine:opacity-0 pointer-fine:focus-within:opacity-100 pointer-fine:group-hover:opacity-100">
                     {timeLabel && <span className="px-1 tabular-nums">{timeLabel}</span>}
                     <button
                       type="button"
                       onClick={() => handleCopy(key, message.text)}
                       aria-label="Sao chép câu hỏi"
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-muted hover:text-foreground"
+                      className="keyboard-focus inline-flex min-h-11 items-center gap-1 rounded-md px-2 py-1 hover:bg-muted hover:text-foreground"
                     >
                       {copiedKey === key ? (
                         <Check className="size-3 text-success" aria-hidden="true" />
@@ -300,7 +353,7 @@ export function MessageThread({
                       disabled={busy || waiting}
                       onClick={() => onResendPrompt(message.text)}
                       aria-label="Gửi lại câu hỏi"
-                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-muted hover:text-foreground disabled:opacity-40"
+                      className="keyboard-focus inline-flex min-h-11 items-center gap-1 rounded-md px-2 py-1 hover:bg-muted hover:text-foreground disabled:opacity-40"
                     >
                       <RotateCw className="size-3" aria-hidden="true" />
                       <span>Gửi lại</span>
@@ -346,21 +399,27 @@ export function MessageThread({
               runId: message.runId ?? (isLastAssistantMessage ? state.runId : null),
               threadId: message.threadId ?? (isLastAssistantMessage ? state.threadId : null),
             });
+            const turnVisibleViz = hasDisplayableViz(turnViz, turnPreview) ? turnViz : null;
+            const previewInContributionChart = Boolean(turnRootCause && !hasFalseRcaPremise(turnRootCause));
             const showPlainMarkdown =
               !turnRootCause ||
               (!turnRootCause.falsePremise &&
                 message.text !== turnRootCause.answer?.finalReportMarkdown);
-            const turnThoughts =
+            const rawTurnThoughts =
               message.thoughtSections && message.thoughtSections.length > 0
                 ? message.thoughtSections
                 : isLastAssistantMessage
                   ? state.thoughtSections
                   : [];
+            const turnThoughts =
+              rawTurnThoughts.length > 0
+                ? rawTurnThoughts
+                : deriveFallbackThoughts(turnEvents, false);
             const renderTurnThought =
               turnThoughts.length > 0 && !(isLastAssistantMessage && showLiveThought);
 
             return (
-              <article key={key} className="flex min-w-0 flex-col gap-3">
+              <article key={key} data-message-role="assistant" className="flex min-w-0 flex-col gap-3">
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span className="grid size-6 place-items-center rounded-lg bg-primary/10 text-primary">
                     <Sparkles className="size-3.5" aria-hidden="true" />
@@ -377,8 +436,16 @@ export function MessageThread({
                 )}
 
                 {showPlainMarkdown && (
-                  <div className="min-w-0 px-0.5">
-                    <SafeMarkdown content={message.text} />
+                  <div
+                    className={cn(
+                      "min-w-0 rounded-2xl border border-primary/20 border-l-[3px] border-l-primary bg-card/90 px-4 py-3 shadow-xs",
+                      isLastAssistantMessage && "animate-rise",
+                    )}
+                  >
+                    <SafeMarkdown
+                      content={message.text}
+                      className="text-base text-foreground"
+                    />
                   </div>
                 )}
 
@@ -400,6 +467,16 @@ export function MessageThread({
                       relativeChangePct={turnRootCause.relativeChangePct}
                       baselinePeriod={turnRootCause.baselinePeriod}
                       currentPeriod={turnRootCause.currentPeriod}
+                      resultPreview={previewInContributionChart ? turnPreview : undefined}
+                      previewRequest={previewRequest?.turnId === key ? previewRequest.revision : undefined}
+                      activeEvidence={activeEvidence}
+                      onClearEvidence={() => onSelectEvidence(null)}
+                      headerAction={onOpenInspector && (
+                        <OpenInspectorButton onClick={() => onOpenInspector(
+                          turnPayload,
+                          turnPayload.execution ? "execution" : turnPayload.viz ? "chart" : "sql",
+                        )} />
+                      )}
                       viz={
                         turnViz
                           ? {
@@ -411,80 +488,40 @@ export function MessageThread({
                           : null
                       }
                     />
-                    {turnViz && (
-                      <div className="space-y-2">
-                        {onOpenInspector && (
-                          <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/25 px-3 py-1.5">
-                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                              <BarChart3 className="size-3.5 text-primary" aria-hidden="true" />
-                              {turnViz.title}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onOpenInspector(turnPayload, "chart")}
-                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10"
-                            >
-                              <PanelRightOpen className="size-3.5" aria-hidden="true" />
-                              <span>Mở Inspector</span>
-                            </button>
-                          </div>
-                        )}
-                        <InsightPanel
-                          report={turnViz.report}
-                          resultPreview={turnPreview}
-                          truncated={turnViz.truncated}
-                          activeEvidence={activeEvidence}
-                          onSelectEvidence={onSelectEvidence}
-                        />
-                      </div>
+                    {turnVisibleViz && (
+                      <InsightPanel
+                        report={turnVisibleViz.report}
+                        resultPreview={turnPreview}
+                        truncated={turnVisibleViz.truncated}
+                        hidePreviewTable={previewInContributionChart}
+                        activeEvidence={activeEvidence}
+                        onSelectEvidence={(pointer) => {
+                          if (pointer && previewInContributionChart && (turnPreview?.length ?? 0) > 0) {
+                            setPreviewRequest((current) => ({ turnId: key, revision: (current?.revision ?? 0) + 1 }));
+                          }
+                          onSelectEvidence(pointer);
+                        }}
+                      />
                     )}
                   </div>
                 ) : (
-                  turnViz && (
-                    <div className="space-y-3 rounded-xl border border-border/80 bg-card/60 p-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                          <BarChart3 className="size-3.5 text-primary" aria-hidden="true" />
-                          <span>{turnViz.title}</span>
-                        </span>
-                        {onOpenInspector && (
-                          <button
-                            type="button"
-                            onClick={() => onOpenInspector(turnPayload, "chart")}
-                            className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:text-primary"
-                          >
-                            <PanelRightOpen className="size-3.5" aria-hidden="true" />
-                            <span>Mở Inspector</span>
-                          </button>
-                        )}
-                      </div>
-                      <InsightChart
-                        title={turnViz.title}
-                        report={turnViz.report}
-                        lang={turnViz.openuiLang}
-                        streaming={false}
-                      />
-                      <InsightPanel
-                        report={turnViz.report}
-                        resultPreview={turnPreview}
-                        truncated={turnViz.truncated}
-                        hidePreviewTable={
-                          turnViz.report.chartType === "table" &&
-                          turnViz.report.insights.length === 0
-                        }
-                        activeEvidence={activeEvidence}
-                        onSelectEvidence={onSelectEvidence}
-                      />
-                    </div>
+                  turnVisibleViz && (
+                    <ChatInsightResult
+                      viz={turnVisibleViz}
+                      resultPreview={turnPreview}
+                      activeEvidence={activeEvidence}
+                      onSelectEvidence={onSelectEvidence}
+                      onOpenInspector={onOpenInspector ? () => onOpenInspector(turnPayload, "chart") : undefined}
+                    />
                   )
                 )}
 
-                <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <button
                     type="button"
                     onClick={() => handleCopy(key, message.text)}
                     aria-label="Sao chép câu trả lời"
-                    className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    className="keyboard-focus inline-flex min-h-11 items-center gap-2 rounded-lg px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                   >
                     {copiedKey === key ? (
                       <>
@@ -505,7 +542,7 @@ export function MessageThread({
 
           {showLiveThought && (
             <ThoughtSummaryPanel
-              sections={state.thoughtSections}
+              sections={liveThoughtSections}
               thinking={isThinking}
             />
           )}
@@ -522,22 +559,25 @@ export function MessageThread({
                 <strong className="font-semibold text-foreground">Trợ lý phân tích</strong>
               </div>
               {state.streamingAnswer.length > 0 && (
-                <div className="min-w-0 px-0.5">
-                  <SafeMarkdown content={state.streamingAnswer} />
+                <div className="min-w-0 rounded-2xl border border-primary/25 border-l-[3px] border-l-primary bg-card/90 px-4 py-3 shadow-xs">
+                  <SafeMarkdown
+                    content={state.streamingAnswer}
+                    className="text-base text-foreground"
+                  />
                   {state.vizPhase === "idle" && (
                     <span
                       aria-hidden="true"
-                      className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse rounded-xs bg-primary/75"
+                      className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse rounded-xs bg-primary/75"
                     />
                   )}
                 </div>
               )}
               {(state.vizPhase === "creating" || state.vizPhase === "cancelling") && (
                 <div
-                  className="mt-1 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-card/80 px-4 py-3 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-card/80 px-4 py-3 text-xs"
                   data-testid="viz-creating-panel"
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
                     <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                       <BarChart3 className="size-4 animate-pulse" aria-hidden="true" />
                     </span>
@@ -547,7 +587,7 @@ export function MessageThread({
                           ? "Đang dừng tạo biểu đồ để hiển thị bảng dữ liệu..."
                           : "Đang tạo biểu đồ trực quan..."}
                       </p>
-                      <p className="m-0 text-[11px] text-muted-foreground">
+                      <p className="m-0 text-xs text-muted-foreground">
                         Bước dựng biểu đồ không giới hạn thời gian; bạn có thể dừng bất cứ lúc nào để xem bảng dữ liệu thô.
                       </p>
                     </div>
@@ -570,7 +610,7 @@ export function MessageThread({
             </article>
           )}
 
-          {busy && state.viz && (
+          {busy && hasDisplayableViz(state.viz, state.answerDetail?.resultPreview) && (
             <div
               className="flex min-w-0 flex-col gap-3 rounded-xl border border-primary/25 bg-card/70 p-3"
               data-testid="streaming-viz-turn"
@@ -584,14 +624,7 @@ export function MessageThread({
                   <Tag size="sm" variant="info" text="Đang dựng biểu đồ" />
                 </div>
                 {onOpenInspector && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenInspector(activeInspectorPayload, "chart")}
-                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:border-primary/40 hover:text-primary"
-                  >
-                    <PanelRightOpen className="size-3.5" aria-hidden="true" />
-                    <span>Mở Inspector</span>
-                  </button>
+                  <OpenInspectorButton onClick={() => onOpenInspector(activeInspectorPayload, "chart")} />
                 )}
               </div>
               <InsightChart
@@ -611,7 +644,7 @@ export function MessageThread({
           )}
 
           {state.clarification && (waiting || state.phase === "failed" || busy) && (
-            <Card variant="card" width="full" className="space-y-3 border border-primary/30 p-4">
+            <Card variant="card" width="full" className="gap-3 border border-primary/30 p-4">
               <Callout
                 variant="info"
                 title="Cần làm rõ trước khi truy vấn"
@@ -642,7 +675,7 @@ export function MessageThread({
                   onChange={(event) => setCustomClarification(event.target.value)}
                   placeholder="Hoặc nhập nội dung làm rõ khác..."
                   aria-label="Phản hồi làm rõ tùy chỉnh"
-                  className="min-w-[200px] flex-1"
+                  className="min-w-0 flex-[1_1_12rem]"
                 />
                 <Button
                   type="submit"
@@ -675,7 +708,7 @@ export function MessageThread({
             <Card
               variant="card"
               width="full"
-              className="space-y-3 border border-primary/30 p-4 text-xs"
+              className="gap-3 border border-primary/30 p-4 text-xs"
               data-testid="operation-approval-panel"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -698,7 +731,7 @@ export function MessageThread({
               />
 
               {state.operationApproval.sql && (
-                <pre className="m-0 overflow-x-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-[11px] text-foreground">
+                <pre className="m-0 overflow-x-auto rounded-lg border border-border bg-muted/50 p-3 font-mono text-xs text-foreground">
                   <code>{state.operationApproval.sql}</code>
                 </pre>
               )}
@@ -767,16 +800,8 @@ export function MessageThread({
             />
           )}
 
-          {state.events.length > 0 && state.phase !== "idle" && (
-            <ResultDrawer
-              events={state.events}
-              answer={state.answerDetail ?? undefined}
-              highlightedEvidence={activeEvidence}
-            />
-          )}
-
           {state.phase === "completed" && !busy && history.length > 0 && (
-            <div className="pt-2">
+            <div>
               <FollowUpBlock className="stagger-children">
                 {followUps.map((prompt) => (
                   <FollowUpItem
@@ -798,7 +823,7 @@ export function MessageThread({
           type="button"
           onClick={scrollToBottom}
           aria-label="Cuộn xuống cuối cuộc trò chuyện"
-          className="keyboard-focus absolute bottom-4 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground shadow-md motion-safe:transition-transform motion-safe:hover:scale-105"
+          className="keyboard-focus absolute bottom-4 left-1/2 z-20 inline-flex min-h-11 -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-card px-3 py-2 text-xs font-medium text-foreground shadow-md motion-safe:transition-transform motion-safe:hover:scale-105"
         >
           <ChevronDown className="size-3.5" aria-hidden="true" />
           <span>Xuống cuối</span>

@@ -35,11 +35,30 @@ export function RcaExecutionView({
   execution: InspectorExecution;
   sqlWithheld?: boolean;
 }) {
-  const { steps, unexploredBranches, metricType, metricName, verifiedStepIds } = execution;
+  const { steps, unexploredBranches, metricType, metricName, verifiedStepIds, causeEvidence } = execution;
   const [openSqlSteps, setOpenSqlSteps] = useState<string[]>([]);
 
   return (
-    <div className="min-w-0 space-y-4 break-words">
+    <div className="flex min-w-0 flex-col gap-4 text-sm wrap-anywhere">
+      {!sqlWithheld && causeEvidence.length > 0 && (
+        <section className="flex flex-col gap-2">
+          <h3 className="font-semibold text-foreground">Bằng chứng theo nguyên nhân</h3>
+          <ul className="flex list-none flex-col gap-2">
+            {causeEvidence.map(({ stepId, label, sql }) => (
+              <li key={stepId} className="min-w-0 rounded-xl border border-border bg-card p-3">
+                <details>
+                  <summary className="keyboard-focus cursor-pointer rounded-sm font-medium text-foreground">
+                    Xem bằng chứng ({label})
+                  </summary>
+                  <div className="mt-2">
+                    <CodeBlock language="sql" codeString={sql} />
+                  </div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {steps.length > 0 && (
         <div className="space-y-2" data-testid="rca-steps-tree">
           <h3 className="font-semibold text-foreground">
@@ -64,7 +83,7 @@ export function RcaExecutionView({
                   className="space-y-2 rounded-xl border border-border bg-card p-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span data-testid={`rca-step-status-${step.stepId}`}>
                         <Tag variant={badge.variant} size="sm" text={badge.label} />
                       </span>
@@ -91,7 +110,7 @@ export function RcaExecutionView({
                       variant="danger"
                       role="status"
                       title={
-                        <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-2">
                           <ShieldAlert className="size-3.5" aria-hidden="true" />
                           Bước thực thi thất bại
                         </span>
@@ -107,7 +126,7 @@ export function RcaExecutionView({
                   )}
 
                   {step.sql && !sqlWithheld && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                       <Button
                         type="button"
                         variant="secondary"
@@ -151,7 +170,7 @@ export function RcaExecutionView({
         <Card
           variant="sunk"
           width="full"
-          className="space-y-1.5"
+          className="space-y-2"
           data-testid="rca-unexplored-branches"
         >
           <h3 className="font-semibold text-foreground">

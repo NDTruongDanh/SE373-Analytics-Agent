@@ -1,6 +1,7 @@
 import {
   readRcaRelativeChange,
   type AnalysisPlan,
+  type EvidencePointer,
   type InsightReport,
   type PlanStep,
   type RootCauseAnswer,
@@ -19,17 +20,19 @@ import {
 import {
   AlertOctagon,
   BarChart3,
-  ChevronDown,
-  ChevronRight,
   Code2,
   GitBranch,
 } from "lucide-react";
-import { useMemo, useState } from "react";
-import { InsightChart, isTrustedOpenuiLang } from "@/charts";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { InsightChart, buildChartView, isTrustedOpenuiLang } from "@/charts";
+import { SaveChartButton } from "@/components/SaveChartButton";
+import { InsightPreviewTable } from "@/components/InsightPanel";
 import { cn } from "@/lib/utils";
 import {
   detectPremiseContradiction,
   formatMetricValue,
+  formatRcaPathLabel,
+  formatRcaSummaryNatural,
   formatSignedDelta,
   formatSignedPct,
   resolveRcaSteps,
@@ -62,6 +65,11 @@ export interface RootCauseViewProps {
   relativeChangePct?: number | null;
   baselinePeriod?: TimePeriod;
   currentPeriod?: TimePeriod;
+  resultPreview?: Record<string, unknown>[];
+  previewRequest?: number;
+  activeEvidence?: EvidencePointer | null;
+  onClearEvidence?: () => void;
+  headerAction?: ReactNode;
   viz?: {
     title?: string;
     report: InsightReport;
@@ -77,10 +85,22 @@ interface ChartableEntry {
   contributionPct: number;
 }
 
+type ContributionChartMode = "bar" | "horizontal" | "donut" | "table";
+type RcaChartMode = ContributionChartMode | "harness" | "line";
+
+const RCA_CHART_MODES: Record<RcaChartMode, { label: string }> = {
+  harness: { label: "Biểu đồ phân tích" },
+  bar: { label: "Biểu đồ cột" },
+  horizontal: { label: "Thanh ngang" },
+  donut: { label: "Vành khuyên" },
+  line: { label: "Đường so sánh hai kỳ" },
+  table: { label: "Bảng số liệu" },
+};
+
 function buildGeneratedOpenuiChart(
   title: string,
   items: ChartableEntry[],
-  mode: "bar" | "table",
+  mode: ContributionChartMode,
 ): { report: InsightReport; lang: string } | null {
   if (items.length === 0) return null;
   const bounded = items.slice(0, 10);
@@ -88,6 +108,28 @@ function buildGeneratedOpenuiChart(
   const deltas = bounded.map((item) => Number(item.delta.toFixed(2)));
   const contributions = bounded.map((item) => Number(item.contributionPct.toFixed(2)));
   const safeTitle = title.slice(0, 200) || "Phân rã nguyên nhân gốc rễ";
+  const titleLine = `title = TextContent(${JSON.stringify(safeTitle)}, "large-heavy")`;
+
+  if (mode === "donut") {
+    const values = bounded.map(({ delta }) => Math.abs(delta));
+    return {
+      report: {
+        chartType: "pie",
+        chartSpec: { chart: "PieChart", labels, values, variant: "donut" },
+        chartReason: "Tỷ trọng theo độ lớn biến động của các nguyên nhân hiển thị.",
+        insights: [],
+        caveats: [],
+      },
+      lang: [
+        "root = Card([title, chart, scope])",
+        titleLine,
+        'chart = PieChart(labels, values, "donut")',
+        `labels = ${JSON.stringify(labels)}`,
+        `values = ${JSON.stringify(values)}`,
+        'scope = TextContent("Tỷ trọng tính trên các nguyên nhân hiển thị.", "default")',
+      ].join("\n"),
+    };
+  }
 
   if (mode === "table") {
     const report: InsightReport = {
@@ -106,7 +148,7 @@ function buildGeneratedOpenuiChart(
     };
     const lang = [
       "root = Card([title, chart])",
-      `title = TextContent(${JSON.stringify(safeTitle)}, "large-heavy")`,
+      titleLine,
       "chart = Table([c1, c2, c3])",
       `c1 = Col("Nhánh / Nhân tử", ${JSON.stringify(labels)}, "string")`,
       `c2 = Col("Biến động (Δ)", ${JSON.stringify(deltas)}, "number")`,
@@ -129,12 +171,38 @@ function buildGeneratedOpenuiChart(
   };
   const lang = [
     "root = Card([title, chart])",
-    `title = TextContent(${JSON.stringify(safeTitle)}, "large-heavy")`,
-    'chart = BarChart(labels, [s1], "grouped")',
+    titleLine,
+    `chart = ${mode === "horizontal" ? "HorizontalBarChart" : "BarChart"}(labels, [s1], "grouped")`,
     `labels = ${JSON.stringify(labels)}`,
     `s1 = Series("Đóng góp (%)", ${JSON.stringify(contributions)})`,
   ].join("\n");
   return { report, lang };
+}
+
+function buildPeriodChart(title: string, baseline: number, current: number) {
+  const labels = ["Kỳ mốc", "Kỳ phân tích"];
+  const values = [baseline, current];
+  const report: InsightReport = {
+    chartType: "line",
+    chartSpec: {
+      chart: "LineChart",
+      labels,
+      series: [{ category: "Giá trị chỉ số", values }],
+      variant: "linear",
+    },
+    chartReason: "So sánh giá trị tổng hợp giữa kỳ mốc và kỳ phân tích.",
+    insights: [],
+    caveats: [],
+  };
+  const lang = [
+    "root = Card([title, chart, scope])",
+    `title = TextContent(${JSON.stringify(title.slice(0, 200))}, "large-heavy")`,
+    'chart = LineChart(labels, [s1], "linear")',
+    `labels = ${JSON.stringify(labels)}`,
+    `s1 = Series("Giá trị chỉ số", ${JSON.stringify(values)})`,
+    'scope = TextContent("Mỗi điểm là một giá trị tổng hợp của cả kỳ.", "default")',
+  ].join("\n");
+  return { title, report, lang, streaming: false };
 }
 
 export function RootCauseView({
@@ -154,6 +222,11 @@ export function RootCauseView({
   relativeChangePct: relativeChangeProp,
   baselinePeriod: baselinePeriodProp,
   currentPeriod: currentPeriodProp,
+  resultPreview,
+  previewRequest,
+  activeEvidence,
+  onClearEvidence,
+  headerAction,
   viz,
   decompositionFactors,
 }: RootCauseViewProps) {
@@ -193,10 +266,11 @@ export function RootCauseView({
         ? answer.primaryCauses.filter((cause) => cause.axis === "dimension")
         : answer.primaryCauses;
       return causes.map((cause) => ({
-        label:
-          cause.dimensionPath.length > 0
-            ? cause.dimensionPath.join(" > ")
-            : (cause.dimensionValue ?? cause.dimensionOrFactor),
+        label: formatRcaPathLabel(
+          cause.dimensionPath,
+          cause.dimensionValue ?? cause.dimensionOrFactor,
+          " > ",
+        ),
         delta: cause.delta,
         contributionPct: cause.contributionPct,
       }));
@@ -208,10 +282,11 @@ export function RootCauseView({
       : doneSteps;
     if (chartSteps.length > 0) {
       return chartSteps.map((step) => ({
-        label:
-          step.dimensionPath.length > 0
-            ? step.dimensionPath.join(" > ")
-            : (step.dimensionValue ?? step.dimensionOrFactor),
+        label: formatRcaPathLabel(
+          step.dimensionPath,
+          step.dimensionValue ?? step.dimensionOrFactor,
+          " > ",
+        ),
         delta: step.delta,
         contributionPct: step.contributionPct,
       }));
@@ -230,13 +305,29 @@ export function RootCauseView({
     viz && viz.openuiLang && isTrustedOpenuiLang(viz.openuiLang) && viz.report.chartType !== "none",
   );
 
-  const [chartMode, setChartMode] = useState<"harness" | "bar" | "table">(
-    hasTrustedExternalViz ? "harness" : "bar",
+  const [chartMode, setChartMode] = useState<RcaChartMode | null>(null);
+  useEffect(() => {
+    if (previewRequest !== undefined) setChartMode("table");
+  }, [previewRequest]);
+  const hasPeriodValues = effectiveBaselineVal !== undefined && Number.isFinite(effectiveBaselineVal) &&
+    effectiveCurrentVal !== undefined && Number.isFinite(effectiveCurrentVal);
+  const hasDonutData = Boolean(
+    answer?.mathVerified && !mixedCauseAxes && chartItems.length >= 2 && chartItems.length <= 6 &&
+    chartItems.every(({ delta }) => delta !== 0 && Math.sign(delta) === Math.sign(chartItems[0]!.delta)),
   );
-  const [openSqlDrawers, setOpenSqlDrawers] = useState<Record<string, boolean>>({});
+  const availableModes: RcaChartMode[] = [];
+  if (hasTrustedExternalViz) availableModes.push("harness");
+  if (chartItems.length > 0) availableModes.push("bar", "horizontal");
+  if (hasDonutData) availableModes.push("donut");
+  if (hasPeriodValues) availableModes.push("line");
+  const previewRows = resultPreview ?? [];
+  if (chartItems.length > 0 || previewRows.length > 0) availableModes.push("table");
+  const selectedMode = chartMode !== null && availableModes.includes(chartMode) ? chartMode : availableModes[0];
+  const showPreview = selectedMode === "table" && previewRows.length > 0;
+  const [baselineSqlOpen, setBaselineSqlOpen] = useState(false);
 
   const activeChart = useMemo(() => {
-    if (chartMode === "harness" && hasTrustedExternalViz && viz) {
+    if (selectedMode === "harness" && viz) {
       return {
         title: viz.title ?? effectiveQuestion ?? "Biểu đồ phân rã nguyên nhân",
         report: viz.report,
@@ -244,40 +335,47 @@ export function RootCauseView({
         streaming: viz.streaming ?? false,
       };
     }
-    const mode = chartMode === "table" ? "table" : "bar";
-    const generated = buildGeneratedOpenuiChart(
-      effectiveQuestion ?? `Phân rã biến động ${effectiveMetric}`,
-      chartItems,
-      mode,
-    );
+    if (!selectedMode || selectedMode === "harness") return null;
+    if (selectedMode === "line") {
+      return hasPeriodValues
+        ? buildPeriodChart(`So sánh hai kỳ · ${effectiveQuestion ?? effectiveMetric}`, effectiveBaselineVal, effectiveCurrentVal)
+        : null;
+    }
+    const question = effectiveQuestion ?? `Phân rã biến động ${effectiveMetric}`;
+    const title = selectedMode === "horizontal" || selectedMode === "donut"
+      ? `${RCA_CHART_MODES[selectedMode].label} · ${question}`
+      : question;
+    const generated = buildGeneratedOpenuiChart(title, chartItems, selectedMode);
     if (!generated) return null;
     return {
-      title: effectiveQuestion ?? `Phân rã biến động ${effectiveMetric}`,
+      title,
       report: generated.report,
       lang: generated.lang,
       streaming: false,
     };
-  }, [chartMode, hasTrustedExternalViz, viz, effectiveQuestion, effectiveMetric, chartItems]);
+  }, [selectedMode, viz, effectiveQuestion, effectiveMetric, chartItems, hasPeriodValues, effectiveBaselineVal, effectiveCurrentVal]);
 
   const offsettingSummary = useMemo(() => {
     if (mixedCauseAxes) return null;
     const items =
       answer && answer.primaryCauses.length > 0
         ? answer.primaryCauses.map((c) => ({
-            label:
-              c.dimensionPath.length > 0
-                ? c.dimensionPath.join(" > ")
-                : (c.dimensionValue ?? c.dimensionOrFactor),
+            label: formatRcaPathLabel(
+              c.dimensionPath,
+              c.dimensionValue ?? c.dimensionOrFactor,
+              " > ",
+            ),
             delta: c.delta,
             contributionPct: c.contributionPct,
           }))
         : effectiveMetricType === "ratio" ? [] : effectiveSteps
             .filter((s) => s.status === "done" && s.axis === "dimension")
             .map((s) => ({
-              label:
-                s.dimensionPath.length > 0
-                  ? s.dimensionPath.join(" > ")
-                  : (s.dimensionValue ?? s.dimensionOrFactor),
+              label: formatRcaPathLabel(
+                s.dimensionPath,
+                s.dimensionValue ?? s.dimensionOrFactor,
+                " > ",
+              ),
               delta: s.delta,
               contributionPct: s.contributionPct,
             }));
@@ -305,13 +403,6 @@ export function RootCauseView({
     };
   }, [answer, effectiveSteps, effectiveAbsDelta, effectiveMetricType, mixedCauseAxes]);
 
-  function toggleSqlDrawer(key: string) {
-    setOpenSqlDrawers((prev) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
-  }
-
   const baselineSql =
     sqlProp ?? answer?.primaryCauses.find((c) => Boolean(c.sql))?.sql ?? null;
 
@@ -334,18 +425,19 @@ export function RootCauseView({
       <Card
         variant="card"
         width="full"
-        className="my-3 space-y-4 border-destructive/40 text-xs"
+        className="@container flex min-w-0 flex-col gap-4 rounded-2xl border border-destructive/40 bg-card/85 p-4 text-sm shadow-sm"
         data-testid="root-cause-view"
-        aria-label="Kết quả kiểm chứng tiền đề UC-05"
+        aria-label="Kết quả kiểm chứng tiền đề"
       >
         <div className="space-y-2 border-b border-border pb-3">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Tag
               variant="danger"
               size="sm"
               icon={<AlertOctagon className="size-3" aria-hidden="true" />}
               text="Tiền đề không khớp dữ liệu"
             />
+            {headerAction}
           </div>
           <CardHeader
             title={
@@ -372,9 +464,9 @@ export function RootCauseView({
         {(effectiveBaselineVal !== undefined ||
           effectiveCurrentVal !== undefined ||
           effectiveAbsDelta !== undefined) && (
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Card variant="sunk" width="full" className="space-y-1">
-              <span className="text-[11px] font-semibold text-muted-foreground">
+          <div className="grid gap-3 @xl:grid-cols-3">
+            <Card variant="sunk" width="full" className="gap-1 p-3">
+              <span className="text-xs font-semibold text-muted-foreground">
                 Kỳ cơ sở
               </span>
               <MetricIndicatorInline
@@ -390,8 +482,8 @@ export function RootCauseView({
                 }
               />
             </Card>
-            <Card variant="sunk" width="full" className="space-y-1">
-              <span className="text-[11px] font-semibold text-muted-foreground">
+            <Card variant="sunk" width="full" className="gap-1 p-3">
+              <span className="text-xs font-semibold text-muted-foreground">
                 Kỳ phân tích
               </span>
               <MetricIndicatorInline
@@ -407,8 +499,8 @@ export function RootCauseView({
                 }
               />
             </Card>
-            <Card variant="sunk" width="full" className="space-y-1">
-              <span className="text-[11px] font-semibold text-muted-foreground">
+            <Card variant="sunk" width="full" className="gap-1 p-3">
+              <span className="text-xs font-semibold text-muted-foreground">
                 Biến động thực tế
               </span>
               <MetricIndicatorInline value={formattedDeltaSummary} />
@@ -422,17 +514,17 @@ export function RootCauseView({
               type="button"
               variant="secondary"
               size="extra-small"
-              aria-expanded={Boolean(openSqlDrawers["baseline"])}
+              aria-expanded={baselineSqlOpen}
               aria-controls="rca-sql-drawer-baseline"
               data-testid="rca-sql-toggle-baseline"
               iconLeft={<Code2 className="size-3.5" aria-hidden="true" />}
-              onClick={() => toggleSqlDrawer("baseline")}
+              onClick={() => setBaselineSqlOpen((open) => !open)}
             >
-              {openSqlDrawers["baseline"]
+              {baselineSqlOpen
                 ? "Ẩn cách kiểm chứng"
                 : "Xem cách kiểm chứng"}
             </Button>
-            {openSqlDrawers["baseline"] && (
+            {baselineSqlOpen && (
               <div id="rca-sql-drawer-baseline" data-testid="rca-sql-drawer-baseline">
                 <CodeBlock language="sql" codeString={baselineSql} />
               </div>
@@ -447,17 +539,20 @@ export function RootCauseView({
     <Card
       variant="card"
       width="full"
-      className="my-3 space-y-4 text-xs"
+      className="@container flex min-w-0 flex-col gap-4 rounded-2xl border border-border/90 bg-card/85 p-4 text-sm shadow-sm"
       data-testid="root-cause-view"
       aria-label="Báo cáo phân tích nguyên nhân gốc rễ"
     >
-      <div className="space-y-2.5 border-b border-border pb-4">
-        <Tag
-          variant="info"
-          size="sm"
-          icon={<GitBranch className="size-3" aria-hidden="true" />}
-          text="Phân tích nguyên nhân"
-        />
+      <div className="space-y-3 border-b border-border pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Tag
+            variant="info"
+            size="sm"
+            icon={<GitBranch className="size-3" aria-hidden="true" />}
+            text="Phân tích nguyên nhân"
+          />
+          {headerAction}
+        </div>
 
         <CardHeader
           title={
@@ -481,11 +576,11 @@ export function RootCauseView({
         effectiveCurrentVal !== undefined ||
         effectiveAbsDelta !== undefined) && (
         <div
-          className="grid gap-3 sm:grid-cols-3"
+          className="grid gap-3 @xl:grid-cols-3"
           data-testid="rca-baseline-summary"
         >
-          <Card variant="sunk" width="full" className="space-y-1">
-            <span className="text-[11px] font-semibold text-muted-foreground">Kỳ mốc</span>
+          <Card variant="sunk" width="full" className="gap-1 p-3">
+            <span className="text-xs font-semibold text-muted-foreground">Kỳ mốc</span>
             <MetricIndicatorInline
               value={
                 effectiveBaselineVal !== undefined
@@ -499,8 +594,8 @@ export function RootCauseView({
               }
             />
           </Card>
-          <Card variant="sunk" width="full" className="space-y-1">
-            <span className="text-[11px] font-semibold text-muted-foreground">
+          <Card variant="sunk" width="full" className="gap-1 p-3">
+            <span className="text-xs font-semibold text-muted-foreground">
               Kỳ phân tích
             </span>
             <MetricIndicatorInline
@@ -516,8 +611,8 @@ export function RootCauseView({
               }
             />
           </Card>
-          <Card variant="sunk" width="full" className="space-y-1">
-            <span className="text-[11px] font-semibold text-muted-foreground">
+          <Card variant="sunk" width="full" className="gap-1 p-3">
+            <span className="text-xs font-semibold text-muted-foreground">
               Biến động tổng
             </span>
             <MetricIndicatorInline
@@ -564,64 +659,68 @@ export function RootCauseView({
         />
       )}
 
-      {activeChart && (
+      {(activeChart || showPreview) && (
         <Card
           variant="sunk"
           width="full"
-          className="space-y-2.5"
+          className="space-y-3"
           data-testid="rca-openui-chart-section"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+            <span className="inline-flex items-center gap-2 font-semibold text-foreground">
               <BarChart3 className="size-4 text-primary" aria-hidden="true" />
               Biểu đồ đóng góp
             </span>
-            <div className="flex flex-wrap items-center gap-1">
-              {hasTrustedExternalViz && (
-                <Button
-                  type="button"
-                  size="extra-small"
-                  variant={chartMode === "harness" ? "primary" : "secondary"}
-                  onClick={() => setChartMode("harness")}
-                >
-                  Biểu đồ phân tích
-                </Button>
-              )}
-              {chartItems.length > 0 && (
-                <>
-                  <Button
-                    type="button"
-                    size="extra-small"
-                    variant={chartMode === "bar" ? "primary" : "secondary"}
-                    onClick={() => setChartMode("bar")}
-                    data-testid="rca-chart-mode-bar"
-                  >
-                    Biểu đồ cột
-                  </Button>
-                  <Button
-                    type="button"
-                    size="extra-small"
-                    variant={chartMode === "table" ? "primary" : "secondary"}
-                    onClick={() => setChartMode("table")}
-                    data-testid="rca-chart-mode-table"
-                  >
-                    Bảng số liệu
-                  </Button>
-                </>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Chọn loại biểu đồ"
+                className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
+              >
+                {availableModes.map((mode) => {
+                  const { label } = RCA_CHART_MODES[mode];
+                  const active = selectedMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-label={label}
+                      title={label}
+                      aria-pressed={active}
+                      onClick={() => setChartMode(mode)}
+                      data-testid={`rca-chart-mode-${mode}`}
+                      className={
+                        active
+                          ? "keyboard-focus rounded-md bg-background px-3 py-1 text-xs font-medium text-foreground shadow-xs"
+                          : "keyboard-focus rounded-md px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
+                      }
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              {activeChart && !activeChart.streaming && buildChartView(activeChart.title, activeChart.report, activeChart.lang).renderable && (
+                <SaveChartButton key={activeChart.lang} chart={activeChart} />
               )}
             </div>
           </div>
-          <InsightChart
-            title={activeChart.title}
-            report={activeChart.report}
-            lang={activeChart.lang}
-            streaming={activeChart.streaming}
-          />
+          {activeChart && (
+            <InsightChart
+              title={activeChart.title}
+              report={activeChart.report}
+              lang={activeChart.lang}
+              streaming={activeChart.streaming}
+            />
+          )}
+          {showPreview && (
+            <InsightPreviewTable previewRows={previewRows} activeEvidence={activeEvidence} onClearEvidence={onClearEvidence} />
+          )}
         </Card>
       )}
 
       {answer && (
-        <div className="space-y-2.5" data-testid="rca-attribution-list">
+        <div className="space-y-3" data-testid="rca-attribution-list">
           <strong className="block text-foreground">
             Nguyên nhân chính và mức đóng góp ({answer.primaryCauses.length})
           </strong>
@@ -636,15 +735,16 @@ export function RootCauseView({
               Không xác định được nguyên nhân cốt lõi vượt ngưỡng ý nghĩa.
             </div>
           ) : (
-            <ul className="m-0 list-none space-y-2.5 p-0">
+            <ul className="stagger-children m-0 list-none space-y-3 p-0">
               {answer.primaryCauses.map((cause, index) => {
-                const pathLabel =
-                  cause.dimensionPath.length > 0
-                    ? cause.dimensionPath.join(" → ")
-                    : (cause.dimensionValue ?? cause.dimensionOrFactor);
+                const pathLabel = formatRcaPathLabel(
+                  cause.dimensionPath,
+                  cause.dimensionValue ?? cause.dimensionOrFactor,
+                );
+                const naturalSummary = cause.summaryVi
+                  ? formatRcaSummaryNatural(cause.summaryVi)
+                  : "";
                 const barWidth = Math.min(100, Math.max(4, Math.abs(cause.contributionPct)));
-                const drawerKey = `cause-${cause.stepId}-${index}`;
-                const sqlOpen = Boolean(openSqlDrawers[drawerKey]);
                 const grossShare =
                   offsettingSummary && offsettingSummary.grossMovement > 0
                     ? (Math.abs(cause.delta) / offsettingSummary.grossMovement) * 100
@@ -654,17 +754,23 @@ export function RootCauseView({
                   <li
                     key={`${cause.stepId}-${index}`}
                     data-testid={`rca-cause-card-${cause.stepId}`}
-                    className="space-y-2 rounded-xl border border-border bg-muted/30 p-3"
+                    className={cn(
+                      "space-y-3 rounded-xl border border-border/80 border-l-[3px] bg-background/75 p-4 shadow-xs transition-all duration-200 hover:border-border hover:bg-card hover:shadow-sm motion-reduce:transition-none",
+                      cause.delta < 0 ? "border-l-destructive" : "border-l-primary",
+                    )}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-bold text-muted-foreground tabular-nums">
+                            {index + 1}
+                          </span>
                           <strong className="text-sm text-foreground">{pathLabel}</strong>
                         </div>
-                        {cause.summaryVi && (
-                          <p className="m-0 leading-relaxed text-foreground">{cause.summaryVi}</p>
+                        {naturalSummary && (
+                          <p className="m-0 leading-relaxed text-foreground">{naturalSummary}</p>
                         )}
-                        {!cause.summaryVi && cause.hypothesis && (
+                        {!naturalSummary && cause.hypothesis && (
                           <p className="m-0 text-muted-foreground">{cause.hypothesis}</p>
                         )}
                       </div>
@@ -689,7 +795,7 @@ export function RootCauseView({
                     </div>
 
                     <div
-                      className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
+                      className="h-2.5 w-full overflow-hidden rounded-full bg-muted/80 ring-1 ring-inset ring-border/60"
                       role="progressbar"
                       aria-label={`Mức đóng góp của ${pathLabel}`}
                       aria-valuenow={Math.round(Math.abs(cause.contributionPct))}
@@ -705,39 +811,6 @@ export function RootCauseView({
                         style={{ width: `${barWidth}%` }}
                       />
                     </div>
-
-                    {cause.sql && (
-                      <div className="space-y-1.5">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="extra-small"
-                          aria-expanded={sqlOpen}
-                          aria-controls={`rca-cause-sql-drawer-${cause.stepId}`}
-                          data-testid={`rca-cause-sql-toggle-${cause.stepId}`}
-                          iconLeft={
-                            sqlOpen ? (
-                              <ChevronDown className="size-3.5" aria-hidden="true" />
-                            ) : (
-                              <ChevronRight className="size-3.5" aria-hidden="true" />
-                            )
-                          }
-                          onClick={() => toggleSqlDrawer(drawerKey)}
-                        >
-                          {sqlOpen
-                            ? `Ẩn bằng chứng (${pathLabel})`
-                            : `Xem bằng chứng (${pathLabel})`}
-                        </Button>
-                        {sqlOpen && (
-                          <div
-                            id={`rca-cause-sql-drawer-${cause.stepId}`}
-                            data-testid={`rca-cause-sql-drawer-${cause.stepId}`}
-                          >
-                            <CodeBlock language="sql" codeString={cause.sql} />
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </li>
                 );
               })}
