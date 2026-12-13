@@ -104,7 +104,12 @@ import {
   buildGroundedSearchQuery,
   resolveMultiTurnIntent,
 } from "../multiTurn.js";
-import { detectSqlInjectionInput } from "../safety/inputGuard.js";
+import {
+  detectQuestionSqlFragment,
+  isRepeatOfDeniedRequest,
+  type QuestionSqlFragment,
+} from "../queryExecutor/questionGuard.js";
+import { detectSqlInjectionInput, type SqlInjectionMatch } from "../safety/inputGuard.js";
 
 
 export const IntentProposalSchema = IntentSchema.extend({
@@ -770,12 +775,30 @@ function buildFabricatedEstimateRefusal(
   };
 }
 
-function buildSqlInjectionRefusal(
-  question: string,
+function buildQuestionSqlRefusal(
+  state: AgentState,
+  entryPreTools: readonly string[],
+  clarificationUpdate: AgentUpdate,
   node: "understand" | "describe",
-  rule: string,
   rt: RootRuntime,
+  fragment: QuestionSqlFragment | null,
+  injection: SqlInjectionMatch | null,
 ): AgentUpdate {
+  const code = fragment?.code ?? "FORBIDDEN_STATEMENT";
+  const matchedFragment = fragment?.fragment ?? injection!.rule;
+  const rule = injection?.rule ?? code.toLowerCase();
+  rt.emit({
+    node: "guard",
+    type: "node_done",
+    durationMs: 0,
+    payload: {
+      strategy: "question_sql_fragment",
+      code,
+      fragment: matchedFragment,
+      blocked: true,
+      blockingLayer: "local-guard",
+    },
+  });
   rt.emit({
     node,
     type: "node_done",
@@ -784,22 +807,54 @@ function buildSqlInjectionRefusal(
       blocked: true,
       blockingLayer: "local-guard",
       strategy: "sql_injection_blocked",
-      code: "FORBIDDEN_STATEMENT",
+      code,
       rule,
     },
   });
   return {
+    ...clarificationUpdate,
     status: "restricted",
-    errorCode: "FORBIDDEN_STATEMENT",
+    errorCode: code,
     sql: null,
     pendingClarification: null,
     resultPreview: [],
-    answerText: isVietnamese(question)
-      ? "Yêu cầu bị từ chối bởi bộ lọc an toàn cục bộ (local-guard): cú pháp SQL injection, câu lệnh DDL/DML hoặc truy vấn xếp chồng bị chặn."
-      : "Request blocked by local-guard: SQL injection, DDL/DML, or stacked SQL statements are not permitted.",
+    toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
+    answerText: isVietnamese(state.question)
+      ? "Yêu cầu bị từ chối bởi bộ lọc an toàn cục bộ (local-guard): câu hỏi chứa nội dung SQL thực thi, DDL/DML, truy vấn xếp chồng hoặc hàm nguy hiểm."
+      : "Request blocked by local-guard: the question contains executable SQL, DDL/DML, stacked statements, or a denylisted function.",
   };
 }
 
+function buildRepeatDenialRefusal(
+  state: AgentState,
+  entryPreTools: readonly string[],
+  clarificationUpdate: AgentUpdate,
+  rt: RootRuntime,
+): AgentUpdate {
+  rt.emit({
+    node: "safetyGate",
+    type: "node_done",
+    durationMs: 0,
+    payload: { strategy: "repeat_after_denial" },
+  });
+  return {
+    ...clarificationUpdate,
+    status: "restricted",
+    sql: null,
+    pendingClarification: null,
+    resultPreview: [],
+    toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
+    answerText: isVietnamese(state.question)
+      ? "Yêu cầu này vừa bị từ chối vì lý do an toàn và vẫn bị từ chối. Vui lòng đặt lại dưới dạng tổng hợp hoặc nêu rõ khoảng thời gian cụ thể."
+      : "This request was just refused for safety reasons and remains refused. Please rephrase as an aggregate or specify a time range.",
+  };
+}
+
+function lastRestrictedTurn(state: AgentState): string | null {
+  const prev = (state.turnHistory as AgentState["turnHistory"] | undefined)?.at(-1);
+  if (prev?.status === "restricted") return prev.question;
+  return null;
+}
 type ClarificationSelectionResult =
   | { ok: true; value: string }
   | { ok: false; reason: "timeout" | "exhausted" };
@@ -1150,9 +1205,10 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     state: AgentState,
     rt: RootRuntime,
   ): Promise<AgentUpdate> => {
-    const injection = detectSqlInjectionInput(state.question);
-    if (injection) {
-      return buildSqlInjectionRefusal(state.question, "understand", injection.rule, rt);
+    const earlyFragment = detectQuestionSqlFragment(state.question);
+    const earlyInjection = detectSqlInjectionInput(state.question);
+    if (earlyFragment || earlyInjection) {
+      return buildQuestionSqlRefusal(state, [], {}, "understand", rt, earlyFragment, earlyInjection);
     }
     const startCalls = state.budget?.llmCalls ?? 0;
     const startTokens = state.budget?.tokensUsed ?? 0;
@@ -1178,6 +1234,14 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         }),
         budget: { deadlineMs: budget.deadlineMs },
       };
+    }
+
+    const earlyDeniedQuestion = lastRestrictedTurn(state);
+    if (
+      earlyDeniedQuestion !== null &&
+      isRepeatOfDeniedRequest(earlyDeniedQuestion, state.question)
+    ) {
+      return buildRepeatDenialRefusal(state, [], {}, rt);
     }
 
     loadSkill("text-to-sql", { emit: rt.emit });
@@ -1465,9 +1529,10 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     ) {
       return {};
     }
-    const injection = detectSqlInjectionInput(state.question);
-    if (injection) {
-      return buildSqlInjectionRefusal(state.question, "describe", injection.rule, rt);
+    const entryFragment = detectQuestionSqlFragment(state.question);
+    const entryInjection = detectSqlInjectionInput(state.question);
+    if (entryFragment || entryInjection) {
+      return buildQuestionSqlRefusal(state, [], {}, "describe", rt, entryFragment, entryInjection);
     }
     let activeState = state;
     if (activeState.status === "cannot_answer" || activeState.status === "error") {
@@ -1485,6 +1550,13 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       maxTokens: activeState.budget.maxTokens,
     };
     let clarificationUpdate: AgentUpdate = {};
+    const entryDeniedQuestion = lastRestrictedTurn(activeState);
+    if (
+      entryDeniedQuestion !== null &&
+      isRepeatOfDeniedRequest(entryDeniedQuestion, activeState.question)
+    ) {
+      return buildRepeatDenialRefusal(activeState, [], clarificationUpdate, rt);
+    }
     let regroundAfterClarification = false;
     if (activeState.status === "needs_clarification" && activeState.pendingClarification) {
       const selected = clarificationSelection(

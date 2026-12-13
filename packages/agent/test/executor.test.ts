@@ -1378,6 +1378,88 @@ describe("ValidatedQueryExecutor H-04 governed semantic query compiler (#131)", 
     expect(result.sql).toContain("COUNT(DISTINCT o.order_id)");
   });
 
+  describe("all-time questions over a large table", () => {
+    const largeOrdersCatalog = {
+      tables: [
+        { name: "orders", columns: SEMANTIC_ORDERS_COLUMNS.map((c) => ({ ...c, large: true })) },
+      ],
+    };
+    const noModel: ChatModelLike = {
+      invoke: async () => {
+        throw new Error("model should not be invoked for governed query");
+      },
+      async *stream() {
+        throw new Error("model should not be invoked for governed query");
+      },
+      withStructuredOutput: () => ({
+        invoke: async () => {
+          throw new Error("model should not be invoked for governed query");
+        },
+      }),
+    };
+    const runResult = () => ({
+      columns: ["order_count"],
+      rows: [{ order_count: 42 }],
+      rowCount: 1,
+      truncated: false,
+      maskedColumns: [],
+      durationMs: 5,
+    });
+
+    it("runs a governed all-time metric under the cost ceiling", async () => {
+      const mcp = new StubMcpCaller({
+        describe_table: semanticDescribe,
+        explain_query: () => ({ estimatedCost: 250_000, estimatedRows: 5 }),
+        run_query: runResult,
+      });
+      const result = await new ValidatedQueryExecutor({ model: noModel, mcp }).run({
+        question: "Tổng số đơn hàng là bao nhiêu?",
+        candidateTables: ["orders"],
+        principal: PRINCIPAL,
+        catalog: largeOrdersCatalog,
+        governedQuery: { metrics: ["order_count"], dimensions: [], filters: [] },
+      });
+      expect(result.status).toBe("ok");
+      if (result.status !== "ok") return;
+      expect(result.governed).toBe(true);
+      expect(mcp.calls.map((call) => call.tool)).toContain("run_query");
+    });
+
+    it("still asks for a range when the governed plan exceeds the cost ceiling", async () => {
+      const mcp = new StubMcpCaller({
+        describe_table: semanticDescribe,
+        explain_query: () => ({ estimatedCost: 50_000_000, estimatedRows: 5 }),
+        run_query: runResult,
+      });
+      const result = await new ValidatedQueryExecutor({ model: noModel, mcp }).run({
+        question: "Tổng số đơn hàng là bao nhiêu?",
+        candidateTables: ["orders"],
+        principal: PRINCIPAL,
+        catalog: largeOrdersCatalog,
+        governedQuery: { metrics: ["order_count"], dimensions: [], filters: [] },
+      });
+      expect(result.status).toBe("needs_clarification");
+      expect(mcp.calls.map((call) => call.tool)).not.toContain("run_query");
+    });
+
+    it("keeps the time-range prompt for model-written all-time aggregates", async () => {
+      const model = new FakeChatModel([proposalFor("SELECT COUNT(*) AS n FROM orders", ["orders"])]);
+      const mcp = new StubMcpCaller({
+        describe_table: semanticDescribe,
+        explain_query: () => ({ estimatedCost: 10, estimatedRows: 1 }),
+        run_query: runResult,
+      });
+      const result = await new ValidatedQueryExecutor({ model, mcp }).run({
+        question: "Đếm số đơn",
+        candidateTables: ["orders"],
+        principal: PRINCIPAL,
+        catalog: largeOrdersCatalog,
+      });
+      expect(result.status).toBe("needs_clarification");
+      expect(mcp.calls.map((call) => call.tool)).not.toContain("run_query");
+    });
+  });
+
   it("omits ungoverned caveats when falling back to raw LLM-authored SQL", async () => {
     const model = new FakeChatModel([
       proposalFor(

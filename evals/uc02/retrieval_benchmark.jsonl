@@ -14,3 +14,15 @@
 {"id": "uc02-r14", "question": "đối soát doanh thu và thanh toán theo đơn, tránh nhân dòng fan-out?", "expectedChunkId": "join_rule:orders_items_payments"}
 {"id": "uc02-r15", "question": "doanh thu thuần join orders và order_items, đếm đơn distinct?", "expectedChunkId": "join_rule:orders_order_items"}
 {"id": "uc02-r16", "question": "điểm đánh giá trung bình theo ngành hàng?", "expectedChunkId": "column:reviews.score"}
+{"id": "uc02-r17", "question": "doanh thu thuần theo từng kênh bán hàng trong quý 1 2026 là bao nhiêu?", "expectedChunkId": "metric:net_revenue"}
+{"id": "uc02-r18", "question": "doanh thu thuần theo từng kênh bán hàng trong nửa đầu năm 2026 là bao nhiêu?", "expectedChunkId": "metric:net_revenue"}
+{"id": "uc02-r19", "question": "doanh thu thuần theo vùng miền trong quý 2 năm 2026 là bao nhiêu?", "expectedChunkId": "metric:net_revenue"}
+{"id": "uc02-r20", "question": "doanh thu thuần của từng ngành hàng trong tháng 9/2026?", "expectedChunkId": "metric:net_revenue"}
+{"id": "uc02-r21", "question": "doanh thu thuan theo tung kenh ban hang trong nua dau nam 2026 la bao nhieu?", "expectedChunkId": "metric:net_revenue"}
+{"id": "uc02-r22", "question": "số đơn hàng theo từng kênh bán hàng trong quý 1 2026 là bao nhiêu?", "expectedChunkId": "metric:order_count"}
+{"id": "uc02-r23", "question": "số đơn hàng theo vùng miền trong nửa đầu năm 2026?", "expectedChunkId": "metric:order_count"}
+{"id": "uc02-r24", "question": "số đơn hàng theo tháng trong nửa đầu năm 2026 là bao nhiêu?", "expectedChunkId": "metric:order_count"}
+{"id": "uc02-r25", "question": "khách hàng mới theo vùng miền trong nửa đầu năm 2026 có bao nhiêu?", "expectedChunkId": "metric:new_customers"}
+{"id": "uc02-r26", "question": "khach hang moi theo tung kenh trong nua dau nam 2026 co bao nhieu?", "expectedChunkId": "metric:new_customers"}
+{"id": "uc02-r27", "question": "return rate theo từng kênh trong nửa đầu năm 2026?", "expectedChunkId": "metric:return_rate"}
+{"id": "uc02-r28", "question": "cancellation rate hàng tháng của từng kênh trong năm 2026?", "expectedChunkId": "metric:cancellation_rate"}

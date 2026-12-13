@@ -644,6 +644,42 @@ describe("UC-03 H-05 polarity, derivations & truncation gates", () => {
     expect(truncatedSuperlative.stripped[0]?.reason).toMatch(/truncated/);
   });
 
+  it("accepts 'thứ 3 thấp nhất' for the lowest of 3 while stripping a wrong rank", () => {
+    const buffer: ClaimBuffer = {
+      columns: ["region_group", "net_revenue_vnd"],
+      rows: [
+        { region_group: "Trung", net_revenue_vnd: 5171648000 },
+        { region_group: "Nam", net_revenue_vnd: 1760900000 },
+        { region_group: "Bac", net_revenue_vnd: 1628468000 },
+      ],
+    };
+    const live = verifyNumericClaims(
+      [
+        {
+          claim: "Vùng Bắc có doanh thu thuần là 1.628.468.000 VNĐ, xếp thứ 3 thấp nhất.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Bac", value: 1628468000 }],
+        },
+      ],
+      buffer,
+    );
+    expect(live.stripped).toEqual([]);
+    expect(live.verified).toHaveLength(1);
+
+    const wrong = verifyNumericClaims(
+      [
+        {
+          claim: "Vùng Bắc có doanh thu thuần là 1.628.468.000 VNĐ, xếp thứ 2 thấp nhất.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Bac", value: 1628468000 }],
+        },
+      ],
+      buffer,
+    );
+    expect(wrong.verified).toHaveLength(0);
+    expect(wrong.stripped).toHaveLength(1);
+  });
+
   it("supports same-row pipe-joined composite rowKeys while rejecting cross-row spoofing and malformed keys", () => {
     const regionMonthBuffer: ClaimBuffer = {
       columns: ["month", "region_group", "net_revenue_vnd"],
