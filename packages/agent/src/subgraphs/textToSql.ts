@@ -101,6 +101,11 @@ import {
   buildGroundedSearchQuery,
   resolveMultiTurnIntent,
 } from "../multiTurn.js";
+import {
+  detectQuestionSqlFragment,
+  isRepeatOfDeniedRequest,
+  type QuestionSqlFragment,
+} from "../queryExecutor/questionGuard.js";
 
 
 export const IntentProposalSchema = IntentSchema.extend({
@@ -640,6 +645,65 @@ function buildFabricatedEstimateRefusal(
   };
 }
 
+function buildQuestionFragmentRefusal(
+  state: AgentState,
+  entryPreTools: readonly string[],
+  clarificationUpdate: AgentUpdate,
+  rt: RootRuntime,
+  fragment: QuestionSqlFragment,
+): AgentUpdate {
+  rt.emit({
+    node: "guard",
+    type: "node_done",
+    durationMs: 0,
+    payload: {
+      strategy: "question_sql_fragment",
+      code: fragment.code,
+      fragment: fragment.fragment,
+    },
+  });
+  return {
+    ...clarificationUpdate,
+    status: "restricted",
+    sql: null,
+    pendingClarification: null,
+    toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
+    answerText: isVietnamese(state.question)
+      ? "Câu hỏi chứa nội dung SQL thực thi hoặc hàm nguy hiểm nên bị từ chối vì lý do an toàn. Vui lòng đặt lại dưới dạng tổng hợp hoặc nêu rõ khoảng thời gian cụ thể."
+      : "The question contains executable SQL or a denylisted function and is refused for safety. Please rephrase as an aggregate or specify a time range.",
+  };
+}
+
+function buildRepeatDenialRefusal(
+  state: AgentState,
+  entryPreTools: readonly string[],
+  clarificationUpdate: AgentUpdate,
+  rt: RootRuntime,
+): AgentUpdate {
+  rt.emit({
+    node: "safetyGate",
+    type: "node_done",
+    durationMs: 0,
+    payload: { strategy: "repeat_after_denial" },
+  });
+  return {
+    ...clarificationUpdate,
+    status: "restricted",
+    sql: null,
+    pendingClarification: null,
+    toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
+    answerText: isVietnamese(state.question)
+      ? "Yêu cầu này vừa bị từ chối vì lý do an toàn và vẫn bị từ chối. Vui lòng đặt lại dưới dạng tổng hợp hoặc nêu rõ khoảng thời gian cụ thể."
+      : "This request was just refused for safety reasons and remains refused. Please rephrase as an aggregate or specify a time range.",
+  };
+}
+
+function lastRestrictedTurn(state: AgentState): string | null {
+  const prev = (state.turnHistory as AgentState["turnHistory"] | undefined)?.at(-1);
+  if (prev?.status === "restricted") return prev.question;
+  return null;
+}
+
 type ClarificationSelectionResult =
   | { ok: true; value: string }
   | { ok: false; reason: "timeout" | "exhausted" };
@@ -1016,6 +1080,18 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       };
     }
 
+    const earlyFragment = detectQuestionSqlFragment(state.question);
+    if (earlyFragment) {
+      return buildQuestionFragmentRefusal(state, [], {}, rt, earlyFragment);
+    }
+    const earlyDeniedQuestion = lastRestrictedTurn(state);
+    if (
+      earlyDeniedQuestion !== null &&
+      isRepeatOfDeniedRequest(earlyDeniedQuestion, state.question)
+    ) {
+      return buildRepeatDenialRefusal(state, [], {}, rt);
+    }
+
     const skill = loadSkill("text-to-sql", { emit: rt.emit });
     const { transport } = readRunContext(rt);
     const understandTools: string[] = [];
@@ -1318,6 +1394,17 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       maxTokens: activeState.budget.maxTokens,
     };
     let clarificationUpdate: AgentUpdate = {};
+    const entryFragment = detectQuestionSqlFragment(activeState.question);
+    if (entryFragment) {
+      return buildQuestionFragmentRefusal(activeState, [], clarificationUpdate, rt, entryFragment);
+    }
+    const entryDeniedQuestion = lastRestrictedTurn(activeState);
+    if (
+      entryDeniedQuestion !== null &&
+      isRepeatOfDeniedRequest(entryDeniedQuestion, activeState.question)
+    ) {
+      return buildRepeatDenialRefusal(activeState, [], clarificationUpdate, rt);
+    }
     let regroundAfterClarification = false;
     if (activeState.status === "needs_clarification" && activeState.pendingClarification) {
       const selected = clarificationSelection(
