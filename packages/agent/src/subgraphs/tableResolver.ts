@@ -721,10 +721,10 @@ function completeRequiredJoinPaths(
     graph.get(right)?.add(left);
   }
   const selected = new Set<string>([required[0]?.toLowerCase() as string]);
+  const requiredSet = new Set(required.map((name) => name.toLowerCase()));
   const bridges: string[] = [];
-  for (const targetName of required.slice(1)) {
-    const target = targetName.toLowerCase();
-    if (selected.has(target)) continue;
+  const connect = (target: string): boolean => {
+    if (selected.has(target)) return true;
     const queue = [...selected].sort().map((name) => [name]);
     const visited = new Set(selected);
     let path: string[] | null = null;
@@ -741,13 +741,27 @@ function completeRequiredJoinPaths(
         queue.push([...current, next]);
       }
     }
-    if (!path) return null;
+    if (!path) return false;
     for (const table of path) {
-      if (!selected.has(table) && !required.some((name) => name.toLowerCase() === table)) {
-        bridges.push(table);
-      }
+      if (!selected.has(table) && !requiredSet.has(table)) bridges.push(table);
       selected.add(table);
     }
+    return true;
+  };
+  for (const targetName of required.slice(1)) {
+    const target = targetName.toLowerCase();
+    if (selected.has(target)) continue;
+    // Plain region breakdowns mean buyer geography; the shorter order_items -> sellers path
+    // is seller location and is only right when the question names sellers.
+    if (
+      target === "regions" &&
+      !requiredSet.has("sellers") &&
+      graph.has("customers") &&
+      graph.get("customers")?.has("regions")
+    ) {
+      connect("customers");
+    }
+    if (!connect(target)) return null;
   }
   return dedupeStrings(bridges);
 }

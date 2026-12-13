@@ -68,6 +68,31 @@ describe("entity coverage and required FK bridges", () => {
     expect(disconnected.ok).toBe(false);
     if (!disconnected.ok) expect(disconnected.reason).toBe("disconnected_required_tables");
   });
+
+  it("bridges plain region breakdowns through buyers unless sellers are named", () => {
+    const edges = loadSemanticJoinEdges();
+    const catalog = [...SAMPLE_CATALOG, { name: "sellers", schema: "public" }];
+    const buyer = resolveCandidateTables({
+      question: "doanh thu thuần theo miền", schemaEntities: ["order_items", "orders", "regions"],
+      catalogTables: catalog, catalogLoaded: true, semanticChunks: [], joinEdges: edges,
+    });
+    expect(buyer.ok).toBe(true);
+    if (buyer.ok) {
+      expect(buyer.requiredTables).toContain("customers");
+      expect(buyer.requiredTables).not.toContain("sellers");
+    }
+
+    const seller = resolveCandidateTables({
+      question: "doanh thu theo miền người bán",
+      schemaEntities: ["order_items", "orders", "sellers", "regions"],
+      catalogTables: catalog, catalogLoaded: true, semanticChunks: [], joinEdges: edges,
+    });
+    expect(seller.ok).toBe(true);
+    if (seller.ok) {
+      expect(seller.requiredTables).toContain("sellers");
+      expect(seller.requiredTables).not.toContain("customers");
+    }
+  });
 });
 
 const SAMPLE_CATALOG: CatalogTable[] = [
