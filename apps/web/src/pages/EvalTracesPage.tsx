@@ -111,11 +111,11 @@ export function EvalTracesPage() {
       <div className="grid gap-3 @md:grid-cols-2 @3xl:grid-cols-4 @3xl:gap-4">
         <div className="flex items-center gap-3 rounded-xl border border-info/30 bg-info-surface/40 px-4 py-3">
           <span className="text-lg font-bold text-info tabular-nums">{summary.total}</span>
-          <span className="text-xs font-medium text-foreground/85">Phiên chạy (Session Runs)</span>
+          <span className="text-xs font-medium text-foreground/85">Phiên chạy</span>
         </div>
         <div className="flex items-center gap-3 rounded-xl border border-success/35 bg-success-surface/40 px-4 py-3">
           <span className="text-lg font-bold text-success tabular-nums">{summary.completed}</span>
-          <span className="text-xs font-medium text-success">Hoàn tất (Completed)</span>
+          <span className="text-xs font-medium text-success">Hoàn tất</span>
         </div>
         <div className="flex items-center gap-3 rounded-xl border border-warning/40 bg-warning-surface/50 px-4 py-3">
           <span className="text-lg font-bold text-warning tabular-nums">{summary.waitingOrFailed}</span>
@@ -270,7 +270,7 @@ export function EvalTracesPage() {
 
                   <div className="space-y-1">
                     <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      Công cụ đã gọi (Tools)
+                      Công cụ đã gọi
                     </span>
                     <div className="flex flex-wrap gap-2">
                       {selectedTrace.toolsCalled.length > 0 ? (
