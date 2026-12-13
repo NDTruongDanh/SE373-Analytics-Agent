@@ -5,12 +5,25 @@ import type {
   SynthesizeFn,
   VizFn,
 } from "@shared/agent";
-import type { ApprovalMode, DbToolError } from "@shared/contracts";
+import type { ApprovalMode, AnomalyAlert, DbToolError } from "@shared/contracts";
 import type { ThreadLockAcquirer } from "./ports.js";
 import type { ClientRegistry } from "./principals.js";
 import type { AppStateStore } from "./store/alertStore.js";
 
 export type ApiShellError = DbToolError;
+
+export interface AlertRunResult {
+  date?: string;
+  totalSubscriptions?: number;
+  evaluatedSubscriptions?: number;
+  anomaliesDetected: number;
+  alertsSent: number;
+  alertsQueued: number;
+  alertsSkippedDuplicate: number;
+  alertsBlocked?: number;
+  flushedDigestCount?: number;
+  alerts?: AnomalyAlert[];
+}
 
 export interface ReindexResult {
   added: number;
@@ -35,6 +48,11 @@ export interface BuildAppOptions {
   viz?: VizFn;
   synthesize?: SynthesizeFn;
   reindex?: (ctx: { token: string; mcpUrl: string }) => Promise<ReindexResult>;
+  runAlerts?: (options: {
+    targetDate?: string;
+    flushDigest: boolean;
+    subscriptionId?: string;
+  }) => Promise<AlertRunResult>;
 }
 
 export interface StoredRun {
