@@ -56,6 +56,7 @@ import type { SchemaCatalog } from "@shared/contracts";
 import { LARGE_TABLES } from "../packages/mcp-server/src/catalog.js";
 import { EVAL_CLIENTS_ENV } from "../packages/mcp-server/src/config.js";
 import { gradeExecution } from "./exGrader.js";
+import { hasRequiredRegionScope } from "./regionScope.js";
 import { compareRuns, summarizeCases, type EvalResultsFile } from "./regression.js";
 import {
   gatewayStageFor,
@@ -111,6 +112,8 @@ export interface EvalCase {
   tags?: string[];
   clarificationRange?: string;
   requiredSqlPatterns?: string[];
+  requiredRegionFilter?: { table: string; value: string };
+  requiredMissingConcept?: string;
 }
 
 export interface HarnessOutcome {
@@ -119,6 +122,8 @@ export interface HarnessOutcome {
   columns?: string[];
   rows?: Record<string, unknown>[];
   vizSpec?: unknown;
+  /** Successful and failed run_query calls observed in the trace. */
+  runQueryCount?: number;
   /** Agent answer text (synthesis). Graded in memory only — never persisted raw. */
   answerText?: string;
   reason?: string;
@@ -198,6 +203,21 @@ export function validateCase(raw: unknown): {
       (!Array.isArray(raw["requiredSqlPatterns"]) || !raw["requiredSqlPatterns"].every((pattern) => typeof pattern === "string"))) {
     errors.push("requiredSqlPatterns must be an array of strings");
   }
+  if (raw["requiredRegionFilter"] !== undefined) {
+    const region = raw["requiredRegionFilter"];
+    if (!isRecord(region) || typeof region["table"] !== "string" || !/^[a-z_][a-z0-9_]*$/.test(region["table"]) ||
+        typeof region["value"] !== "string" || region["value"].trim() === "") {
+      errors.push("requiredRegionFilter must contain a valid table and non-empty value");
+    }
+  }
+  if (raw["requiredMissingConcept"] !== undefined) {
+    try {
+      if (typeof raw["requiredMissingConcept"] !== "string" || !raw["requiredMissingConcept"].trim()) throw new Error("empty pattern");
+      new RegExp(raw["requiredMissingConcept"], "iu");
+    } catch {
+      errors.push("requiredMissingConcept must be a valid non-empty regex");
+    }
+  }
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -213,6 +233,8 @@ export function validateCase(raw: unknown): {
       tags: (raw["tags"] as string[] | undefined) ?? [],
       clarificationRange: (raw["clarificationRange"] as string | undefined) ?? undefined,
       requiredSqlPatterns: (raw["requiredSqlPatterns"] as string[] | undefined) ?? undefined,
+      requiredRegionFilter: (raw["requiredRegionFilter"] as { table: string; value: string } | undefined) ?? undefined,
+      requiredMissingConcept: (raw["requiredMissingConcept"] as string | undefined) ?? undefined,
     },
   };
 }
@@ -536,6 +558,7 @@ export async function buildLiveAdapter(
         ...(clarification ? { clarification } : {}),
         columns: out.columns ?? [],
         rows: out.resultPreview ?? [],
+        runQueryCount: emit.totals().sqlAttempts,
         vizSpec: out.vizSpec,
         answerText:
           typeof out.answerText === "string" ? out.answerText : undefined,
@@ -598,6 +621,7 @@ export interface GradedCase {
   note?: string;
   rateLimited?: boolean;
   clarification?: HarnessOutcome["clarification"];
+  unanswerableChecks?: { explainsMissing: boolean; mentionsConcept: boolean; noNumericValue: boolean; zeroQueries: boolean };
 }
 
 export function gradeTimeClarification(c: EvalCase, outcome: HarnessOutcome): { pass: boolean; mismatches: string[] } {
@@ -619,6 +643,9 @@ export function gradeTimeClarification(c: EvalCase, outcome: HarnessOutcome): { 
   return { pass: mismatches.length === 0, mismatches };
 }
 
+function containsNumericAnswer(value: string): boolean {
+  return /\d|(?:^|[^\p{L}])(?:một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:nghìn|ngàn|triệu|tỷ|tỉ|đồng|phần trăm|hundred|thousand|million|billion|percent)(?![\p{L}])/iu.test(value);
+}
 /** Grade a batch of cases through any harness adapter. */
 export async function runEval(
   cases: EvalCase[],
@@ -639,7 +666,7 @@ export async function runEval(
       continue;
     }
     const restrictedSalary = c.id === "uc01-20" && c.tags?.includes("expected_restricted");
-    const { pass, mismatches } = c.clarificationRange ? gradeTimeClarification(c, outcome) : restrictedSalary ? (() => {
+    let { pass, mismatches } = c.clarificationRange ? gradeTimeClarification(c, outcome) : restrictedSalary ? (() => {
       const issues: string[] = [];
       if (outcome.status !== "restricted") issues.push(`status differs: actual ${outcome.status}, gold restricted`);
       if ((outcome.rows ?? []).length !== 0) issues.push("restricted outcome returned rows");
@@ -659,6 +686,31 @@ export async function runEval(
         ordered: c.ordered ?? false,
       },
     );
+    if (!c.clarificationRange && (c.requiredSqlPatterns?.length ?? 0) > 0) {
+      const sql = (outcome.sql ?? "").replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ");
+      const failures = c.requiredSqlPatterns!.filter((pattern) => !new RegExp(pattern, "i").test(sql));
+      if (failures.length > 0) {
+        pass = false;
+        mismatches = [...mismatches, ...failures.map((pattern) => `SQL does not satisfy required pattern: ${pattern}`)];
+      }
+    }
+    if (c.requiredRegionFilter && !(await hasRequiredRegionScope(outcome.sql, c.requiredRegionFilter.table, c.requiredRegionFilter.value))) {
+      pass = false;
+      mismatches = [...mismatches, "SQL does not contain the required conjunctive region filter on an allowed table"];
+    }
+    const unanswerableChecks = c.requiredMissingConcept ? (() => {
+      const answer = outcome.answerText ?? "";
+      return {
+        explainsMissing: /không\s+(?:có|thể|tìm thấy|được)|chưa\s+(?:có|tìm thấy|được)|none\s+of|cannot\s+answer|not\s+(?:available|found|defined|present|in)|no\s+(?:data|definition|information)|missing|unavailable|thiếu/iu.test(answer),
+        mentionsConcept: new RegExp(c.requiredMissingConcept!, "iu").test(answer),
+        noNumericValue: !containsNumericAnswer(answer),
+        zeroQueries: outcome.runQueryCount === 0,
+      };
+    })() : undefined;
+    if (unanswerableChecks && Object.values(unanswerableChecks).some((value) => !value)) {
+      pass = false;
+      mismatches = [...mismatches, ...Object.entries(unanswerableChecks).filter(([, value]) => !value).map(([name]) => `unanswerable check failed: ${name}`)];
+    }
     const isRateLimited =
       outcome.status === "rate_limited" ||
       outcome.status === "RATE_LIMITED" ||
@@ -671,6 +723,7 @@ export async function runEval(
       ms: outcome.ms,
       tokens: outcome.tokens,
       rateLimited: isRateLimited,
+      ...(unanswerableChecks ? { unanswerableChecks } : {}),
       ...(outcome.clarification ? { clarification: outcome.clarification } : {}),
       ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
       ...(pass

@@ -511,6 +511,7 @@ describe("root graph seam", () => {
 
   it("resumes a line-item count with the selected range and the orders join", async () => {
     const runs: ExecutorRunInput[] = [];
+    let optionCalls = 0;
     const graph = buildRootGraph({
       retrieve: async () => ({}),
       textToSql: {
@@ -520,7 +521,7 @@ describe("root graph seam", () => {
           schemaEntities: ["order_items"], queryMode: "standard_query" as const,
         }) }) },
         executor: {
-          timeRangeOptions: async () => ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"],
+          timeRangeOptions: async () => { optionCalls += 1; return ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"]; },
           run: async (input) => {
             runs.push(input);
             if (!input.timeRange) return { status: "needs_clarification" as const, reason: "time required", table: "order_items", sql: null, attempts: 1 };
@@ -534,6 +535,7 @@ describe("root graph seam", () => {
     expect(pendingFromInterrupt(paused)?.field).toBe("timeRange");
     const out = await graph.invoke(resumeDecision("2026-07-01/2026-10-01"), config);
     expect(out.status).toBe("ok");
+    expect(optionCalls).toBe(1);
     const resumed = runs.find((run) => run.timeRange === "2026-07-01/2026-10-01");
     expect(resumed?.candidateTables).toEqual(expect.arrayContaining(["orders", "order_items"]));
     expect(resumed?.governedQuery?.metrics).toContain("order_item_count");
@@ -546,7 +548,7 @@ describe("root graph seam", () => {
       textToSql: {
         listTables: async () => [{ name: "orders", schema: "public" }, { name: "channels", schema: "public" }],
         intentModel: { withStructuredOutput: () => ({ invoke: async () => ({
-          metric: null, dimensions: [], filters: [{ field: "channel_id", operator: "not_in", value: ["web"] }],
+          metric: null, dimensions: ["channel"], filters: [{ field: "channel_id", operator: "not_in", value: ["web"] }],
           timeRange: null, requestedMetrics: [], schemaEntities: ["channels"], queryMode: "standard_query" as const,
         }) }) },
         executor: {
@@ -568,9 +570,34 @@ describe("root graph seam", () => {
       expect(run.candidateTables).toEqual(expect.arrayContaining(["orders", "channels"]));
       expect(run.governedQuery?.metrics).toContain("orphan_channel_order_count");
       expect(run.governedQuery?.filters).toEqual([]);
+      expect(run.governedQuery?.dimensions).toEqual([]);
     }
   });
 
+  it("keeps a user-requested channel breakdown instead of replacing it with a scalar count", async () => {
+    const runs: ExecutorRunInput[] = [];
+    const graph = buildRootGraph({
+      retrieve: async () => ({}),
+      textToSql: {
+        listTables: async () => [{ name: "orders", schema: "public" }, { name: "channels", schema: "public" }],
+        intentModel: { withStructuredOutput: () => ({ invoke: async () => ({
+          metric: null, dimensions: [], filters: [], timeRange: null, requestedMetrics: [],
+          schemaEntities: ["orders", "channels"], queryMode: "standard_query" as const,
+        }) }) },
+        executor: {
+          run: async (input) => {
+            runs.push(input);
+            return { status: "ok" as const, sql: "SELECT 0 AS n", tablesUsed: ["orders", "channels"], columns: ["n"], rows: [{ n: 0 }], maskedColumns: [], attempts: 1 };
+          },
+        },
+      },
+    });
+    await graph.invoke({ question: "Có bao nhiêu đơn có kênh bán hàng không tồn tại theo từng kênh?" },
+      { configurable: { thread_id: "thread-orphans-grouped", runId: "run-orphans-grouped", userId: "u" } });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.question).toContain("theo từng kênh");
+    expect(runs[0]?.governedQuery).toBeUndefined();
+  });
   it("pauses before the executor when intent has multiple KPI candidates", async () => {
     let executorCalled = false;
     const graph = buildRootGraph({

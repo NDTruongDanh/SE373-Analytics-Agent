@@ -17,6 +17,7 @@ export function reconciliationMonthRange(question: string, now: Date = new Date(
   const text = foldAscii(question);
   if (!/\bdoi soat\b/.test(text) || !/\bdoanh thu\b/.test(text) ||
       !/\bthanh toan\b/.test(text) || !/\b(?:tung|moi) don(?: hang)?\b/.test(text)) return null;
+  if (/\b(?:doanh thu gop|doanh so gop|gmv)\b/.test(text)) return null;
   if (/\b(?:nam ngoai|nam truoc|nam sau|nam toi|last year|next year)\b/.test(text)) return null;
   const matches = [...text.matchAll(/\bthang\s*(1[0-2]|0?[1-9])\b(?:\s+(?:nam\s*)?(\d{4}))?/g)];
   if (matches.length !== 1) return null;

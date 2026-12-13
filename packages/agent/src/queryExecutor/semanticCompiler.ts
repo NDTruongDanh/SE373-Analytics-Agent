@@ -589,7 +589,34 @@ function isKnownFieldReference(raw: string): boolean {
   return false;
 }
 
-function normalizeIntentTimeRange(raw: string | null): { ok: true; value?: string } | { ok: false } {
+function questionMatchesExplicitMonth(question: string, year: number, month: number): boolean {
+  if (year < 1900 || year >= 9999) return false;
+  const normalizedQuestion = foldAsciiLower(question).replace(/[^a-z0-9]+/g, " ").trim();
+  if (
+    /\b(?:top|cao nhat|thap nhat|xep hang|so sanh|so voi|tang truong|thang truoc|month over month|compare|versus|previous month|luy ke|year to date)\b/.test(
+      normalizedQuestion,
+    ) ||
+    /\b(?:tu|from|since|den|toi|until|through)\b/.test(normalizedQuestion)
+  ) {
+    return false;
+  }
+  const mentioned: Array<{ year: number; month: number }> = [];
+  for (const m of normalizedQuestion.matchAll(/\b(?:thang|month)\s+(0?[1-9]|1[0-2])\s+(?:nam\s+)?(\d{4})\b/g)) {
+    mentioned.push({ month: Number(m[1]), year: Number(m[2]) });
+  }
+  for (const m of normalizedQuestion.matchAll(/\b([a-z]+)\s+(\d{4})\b/g)) {
+    const enMonth = EN_MONTH_NUMBERS[m[1] as string];
+    if (enMonth !== undefined) {
+      mentioned.push({ month: enMonth, year: Number(m[2]) });
+    }
+  }
+  return mentioned.length === 1 && mentioned[0]!.month === month && mentioned[0]!.year === year;
+}
+
+function normalizeIntentTimeRange(
+  raw: string | null,
+  question?: string,
+): { ok: true; value?: string } | { ok: false } {
   const trimmed = raw?.trim();
   if (!trimmed) return { ok: true };
   const isoMatch = ISO_DATE_RANGE_RE.exec(trimmed);
@@ -636,10 +663,12 @@ function normalizeIntentTimeRange(raw: string | null): { ok: true; value?: strin
   }
   const viMonth = VI_MONTH_RE.exec(folded);
   if (viMonth) {
-    return {
-      ok: true,
-      value: monthRangePredicate(Number(viMonth[3] as string), Number(viMonth[2] as string)),
-    };
+    const month = Number(viMonth[2] as string);
+    const year = Number(viMonth[3] as string);
+    if (question !== undefined && !questionMatchesExplicitMonth(question, year, month)) {
+      return { ok: false };
+    }
+    return { ok: true, value: monthRangePredicate(year, month) };
   }
   const viQuarter = VI_QUARTER_RE.exec(folded);
   if (viQuarter) {
@@ -665,7 +694,11 @@ function normalizeIntentTimeRange(raw: string | null): { ok: true; value?: strin
   if (enMonth) {
     const month = EN_MONTH_NUMBERS[enMonth[1] as string];
     if (month !== undefined) {
-      return { ok: true, value: monthRangePredicate(Number(enMonth[2] as string), month) };
+      const year = Number(enMonth[2] as string);
+      if (question !== undefined && !questionMatchesExplicitMonth(question, year, month)) {
+        return { ok: false };
+      }
+      return { ok: true, value: monthRangePredicate(year, month) };
     }
   }
   return { ok: false };
@@ -674,6 +707,7 @@ function normalizeIntentTimeRange(raw: string | null): { ok: true; value?: strin
 export function buildGovernedQueryFromIntent(
   intent: GovernedIntentLike,
   candidateTables?: readonly string[],
+  question?: string,
 ): GovernedQuery | undefined {
   const rawMetrics = [
     ...(intent.metric ? [intent.metric] : []),
@@ -694,7 +728,7 @@ export function buildGovernedQueryFromIntent(
     }
   }
 
-  const timeRangeResult = normalizeIntentTimeRange(intent.timeRange);
+  const timeRangeResult = normalizeIntentTimeRange(intent.timeRange, question);
   if (!timeRangeResult.ok) return undefined;
 
   const grains = new Set<string>();

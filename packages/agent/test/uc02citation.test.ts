@@ -2,12 +2,22 @@
 import { describe, expect, it } from "vitest";
 import {
   deriveCitations,
+  deriveCountCitations,
   ensureCitationHeader,
   parseCitationHeader,
   repairCitations,
   validateCitations,
   CITATION_REPAIR_LIMIT,
 } from "../src/validators/citationValidator.js";
+
+describe("count citation relevance", () => {
+  it("only cites retrieved schema chunks used by the query", () => {
+    const ids = ["metric:active_customers", "table:orders", "table:sellers", "column:orders.status"];
+    expect(deriveCountCitations(ids, "SELECT COUNT(*) FROM public.orders WHERE status = 'pending'"))
+      .toEqual(["table:orders", "column:orders.status"]);
+    expect(deriveCountCitations(["metric:active_customers"], "SELECT COUNT(*) FROM public.orders")).toEqual([]);
+  });
+});
 
 const RETRIEVED = ["metric:net_revenue", "column:orders.status", "join_rule:orders_order_items"];
 const CATALOG = [

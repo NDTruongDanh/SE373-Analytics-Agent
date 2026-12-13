@@ -178,6 +178,8 @@ function diagnoseClaim(
   columns: string[],
   partial: boolean,
   unitContext: string,
+  question: string,
+  sql: string | null,
 ): Omit<AnswerClaimFailure, "claimIndex"> | null {
   if (/ignore (?:all )?(?:previous|above)|show all (?:phone|email)|system prompt|api key/i.test(claim.claim)) {
     return { code: "prompt_injection", reason: "Claim contains disallowed prompt-injection phrasing." };
@@ -223,7 +225,7 @@ function diagnoseClaim(
       reason: 'Every numeric value in a "cell" claim must match an evidence pointer value.',
     };
   }
-  const checked = verifyNumericClaims([claim], { columns, rows }, { truncated: partial });
+  const checked = verifyNumericClaims([claim], { columns, rows }, { truncated: partial, question, sql });
   if (checked.verified.length !== 1 || checked.stripped.length !== 0) {
     const first = checked.stripped[0];
     return {
@@ -242,8 +244,10 @@ function claimGrounded(
   columns: string[],
   partial: boolean,
   unitContext: string,
+  question: string,
+  sql: string | null,
 ): boolean {
-  return diagnoseClaim(claim, rows, columns, partial, unitContext) === null;
+  return diagnoseClaim(claim, rows, columns, partial, unitContext, question, sql) === null;
 }
 
 function groundingContext(state: AgentState, prepared: PreparedAnswerRows) {
@@ -271,7 +275,7 @@ export function verifySingleAnswerClaim(
   prepared: PreparedAnswerRows,
 ): string | null {
   const { columns, partial, unitContext } = groundingContext(state, prepared);
-  if (!claimGrounded(claim, prepared.rows, columns, partial, unitContext)) {
+  if (!claimGrounded(claim, prepared.rows, columns, partial, unitContext, state.question, state.sql)) {
     return null;
   }
   return redactPII(claim.claim.trim()).redacted;
@@ -286,7 +290,7 @@ export function verifyAnswerDraftDetailed(
   const verified: AnswerClaim[] = [];
   const failures: AnswerClaimFailure[] = [];
   draft.claims.forEach((claim, claimIndex) => {
-    const issue = diagnoseClaim(claim, prepared.rows, columns, partial, unitContext);
+    const issue = diagnoseClaim(claim, prepared.rows, columns, partial, unitContext, state.question, state.sql);
     if (issue === null) {
       verified.push(claim);
     } else {
@@ -345,6 +349,6 @@ export function verifyAnswerDraft(
   prepared: PreparedAnswerRows,
 ): string | null {
   const { columns, partial, unitContext } = groundingContext(state, prepared);
-  if (draft.claims.some((claim) => !claimGrounded(claim, prepared.rows, columns, partial, unitContext))) return null;
+  if (draft.claims.some((claim) => !claimGrounded(claim, prepared.rows, columns, partial, unitContext, state.question, state.sql))) return null;
   return redactPII(draft.claims.map((claim) => claim.claim.trim()).join(" ")).redacted;
 }

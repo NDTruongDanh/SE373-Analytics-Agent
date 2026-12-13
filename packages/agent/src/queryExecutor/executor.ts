@@ -55,6 +55,7 @@ import {
 } from "./costPolicy.js";
 import { escapeUntrustedText, serializeUntrusted } from "../untrusted.js";
 import { DETAIL_QUERY_LIMIT, MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
+import { hasUnexpectedYearUpperBound } from "./timeScope.js";
 import { findRestrictedColumnMention, loadSqlIdentifierAliases } from "../semantic/catalog.js";
 import {
   escapedIlikePattern,
@@ -567,6 +568,20 @@ function normalizeDiagnosticValue(value: string): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
+function regionFilterMismatch(question: string, filters: readonly FilterLiteral[]): string | undefined {
+  const matches = [...question.normalize("NFC").matchAll(/(?:vùng|miền)\s+(bắc|trung|nam|tây|đông)(?![\p{L}\p{N}_])/giu)];
+  if (matches.length !== 1) return undefined;
+  const requested = matches[0]![1]!.toLocaleLowerCase("vi-VN");
+  const sameValue = filters.filter((filter) => normalizeDiagnosticValue(filter.literal) === normalizeDiagnosticValue(requested));
+  if (sameValue.some((filter) => filter.column.toLowerCase() === "province") &&
+      !sameValue.some((filter) => filter.column.toLowerCase() === "region_group")) {
+    return "The question specifies a region; use the appropriate region_group column, not province.";
+  }
+  const regions = sameValue.filter((filter) => filter.column.toLowerCase() === "region_group");
+  if (regions.length !== 1) return undefined;
+  const literal = regions[0]!.literal.normalize("NFC").toLocaleLowerCase("vi-VN");
+  return literal !== requested ? `Preserve the diacritics of the explicit region in the question: ${requested}.` : undefined;
+}
 function canonicalTableSet(tables: readonly string[]): string {
   const unique = new Set(tables.map((t) => t.toLowerCase()));
   return JSON.stringify([...unique].sort());
@@ -925,6 +940,13 @@ export class ValidatedQueryExecutor {
         sql = forcedSql;
         forcedSql = null;
         partials.lastSql = sql;
+        this.span({
+          node: "propose",
+          type: "node_done",
+          attempt,
+          durationMs: 0,
+          payload: { sql, strategy: isGoverned ? "governed_compiler" : "initial_sql" },
+        });
       } else {
         const check = checkBudget(budget);
         if (check.tripped) return budgetTrip(check.reason, attempt);
@@ -1208,6 +1230,29 @@ export class ValidatedQueryExecutor {
             attempts: attempt,
           };
         }
+      }
+      const mismatchedRegion = regionFilterMismatch(
+        input.question, stringFilterPredicates(guard.ast, catalog, guard.tables),
+      );
+      if (mismatchedRegion) {
+        lastError = dbToolError("INVALID_SQL", mismatchedRegion);
+        if (attempt < effectiveMaxAttempts) {
+          repairFeedback = feedbackFor(lastError);
+          this.span({ node: "repair", type: "node_done", attempt,
+            payload: { code: lastError.code, strategy: "region_filter", nextAttempt: attempt + 1 } });
+          continue;
+        }
+        return executorFailure(lastError, sql, attempt);
+      }
+      if (hasUnexpectedYearUpperBound(input.question, sql)) {
+        lastError = dbToolError("INVALID_SQL", "The question asks for data from a year onward; do not add an end date.");
+        if (attempt < effectiveMaxAttempts) {
+          repairFeedback = feedbackFor(lastError);
+          this.span({ node: "repair", type: "node_done", attempt,
+            payload: { code: lastError.code, strategy: "open_ended_time_scope", nextAttempt: attempt + 1 } });
+          continue;
+        }
+        return executorFailure(lastError, sql, attempt);
       }
       const gate = localQuerySafetyGate(
         sql,

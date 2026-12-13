@@ -161,6 +161,17 @@ export function deriveCitations(
   return [...new Set(base)].slice(0, Math.max(1, max));
 }
 
+export function deriveCountCitations(retrievedChunkIds: string[], sql: string): string[] {
+  const body = sql.replace(/^\s*--[^\n]*\n/, "");
+  return [...new Set(retrievedChunkIds.filter((id) => {
+    const match = /^(table|column):([a-z_][a-z0-9_]*)(?:\.([a-z_][a-z0-9_]*))?$/i.exec(id);
+    if (!match || (match[1] === "column" && !match[3])) return false;
+    const table = match[2]!;
+    const referencedTable = new RegExp(`\\b(?:from|join)\\s+(?:public\\.)?${table}\\b`, "i").test(body);
+    return referencedTable && (match[1] === "table" || new RegExp(`\\b${match[3]}\\b`, "i").test(body));
+  }))].slice(0, 5);
+}
+
 export function repairCitations(
   input: ValidateCitationsInput,
   maxRepairs: number = CITATION_REPAIR_LIMIT,

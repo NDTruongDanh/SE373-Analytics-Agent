@@ -1,0 +1,9 @@
+{
+  "sourceCommit": "bb22797",
+  "actualRows": 5,
+  "referenceRows": 5,
+  "orderedRowsMatch": true,
+  "chartType": "bar",
+  "chartMatches": true,
+  "reference": "Independent agent_ro net_revenue oracle, including returned orders"
+}

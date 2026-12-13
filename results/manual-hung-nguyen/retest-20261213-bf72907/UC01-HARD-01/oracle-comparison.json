@@ -1,0 +1,9 @@
+{
+  "sourceCommit": "bf72907",
+  "actualRows": 9,
+  "referenceRows": 9,
+  "mismatches": 0,
+  "chartType": "line",
+  "chartMatches": true,
+  "reference": "Independent agent_ro reference-current.json; tolerance 0.00001 percentage points"
+}

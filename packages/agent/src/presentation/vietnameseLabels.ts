@@ -43,6 +43,7 @@ const COLUMN_LABEL_MAP: Record<string, string> = {
   payment_value: "Giá trị thanh toán (VNĐ)",
   total_payment: "Giá trị thanh toán (VNĐ)",
   discount_pct: "Mức giảm giá (%)",
+  mom_pct: "Tăng trưởng so với tháng trước (%)",
   score: "Điểm đánh giá",
   avg_score: "Điểm đánh giá",
   rating: "Điểm đánh giá",

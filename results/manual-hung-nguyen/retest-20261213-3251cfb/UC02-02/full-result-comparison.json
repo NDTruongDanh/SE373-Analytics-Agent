@@ -1,0 +1,12 @@
+{
+  "identity": {
+    "role": "agent_ro",
+    "read_only": "on"
+  },
+  "method": "Compare system SQL with output LIMIT removed to independent reference; SELECT only",
+  "actualRows": 83320,
+  "referenceRows": 83320,
+  "uniqueOrderIds": 83320,
+  "mismatch": 0,
+  "missing": 0
+}

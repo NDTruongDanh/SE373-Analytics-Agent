@@ -1143,6 +1143,8 @@ export interface ClaimBuffer {
 export interface VerifyClaimsOptions {
   eventIds?: readonly string[];
   truncated?: boolean;
+  question?: string;
+  sql?: string | null;
 }
 
 export function verifyNumericClaims(
@@ -1156,7 +1158,17 @@ export function verifyNumericClaims(
   const truncated = Boolean(opts.truncated);
 
   insights.forEach((insight, claimIndex) => {
-    const numbers = extractClaimNumbers(insight.claim);
+    const topLimit = /\btop\s*(\d+)\b/i.exec(opts.question ?? "")?.[1];
+    const limited = topLimit && new RegExp(`\\blimit\\s+${topLimit}\\b`, "i").test(opts.sql ?? "");
+    if (limited && RANK_ONE_ASC_RE.test(insight.claim) && !/(?:trong|among|within)\s+(?:(?:nhóm|số)\s+)?(?:top|\d+|các)/iu.test(insight.claim)) {
+      stripped.push({ claimIndex, claim: insight.claim, expected: `scope within top ${topLimit}`,
+        reason: "A lowest-rank claim over a top-N result must state its limited scope." });
+      return;
+    }
+    const validationClaim = limited
+      ? insight.claim.replace(new RegExp(`\\btop\\s*${topLimit}\\b`, "ig"), "nhóm được chọn")
+      : insight.claim;
+    const numbers = extractClaimNumbers(validationClaim);
     const badPointer = insight.evidence.find(
       (pointer) => !pointerBufferValid(pointer, buffer),
     );
@@ -1174,7 +1186,7 @@ export function verifyNumericClaims(
     if (insight.derivation !== undefined) {
       const derivationFailure = verifyDeclaredDerivation(
         insight.derivation,
-        insight,
+        validationClaim === insight.claim ? insight : { ...insight, claim: validationClaim },
         claimIndex,
         numbers,
         buffer,
