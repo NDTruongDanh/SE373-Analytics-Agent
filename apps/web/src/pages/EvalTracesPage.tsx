@@ -2,7 +2,6 @@ import {
   Button,
   Callout,
   Card,
-  CardHeader,
   CodeBlock,
   Steps,
   StepsItem,
@@ -18,8 +17,15 @@ import {
   TabsTrigger,
   Tag,
 } from "@openuidev/react-ui";
-import { Code2, Eye, Layers, Terminal } from "lucide-react";
+import { Code2, Eye, Terminal, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   useOptionalWorkspace,
   type SessionTraceEntry,
@@ -44,6 +50,7 @@ function traceStatusTag(status: SessionTraceEntry["status"]): {
 export function EvalTracesPage() {
   const workspace = useOptionalWorkspace();
   const traces = workspace?.sessionTraces ?? [];
+  const clearSessionTraces = workspace?.clearSessionTraces;
   const [activeTab, setActiveTab] = useState<string>("session");
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
@@ -76,16 +83,29 @@ export function EvalTracesPage() {
 
   return (
     <div className="workspace-page">
-      <header className="workspace-page-header">
-        <div className="flex flex-col gap-2">
+      <header className="workspace-page-header flex-col items-stretch gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <h1 className="workspace-page-title">
             Trace &amp; Đánh giá
           </h1>
-          <p className="m-0 text-base text-muted-foreground">
-            Theo dõi dấu vết thực thi trực tiếp từ luồng SSE trong phiên hiện tại, bảng dữ liệu đã
-            truy cập và truy vấn SQL đề xuất đã ẩn PII.
-          </p>
+          {traces.length > 0 && clearSessionTraces && (
+            <Button
+              variant="secondary"
+              size="small"
+              onClick={() => {
+                clearSessionTraces();
+                setSelectedRunId(null);
+              }}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              Xóa lịch sử trace
+            </Button>
+          )}
         </div>
+        <p className="m-0 max-w-[72ch] text-base text-muted-foreground">
+          Theo dõi dấu vết thực thi trực tiếp từ luồng SSE (được lưu cục bộ qua các lần tải lại
+          trang), bảng dữ liệu đã truy cập và truy vấn SQL đề xuất đã ẩn PII.
+        </p>
       </header>
 
       <div className="grid gap-3 @md:grid-cols-2 @3xl:grid-cols-4 @3xl:gap-4">
@@ -110,7 +130,7 @@ export function EvalTracesPage() {
       <Card variant="card" width="full" className="workspace-card text-sm">
         <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="keyboard-focus">
-            <TabsTrigger value="session" text="Phiên hiện tại" />
+            <TabsTrigger value="session" text="Danh sách phiên" />
             <TabsTrigger value="detail" text="Chi tiết Trace" />
           </TabsList>
 
@@ -127,16 +147,20 @@ export function EvalTracesPage() {
                 </p>
               </div>
             ) : (
-              <div>
+              <div className="overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Run ID</TableHead>
+                      <TableHead className="w-36 whitespace-nowrap">Run ID</TableHead>
                       <TableHead>Câu hỏi</TableHead>
-                      <TableHead>Trạng thái</TableHead>
+                      <TableHead className="whitespace-nowrap">Trạng thái</TableHead>
                       <TableHead>Bảng sử dụng</TableHead>
-                      <TableHead align="right">Số bước</TableHead>
-                      <TableHead align="right">Chi tiết</TableHead>
+                      <TableHead align="right" className="whitespace-nowrap">
+                        Số bước
+                      </TableHead>
+                      <TableHead align="center" className="whitespace-nowrap">
+                        <div className="flex justify-center">Chi tiết</div>
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -144,13 +168,16 @@ export function EvalTracesPage() {
                       const badge = traceStatusTag(trace.status);
                       return (
                         <TableRow key={trace.runId}>
-                          <TableCell className="font-mono text-xs text-foreground">
+                          <TableCell
+                            title={trace.runId}
+                            className="max-w-36 truncate font-mono text-xs text-foreground"
+                          >
                             {trace.runId}
                           </TableCell>
                           <TableCell className="max-w-xs truncate font-medium text-foreground">
                             {trace.question}
                           </TableCell>
-                          <TableCell>
+                          <TableCell className="whitespace-nowrap">
                             <Tag variant={badge.variant} size="sm" text={badge.label} />
                           </TableCell>
                           <TableCell>
@@ -164,19 +191,21 @@ export function EvalTracesPage() {
                               )}
                             </div>
                           </TableCell>
-                          <TableCell align="right" className="tabular-nums">
+                          <TableCell align="right" className="whitespace-nowrap tabular-nums">
                             {trace.steps.length}
                           </TableCell>
-                          <TableCell align="right">
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="extra-small"
-                              iconLeft={<Eye className="size-3" aria-hidden="true" />}
-                              onClick={() => inspectTrace(trace.runId)}
-                            >
-                              Xem
-                            </Button>
+                          <TableCell align="center" className="whitespace-nowrap">
+                            <div className="flex justify-center">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="extra-small"
+                                iconLeft={<Eye className="size-3" aria-hidden="true" />}
+                                onClick={() => inspectTrace(trace.runId)}
+                              >
+                                Xem
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       );
@@ -194,45 +223,24 @@ export function EvalTracesPage() {
               </p>
             ) : (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                  <CardHeader
-                    icon={<Layers className="size-4 text-primary" aria-hidden="true" />}
-                    title={
-                      <span className="text-sm font-semibold text-foreground">
-                        {selectedTrace.question}
-                      </span>
-                    }
-                    subtitle={
-                      <span className="font-mono text-xs text-muted-foreground">
-                        runId: {selectedTrace.runId}
-                        {selectedTrace.threadId ? ` · threadId: ${selectedTrace.threadId}` : ""} ·
-                        bắt đầu: {selectedTrace.startedAt}
-                      </span>
-                    }
-                  />
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Tag
-                      variant={traceStatusTag(selectedTrace.status).variant}
-                      size="sm"
-                      text={traceStatusTag(selectedTrace.status).label}
-                    />
-                  </div>
-                </div>
-
                 {traces.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-3">
                     <span className="text-muted-foreground">Chọn phiên chạy:</span>
-                    {traces.map((trace) => (
-                      <Button
-                        key={trace.runId}
-                        type="button"
-                        variant={trace.runId === selectedTrace.runId ? "primary" : "secondary"}
-                        size="extra-small"
-                        onClick={() => setSelectedRunId(trace.runId)}
+                    <Select value={selectedTrace.runId} onValueChange={setSelectedRunId}>
+                      <SelectTrigger
+                        aria-label="Chọn phiên chạy"
+                        className="min-h-11 w-full max-w-sm font-mono text-xs"
                       >
-                        {trace.runId}
-                      </Button>
-                    ))}
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {traces.map((trace) => (
+                          <SelectItem key={trace.runId} value={trace.runId} className="font-mono text-xs">
+                            {trace.runId}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 )}
 
@@ -244,7 +252,7 @@ export function EvalTracesPage() {
                   />
                 )}
 
-                <div className="flex flex-wrap gap-4">
+                <div className="flex flex-col gap-4">
                   <div className="space-y-1">
                     <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                       Bảng đã truy cập
