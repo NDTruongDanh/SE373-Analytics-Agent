@@ -31,6 +31,8 @@ import { cn } from "@/lib/utils";
 import {
   detectPremiseContradiction,
   formatMetricValue,
+  formatRcaPathLabel,
+  formatRcaSummaryNatural,
   formatSignedDelta,
   formatSignedPct,
   resolveRcaSteps,
@@ -264,10 +266,11 @@ export function RootCauseView({
         ? answer.primaryCauses.filter((cause) => cause.axis === "dimension")
         : answer.primaryCauses;
       return causes.map((cause) => ({
-        label:
-          cause.dimensionPath.length > 0
-            ? cause.dimensionPath.join(" > ")
-            : (cause.dimensionValue ?? cause.dimensionOrFactor),
+        label: formatRcaPathLabel(
+          cause.dimensionPath,
+          cause.dimensionValue ?? cause.dimensionOrFactor,
+          " > ",
+        ),
         delta: cause.delta,
         contributionPct: cause.contributionPct,
       }));
@@ -279,10 +282,11 @@ export function RootCauseView({
       : doneSteps;
     if (chartSteps.length > 0) {
       return chartSteps.map((step) => ({
-        label:
-          step.dimensionPath.length > 0
-            ? step.dimensionPath.join(" > ")
-            : (step.dimensionValue ?? step.dimensionOrFactor),
+        label: formatRcaPathLabel(
+          step.dimensionPath,
+          step.dimensionValue ?? step.dimensionOrFactor,
+          " > ",
+        ),
         delta: step.delta,
         contributionPct: step.contributionPct,
       }));
@@ -356,20 +360,22 @@ export function RootCauseView({
     const items =
       answer && answer.primaryCauses.length > 0
         ? answer.primaryCauses.map((c) => ({
-            label:
-              c.dimensionPath.length > 0
-                ? c.dimensionPath.join(" > ")
-                : (c.dimensionValue ?? c.dimensionOrFactor),
+            label: formatRcaPathLabel(
+              c.dimensionPath,
+              c.dimensionValue ?? c.dimensionOrFactor,
+              " > ",
+            ),
             delta: c.delta,
             contributionPct: c.contributionPct,
           }))
         : effectiveMetricType === "ratio" ? [] : effectiveSteps
             .filter((s) => s.status === "done" && s.axis === "dimension")
             .map((s) => ({
-              label:
-                s.dimensionPath.length > 0
-                  ? s.dimensionPath.join(" > ")
-                  : (s.dimensionValue ?? s.dimensionOrFactor),
+              label: formatRcaPathLabel(
+                s.dimensionPath,
+                s.dimensionValue ?? s.dimensionOrFactor,
+                " > ",
+              ),
               delta: s.delta,
               contributionPct: s.contributionPct,
             }));
@@ -685,8 +691,8 @@ export function RootCauseView({
                       data-testid={`rca-chart-mode-${mode}`}
                       className={
                         active
-                          ? "keyboard-focus rounded-md bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-xs"
-                          : "keyboard-focus rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
+                          ? "keyboard-focus rounded-md bg-background px-3 py-1 text-xs font-medium text-foreground shadow-xs"
+                          : "keyboard-focus rounded-md px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
                       }
                     >
                       {label}
@@ -731,10 +737,13 @@ export function RootCauseView({
           ) : (
             <ul className="stagger-children m-0 list-none space-y-3 p-0">
               {answer.primaryCauses.map((cause, index) => {
-                const pathLabel =
-                  cause.dimensionPath.length > 0
-                    ? cause.dimensionPath.join(" → ")
-                    : (cause.dimensionValue ?? cause.dimensionOrFactor);
+                const pathLabel = formatRcaPathLabel(
+                  cause.dimensionPath,
+                  cause.dimensionValue ?? cause.dimensionOrFactor,
+                );
+                const naturalSummary = cause.summaryVi
+                  ? formatRcaSummaryNatural(cause.summaryVi)
+                  : "";
                 const barWidth = Math.min(100, Math.max(4, Math.abs(cause.contributionPct)));
                 const grossShare =
                   offsettingSummary && offsettingSummary.grossMovement > 0
@@ -758,10 +767,10 @@ export function RootCauseView({
                           </span>
                           <strong className="text-sm text-foreground">{pathLabel}</strong>
                         </div>
-                        {cause.summaryVi && (
-                          <p className="m-0 leading-relaxed text-foreground">{cause.summaryVi}</p>
+                        {naturalSummary && (
+                          <p className="m-0 leading-relaxed text-foreground">{naturalSummary}</p>
                         )}
-                        {!cause.summaryVi && cause.hypothesis && (
+                        {!naturalSummary && cause.hypothesis && (
                           <p className="m-0 text-muted-foreground">{cause.hypothesis}</p>
                         )}
                       </div>

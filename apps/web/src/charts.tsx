@@ -145,8 +145,8 @@ export function InsightChart({ title, report, lang, streaming = false, saveable 
                     onClick={() => setSelectedMode(option.mode)}
                     className={
                       active
-                        ? "keyboard-focus rounded-md bg-background px-2.5 py-1 text-xs font-medium text-foreground shadow-xs"
-                        : "keyboard-focus rounded-md px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
+                        ? "keyboard-focus rounded-md bg-background px-3 py-1 text-xs font-medium text-foreground shadow-xs"
+                        : "keyboard-focus rounded-md px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-background/60 hover:text-foreground"
                     }
                   >
                     {option.label}

@@ -219,7 +219,7 @@
 
 @layer components {
   .workspace-page {
-    @apply @container mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:gap-8 sm:px-6 lg:gap-10 lg:px-8;
+    @apply @container mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 sm:gap-8 sm:px-6 lg:px-8;
   }
 
   .workspace-page-header {
@@ -293,6 +293,10 @@
 
   .openui-table-cell, .openui-table-head {
     @apply px-3 py-2 text-sm;
+  }
+
+  .openui-step-details {
+    @apply items-start text-left;
   }
 
   .chat-gutter {

@@ -63,6 +63,66 @@ export function unexploredReasonLabel(reason: string): string {
   }
 }
 
+const RCA_SEGMENT_LABELS: Record<string, string> = {
+  formula: "Yếu tố cấu thành",
+  delivered_aov: "Giá trị đơn hàng trung bình",
+  aov: "Giá trị đơn hàng trung bình",
+  delivered_orders: "Số lượng đơn giao thành công",
+  orders: "Số lượng đơn hàng",
+  delivered_revenue: "Doanh thu từ đơn giao thành công",
+  return_deductions: "Khoản khấu trừ do hoàn trả",
+  returns: "Đơn hoàn trả",
+  return_rate: "Tỷ lệ hoàn trả",
+  cancellation_rate: "Tỷ lệ hủy đơn",
+  net_revenue: "Doanh thu thuần",
+  gmv: "Tổng giá trị giao dịch",
+  review_score_avg: "Điểm đánh giá trung bình",
+  region: "Khu vực",
+  region_group: "Khu vực",
+  channel: "Kênh bán",
+  channel_id: "Kênh bán",
+  category: "Ngành hàng",
+  payment_method: "Phương thức thanh toán",
+  province: "Tỉnh/Thành phố",
+};
+
+export function formatRcaSegmentLabel(segment: string): string {
+  const trimmed = segment.trim();
+  const mapped = RCA_SEGMENT_LABELS[trimmed.toLowerCase()];
+  if (mapped) return mapped;
+  if (/^[a-z0-9_]+$/i.test(trimmed)) {
+    return trimmed.replaceAll("_", " ");
+  }
+  return trimmed;
+}
+
+export function formatRcaPathLabel(
+  dimensionPath: readonly string[],
+  fallback?: string,
+  separator = " → ",
+): string {
+  const parts =
+    dimensionPath.length > 0 && dimensionPath[0]?.toLowerCase() === "formula"
+      ? dimensionPath.slice(1)
+      : dimensionPath;
+  if (parts.length > 0) {
+    return parts.map(formatRcaSegmentLabel).join(separator);
+  }
+  return fallback ? formatRcaSegmentLabel(fallback) : "";
+}
+
+export function formatRcaSummaryNatural(summaryVi: string): string {
+  const trimmed = summaryVi.trim();
+  if (!trimmed) return "";
+  let text = trimmed.replace(/^Tổ hợp\s*\[[^\]]+\]\s*:\s*/i, "");
+  text = text.replace(/\b(giảm|tăng)\s+-(\d)/gi, "$1 $2");
+  text = text.replace(/\(([\d.,]+%)\s+tổng biến động\)\.?$/i, "— chiếm $1 tổng biến động.");
+  if (text.length > 0) {
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+  }
+  return text;
+}
+
 export function resolveRcaSteps(
   stepsProp: PlanStep[] | undefined,
   plan: AnalysisPlan | null | undefined,

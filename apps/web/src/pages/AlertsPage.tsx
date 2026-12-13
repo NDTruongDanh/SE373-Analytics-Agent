@@ -8,7 +8,7 @@ export function AlertsPage() {
           <h1 className="workspace-page-title">
             Cảnh báo bất thường
           </h1>
-          <p className="m-0 text-base text-muted-foreground">
+          <p className="m-0 max-w-[72ch] text-base text-muted-foreground">
             Theo dõi biến động chỉ số theo z-score &amp; WoW%, khoanh vùng phân đoạn và kích hoạt quét
             thủ công theo ngày.
           </p>
