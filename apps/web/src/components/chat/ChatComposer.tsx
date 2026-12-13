@@ -31,6 +31,7 @@ export interface ChatComposerProps {
   approvalMode?: ApprovalMode;
   onApprovalModeChange?: (mode: ApprovalMode) => void;
   threadId?: string | null;
+  promptHistory?: readonly string[];
   busy: boolean;
   waiting: boolean;
   docked?: boolean;
@@ -54,6 +55,8 @@ export function ChatComposer({
   vizPhase = "idle",
   approvalMode = "default",
   onApprovalModeChange,
+  threadId,
+  promptHistory,
   busy,
   waiting,
   docked = false,
@@ -69,6 +72,11 @@ export function ChatComposer({
   const sendBtnRef = useRef<HTMLButtonElement>(null);
   const wasReadyRef = useRef(false);
   const wasBusyRef = useRef(busy);
+  const historyCursor = useRef<{ index: number; draft: string } | null>(null);
+
+  useEffect(() => {
+    historyCursor.current = null;
+  }, [promptHistory, threadId]);
 
   const setTaRef = useCallback(
     (node: HTMLTextAreaElement | null) => {
@@ -154,13 +162,41 @@ export function ChatComposer({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();
     } else if (event.key === "Escape" && busy && onStop) {
       event.preventDefault();
       event.stopPropagation();
       onStop();
+    } else if (
+      !disabled &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown") &&
+      !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      promptHistory?.length
+    ) {
+      const { selectionStart, selectionEnd } = event.currentTarget;
+      if (selectionStart !== selectionEnd) return;
+
+      const cursor = historyCursor.current;
+      const position = cursor && promptHistory[cursor.index] === value ? cursor : null;
+      const up = event.key === "ArrowUp";
+      const browsingAtEnd = position && selectionStart === value.length;
+      if (!browsingAtEnd && (up ? value.slice(0, selectionStart) : value.slice(selectionStart)).includes("\n")) return;
+      if (!position && !up) return;
+
+      event.preventDefault();
+      const index = (position?.index ?? promptHistory.length) + (up ? -1 : 1);
+      if (index < 0) return;
+      const draft = position?.draft ?? value;
+      if (index >= promptHistory.length) {
+        historyCursor.current = null;
+        onChange(draft);
+      } else {
+        historyCursor.current = { index, draft };
+        onChange(promptHistory[index]!);
+      }
     }
   }
 
@@ -175,18 +211,18 @@ export function ChatComposer({
     <div
       className={cn(
         "w-full",
-        docked && "shrink-0 px-4 pt-4 pb-3",
+        docked && "chat-gutter chat-dock shrink-0 pt-4",
       )}
     >
       <div
         ref={rootRef}
-        className={cn("u452 mx-auto w-full max-w-3xl", busy && "is-gen")}
+        className={cn("u452 mx-auto flex w-full max-w-chat flex-col gap-2", busy && "is-gen")}
       >
         <form
           ref={formRef}
           onSubmit={handleFormSubmit}
           onMouseDown={handleBoxMouseDown}
-          className="u452-box rounded-3xl bg-card"
+          className="u452-box flex flex-col rounded-3xl bg-card px-4"
         >
           <i className="u452-glow" aria-hidden="true" />
           <label className="sr-only" htmlFor="question">
@@ -198,17 +234,20 @@ export function ChatComposer({
             rows={docked ? 1 : 2}
             placeholder={placeholder}
             value={value}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => {
+              historyCursor.current = null;
+              onChange(event.target.value);
+            }}
             onKeyDown={handleKeyDown}
             disabled={disabled}
             className={cn(
-              "u452-ta block max-h-44 w-full resize-none rounded-t-3xl bg-transparent px-5 pt-4 pb-2 text-base leading-relaxed text-card-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-60",
-              docked ? "min-h-12" : "min-h-22",
+              "u452-ta block max-h-44 w-full resize-none rounded-t-3xl bg-transparent py-3 text-base text-card-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-60",
+              docked ? "min-h-12" : "min-h-20",
             )}
           />
 
-          <div className="mx-4 flex flex-wrap items-center justify-between gap-2 border-t border-border py-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-2">
+            <div className="flex flex-wrap items-center gap-2">
               {onApprovalModeChange && (
                 <Select
                   value={approvalMode}
@@ -223,7 +262,7 @@ export function ChatComposer({
                         : "Mặc định: luôn yêu cầu phê duyệt trong khung chat trước khi thực thi thao tác"
                     }
                     className={cn(
-                      "keyboard-focus h-8 w-auto min-w-0 cursor-pointer gap-1.5 rounded-full border border-border px-2.5 py-0 text-xs font-medium shadow-none transition-colors motion-reduce:transition-none",
+                      "keyboard-focus min-h-11 w-auto min-w-0 cursor-pointer gap-2 rounded-full border border-border px-3 py-2 text-sm font-medium shadow-none transition-colors motion-reduce:transition-none",
                       approvalMode === "yolo"
                         ? "border-warning/30 bg-warning-surface text-warning hover:bg-warning-surface/80"
                         : "bg-muted/70 text-foreground hover:bg-muted",
@@ -246,8 +285,9 @@ export function ChatComposer({
             </div>
 
             <div className="ml-auto flex items-center gap-2">
-              <span className="hidden text-[11px] text-muted-foreground sm:inline">
+              <span className="hidden text-xs text-muted-foreground @lg:inline">
                 Enter để gửi · Shift+Enter xuống dòng
+                {promptHistory?.length ? " · ↑/↓ xem lịch sử" : null}
               </span>
               {busy && onStop ? (
                 <button
@@ -268,8 +308,8 @@ export function ChatComposer({
                       : undefined
                   }
                   className={cn(
-                    "u452-send keyboard-focus inline-flex h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary text-xs font-semibold text-primary-foreground",
-                    vizPhase === "idle" ? "w-10 px-0" : "px-3.5",
+                    "u452-send keyboard-focus inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-full bg-primary py-2 text-sm font-semibold text-primary-foreground",
+                    vizPhase === "idle" ? "w-11 px-0" : "px-4",
                     "enabled:hover:bg-primary-hover enabled:active:bg-primary-active",
                     "disabled:pointer-events-none disabled:opacity-50",
                   )}
@@ -295,7 +335,7 @@ export function ChatComposer({
                   disabled={!canSubmit}
                   aria-label="Gửi câu hỏi"
                   className={cn(
-                    "u452-send keyboard-focus inline-flex h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground",
+                    "u452-send keyboard-focus inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground",
                     "enabled:hover:bg-primary-hover enabled:active:bg-primary-active",
                     "disabled:cursor-default disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100",
                   )}
@@ -309,7 +349,7 @@ export function ChatComposer({
           </div>
         </form>
         {docked && (
-          <p className="mt-2 text-center text-[11px] text-muted-foreground/80">
+          <p className="text-center text-xs text-muted-foreground">
             Kết quả được kiểm chứng an toàn và bảo vệ dữ liệu nhạy cảm.
           </p>
         )}

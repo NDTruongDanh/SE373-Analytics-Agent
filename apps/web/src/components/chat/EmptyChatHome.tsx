@@ -49,9 +49,9 @@ export function EmptyChatHome({
   textareaRef,
 }: EmptyChatHomeProps) {
   return (
-    <div className="nao-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-8 sm:px-8 sm:py-14">
-      <div className="@container mx-auto my-auto w-full max-w-3xl">
-        <h1 className="mx-auto mb-7 max-w-[20ch] text-center font-display text-3xl/10 font-semibold tracking-tight text-balance @lg:mb-10 @lg:text-5xl/14">
+    <div className="nao-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto chat-gutter py-6 sm:py-8">
+      <div className="mx-auto my-auto flex w-full max-w-chat flex-col gap-6">
+        <h1 className="mx-auto max-w-[22ch] text-center font-display text-2xl font-semibold text-balance @lg:text-3xl">
           Bạn muốn phân tích dữ liệu gì?
         </h1>
 
@@ -67,23 +67,23 @@ export function EmptyChatHome({
           textareaRef={textareaRef}
         />
 
-        <section className="mt-8" aria-labelledby="chat-suggestions-heading">
-          <h2 id="chat-suggestions-heading" className="mb-3 text-sm font-semibold text-foreground">
+        <section className="flex flex-col gap-4 @lg:gap-6" aria-labelledby="chat-suggestions-heading">
+          <h2 id="chat-suggestions-heading" className="text-xl font-semibold text-foreground">
             Gợi ý gửi ngay
           </h2>
-          <div className="grid gap-2.5 @lg:grid-cols-2">
+          <div className="grid gap-3 @lg:grid-cols-2">
             {DEFAULT_SUGGESTIONS.map(({ icon: Icon, prompt }) => (
               <button
                 key={prompt}
                 type="button"
                 disabled={busy || waiting}
                 onClick={() => onSelectSuggestion(prompt, true)}
-                className="keyboard-focus group flex min-h-17 items-center gap-3 rounded-3xl border border-border bg-card py-2.5 pr-4 pl-2.5 text-left text-sm/5 font-medium text-card-foreground transition-colors enabled:hover:border-input enabled:hover:bg-muted motion-reduce:transition-none"
+                className="keyboard-focus group flex min-w-0 items-center gap-3 rounded-3xl border border-border bg-card px-4 py-3 text-left text-sm font-medium text-card-foreground transition-colors enabled:hover:border-input enabled:hover:bg-muted motion-reduce:transition-none"
               >
                 <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-primary">
                   <Icon className="size-4.5" aria-hidden="true" />
                 </span>
-                <span className="min-w-0 flex-1">{prompt}</span>
+                <span className="min-w-0 flex-1 wrap-anywhere">{prompt}</span>
                 <ArrowUpRight
                   className="size-4 shrink-0 text-muted-foreground group-hover:text-primary"
                   aria-hidden="true"
@@ -93,8 +93,8 @@ export function EmptyChatHome({
           </div>
         </section>
 
-        <section className="mt-6 border-t border-border pt-5" aria-labelledby="chat-starters-heading">
-          <h2 id="chat-starters-heading" className="mb-2 text-sm font-semibold text-foreground">
+        <section className="flex flex-col gap-4 border-t border-border pt-4 @lg:gap-6" aria-labelledby="chat-starters-heading">
+          <h2 id="chat-starters-heading" className="text-xl font-semibold text-foreground">
             Điền để chỉnh
           </h2>
           <div className="flex flex-wrap gap-2">
@@ -104,7 +104,7 @@ export function EmptyChatHome({
                 type="button"
                 disabled={busy || waiting}
                 onClick={() => onSelectSuggestion(starter, false)}
-                className="keyboard-focus inline-flex min-h-10 items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium text-card-foreground transition-colors enabled:hover:bg-muted motion-reduce:transition-none"
+                className="keyboard-focus inline-flex min-h-11 items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium text-card-foreground transition-colors enabled:hover:bg-muted motion-reduce:transition-none"
               >
                 <Icon className="size-4 shrink-0 text-primary" aria-hidden="true" />
                 {title}

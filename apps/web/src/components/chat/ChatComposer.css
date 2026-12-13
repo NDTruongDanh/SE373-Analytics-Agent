@@ -41,6 +41,7 @@
 
 .u452-glow {
   position: absolute;
+  /* Match the animated glow to the 1.5px focus outline. */
   inset: -1.5px;
   border-radius: inherit;
   padding: 2px;
@@ -81,8 +82,8 @@
 
 .u452-fly {
   position: absolute;
-  font-size: 16px;
-  line-height: 1.625;
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
   color: var(--card-foreground);
   white-space: pre-wrap;
   word-break: break-word;
@@ -112,11 +113,10 @@
 
 .u452-sq {
   position: absolute;
-  left: 50%;
-  top: 50%;
+  inset: 0;
   width: 10px;
   height: 10px;
-  margin: -5px 0 0 -5px;
+  margin: auto;
   border-radius: 2.5px;
   background: currentColor;
   opacity: 0;
