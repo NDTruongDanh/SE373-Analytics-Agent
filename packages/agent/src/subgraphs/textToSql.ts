@@ -585,9 +585,17 @@ function isOrphanChannelCount(question: string): boolean {
 
 function selectedRangeCountIntent(state: AgentState): AgentState["intent"] {
   const question = foldAscii(state.question);
-  if (isOrphanChannelCount(state.question) && state.intent.dimensions.length === 0 &&
+  const explicitBreakdown = /\b(?:theo|moi|tung|by|per|each|breakdown)\b/.test(question);
+  const onlyChannelDimensions = state.intent.dimensions.every((dimension) =>
+    /^(?:channels?\.)?(?:channel|channel_id|channel_name)$/.test(dimension.toLowerCase()),
+  );
+  const onlyOrderCountMetrics = [state.intent.metric, ...state.intent.requestedMetrics]
+    .filter((metric): metric is string => typeof metric === "string" && metric.trim().length > 0)
+    .every((metric) => ["order_count", "orphan_channel_order_count"].includes(normalizeMetricName(metric) ?? ""));
+  if (isOrphanChannelCount(state.question) && !explicitBreakdown && onlyChannelDimensions &&
+      onlyOrderCountMetrics &&
       state.intent.schemaEntities.includes("orders") && state.intent.schemaEntities.includes("channels")) {
-    return { ...state.intent, metric: "orphan_channel_order_count", requestedMetrics: [],
+    return { ...state.intent, metric: "orphan_channel_order_count", requestedMetrics: [], dimensions: [],
       filters: state.intent.filters.filter((filter) => !/(?:^|\.)channel_id$/.test(filter.field.toLowerCase())) };
   }
   if (!state.intent.timeRange || state.intent.metric !== null || state.intent.requestedMetrics.length > 0 ||

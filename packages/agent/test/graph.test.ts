@@ -546,7 +546,7 @@ describe("root graph seam", () => {
       textToSql: {
         listTables: async () => [{ name: "orders", schema: "public" }, { name: "channels", schema: "public" }],
         intentModel: { withStructuredOutput: () => ({ invoke: async () => ({
-          metric: null, dimensions: [], filters: [{ field: "channel_id", operator: "not_in", value: ["web"] }],
+          metric: null, dimensions: ["channel"], filters: [{ field: "channel_id", operator: "not_in", value: ["web"] }],
           timeRange: null, requestedMetrics: [], schemaEntities: ["channels"], queryMode: "standard_query" as const,
         }) }) },
         executor: {
@@ -568,9 +568,34 @@ describe("root graph seam", () => {
       expect(run.candidateTables).toEqual(expect.arrayContaining(["orders", "channels"]));
       expect(run.governedQuery?.metrics).toContain("orphan_channel_order_count");
       expect(run.governedQuery?.filters).toEqual([]);
+      expect(run.governedQuery?.dimensions).toEqual([]);
     }
   });
 
+  it("keeps a user-requested channel breakdown instead of replacing it with a scalar count", async () => {
+    const runs: ExecutorRunInput[] = [];
+    const graph = buildRootGraph({
+      retrieve: async () => ({}),
+      textToSql: {
+        listTables: async () => [{ name: "orders", schema: "public" }, { name: "channels", schema: "public" }],
+        intentModel: { withStructuredOutput: () => ({ invoke: async () => ({
+          metric: null, dimensions: [], filters: [], timeRange: null, requestedMetrics: [],
+          schemaEntities: ["orders", "channels"], queryMode: "standard_query" as const,
+        }) }) },
+        executor: {
+          run: async (input) => {
+            runs.push(input);
+            return { status: "ok" as const, sql: "SELECT 0 AS n", tablesUsed: ["orders", "channels"], columns: ["n"], rows: [{ n: 0 }], maskedColumns: [], attempts: 1 };
+          },
+        },
+      },
+    });
+    await graph.invoke({ question: "Có bao nhiêu đơn có kênh bán hàng không tồn tại theo từng kênh?" },
+      { configurable: { thread_id: "thread-orphans-grouped", runId: "run-orphans-grouped", userId: "u" } });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.question).toContain("theo từng kênh");
+    expect(runs[0]?.governedQuery).toBeUndefined();
+  });
   it("pauses before the executor when intent has multiple KPI candidates", async () => {
     let executorCalled = false;
     const graph = buildRootGraph({
