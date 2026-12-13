@@ -150,7 +150,8 @@ describe("ValidatedQueryExecutor core path", () => {
         durationMs: 4,
       }),
     });
-    const executor = new ValidatedQueryExecutor({ model, mcp });
+    const { sink, seen } = spans();
+    const executor = new ValidatedQueryExecutor({ model, mcp, emitSpan: sink });
 
     const result = await executor.run({
       question: "Count orders by status",
@@ -169,6 +170,10 @@ describe("ValidatedQueryExecutor core path", () => {
       "run_query",
     ]);
     expect(mcp.calls[2].args["sql"]).toBe(TRACER_SQL);
+    const proposal = seen.findIndex((event) => event.node === "propose" && event.type === "node_done");
+    const explain = seen.findIndex((event) => event.node === "explain" && event.type === "tool_call");
+    expect(proposal).toBeGreaterThanOrEqual(0);
+    expect(explain).toBeGreaterThan(proposal);
   });
 
   it("runs describe-propose-precheck-explain-run in order for candidates only", async () => {

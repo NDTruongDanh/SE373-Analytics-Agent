@@ -903,6 +903,13 @@ export class ValidatedQueryExecutor {
         sql = forcedSql;
         forcedSql = null;
         partials.lastSql = sql;
+        this.span({
+          node: "propose",
+          type: "node_done",
+          attempt,
+          durationMs: 0,
+          payload: { sql, strategy: isGoverned ? "governed_compiler" : "initial_sql" },
+        });
       } else {
         const check = checkBudget(budget);
         if (check.tripped) return budgetTrip(check.reason, attempt);
