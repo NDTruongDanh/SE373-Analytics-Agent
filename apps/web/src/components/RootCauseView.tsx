@@ -334,9 +334,9 @@ export function RootCauseView({
       <Card
         variant="card"
         width="full"
-        className="my-3 space-y-4 border-destructive/40 text-xs"
+        className="my-3 space-y-4 rounded-2xl border border-destructive/40 bg-card/85 p-4 text-xs shadow-sm"
         data-testid="root-cause-view"
-        aria-label="Kết quả kiểm chứng tiền đề UC-05"
+        aria-label="Kết quả kiểm chứng tiền đề"
       >
         <div className="space-y-2 border-b border-border pb-3">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -447,7 +447,7 @@ export function RootCauseView({
     <Card
       variant="card"
       width="full"
-      className="my-3 space-y-4 text-xs"
+      className="my-3 space-y-4 rounded-2xl border border-border/90 bg-card/85 p-4 text-xs shadow-sm"
       data-testid="root-cause-view"
       aria-label="Báo cáo phân tích nguyên nhân gốc rễ"
     >
@@ -636,7 +636,7 @@ export function RootCauseView({
               Không xác định được nguyên nhân cốt lõi vượt ngưỡng ý nghĩa.
             </div>
           ) : (
-            <ul className="m-0 list-none space-y-2.5 p-0">
+            <ul className="stagger-children m-0 list-none space-y-2.5 p-0">
               {answer.primaryCauses.map((cause, index) => {
                 const pathLabel =
                   cause.dimensionPath.length > 0
@@ -654,11 +654,17 @@ export function RootCauseView({
                   <li
                     key={`${cause.stepId}-${index}`}
                     data-testid={`rca-cause-card-${cause.stepId}`}
-                    className="space-y-2 rounded-xl border border-border bg-muted/30 p-3"
+                    className={cn(
+                      "space-y-2.5 rounded-xl border border-border/80 border-l-[3px] bg-background/75 p-3.5 shadow-xs transition-all duration-200 hover:border-border hover:bg-card hover:shadow-sm motion-reduce:transition-none",
+                      cause.delta < 0 ? "border-l-destructive" : "border-l-primary",
+                    )}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-[11px] font-bold text-muted-foreground tabular-nums">
+                            {index + 1}
+                          </span>
                           <strong className="text-sm text-foreground">{pathLabel}</strong>
                         </div>
                         {cause.summaryVi && (
@@ -689,7 +695,7 @@ export function RootCauseView({
                     </div>
 
                     <div
-                      className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
+                      className="h-2.5 w-full overflow-hidden rounded-full bg-muted/80 ring-1 ring-inset ring-border/60"
                       role="progressbar"
                       aria-label={`Mức đóng góp của ${pathLabel}`}
                       aria-valuenow={Math.round(Math.abs(cause.contributionPct))}

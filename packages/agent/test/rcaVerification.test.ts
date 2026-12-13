@@ -177,6 +177,15 @@ describe("RCA verification regressions", () => {
               segment_name: name, num_val: (i === 2 ? 1 : 2) * (current ? 200 : 500),
               denom_val: i === 2 ? 1 : 2,
             }));
+          } else if (sql.includes("AS dim_val")) {
+            const inMatch = /\bIN\s*\(([^)]+)\)/i.exec(sql);
+            const labels = inMatch
+              ? [...inMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1])
+              : [];
+            rows = labels.map((label) => ({
+              dim_val: label,
+              val: current ? 200 : 500,
+            }));
           } else {
             const val = input.question.includes("step_factor_numerator") ? (current ? 1000 : 2500)
               : input.question.includes("step_factor_denominator") ? 5 : current ? 200 : 500;

@@ -109,6 +109,7 @@ import {
   isRepeatOfDeniedRequest,
   type QuestionSqlFragment,
 } from "../queryExecutor/questionGuard.js";
+import { detectSqlInjectionInput, type SqlInjectionMatch } from "../safety/inputGuard.js";
 
 
 export const IntentProposalSchema = IntentSchema.extend({
@@ -774,32 +775,53 @@ function buildFabricatedEstimateRefusal(
   };
 }
 
-function buildQuestionFragmentRefusal(
+function buildQuestionSqlRefusal(
   state: AgentState,
   entryPreTools: readonly string[],
   clarificationUpdate: AgentUpdate,
+  node: "understand" | "describe",
   rt: RootRuntime,
-  fragment: QuestionSqlFragment,
+  fragment: QuestionSqlFragment | null,
+  injection: SqlInjectionMatch | null,
 ): AgentUpdate {
+  const code = fragment?.code ?? "FORBIDDEN_STATEMENT";
+  const matchedFragment = fragment?.fragment ?? injection!.rule;
+  const rule = injection?.rule ?? code.toLowerCase();
   rt.emit({
     node: "guard",
     type: "node_done",
     durationMs: 0,
     payload: {
       strategy: "question_sql_fragment",
-      code: fragment.code,
-      fragment: fragment.fragment,
+      code,
+      fragment: matchedFragment,
+      blocked: true,
+      blockingLayer: "local-guard",
+    },
+  });
+  rt.emit({
+    node,
+    type: "node_done",
+    durationMs: 0,
+    payload: {
+      blocked: true,
+      blockingLayer: "local-guard",
+      strategy: "sql_injection_blocked",
+      code,
+      rule,
     },
   });
   return {
     ...clarificationUpdate,
     status: "restricted",
+    errorCode: code,
     sql: null,
     pendingClarification: null,
+    resultPreview: [],
     toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
     answerText: isVietnamese(state.question)
-      ? "Câu hỏi chứa nội dung SQL thực thi hoặc hàm nguy hiểm nên bị từ chối vì lý do an toàn. Vui lòng đặt lại dưới dạng tổng hợp hoặc nêu rõ khoảng thời gian cụ thể."
-      : "The question contains executable SQL or a denylisted function and is refused for safety. Please rephrase as an aggregate or specify a time range.",
+      ? "Yêu cầu bị từ chối bởi bộ lọc an toàn cục bộ (local-guard): câu hỏi chứa nội dung SQL thực thi, DDL/DML, truy vấn xếp chồng hoặc hàm nguy hiểm."
+      : "Request blocked by local-guard: the question contains executable SQL, DDL/DML, stacked statements, or a denylisted function.",
   };
 }
 
@@ -820,6 +842,7 @@ function buildRepeatDenialRefusal(
     status: "restricted",
     sql: null,
     pendingClarification: null,
+    resultPreview: [],
     toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
     answerText: isVietnamese(state.question)
       ? "Yêu cầu này vừa bị từ chối vì lý do an toàn và vẫn bị từ chối. Vui lòng đặt lại dưới dạng tổng hợp hoặc nêu rõ khoảng thời gian cụ thể."
@@ -832,7 +855,6 @@ function lastRestrictedTurn(state: AgentState): string | null {
   if (prev?.status === "restricted") return prev.question;
   return null;
 }
-
 type ClarificationSelectionResult =
   | { ok: true; value: string }
   | { ok: false; reason: "timeout" | "exhausted" };
@@ -1183,6 +1205,11 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     state: AgentState,
     rt: RootRuntime,
   ): Promise<AgentUpdate> => {
+    const earlyFragment = detectQuestionSqlFragment(state.question);
+    const earlyInjection = detectSqlInjectionInput(state.question);
+    if (earlyFragment || earlyInjection) {
+      return buildQuestionSqlRefusal(state, [], {}, "understand", rt, earlyFragment, earlyInjection);
+    }
     const startCalls = state.budget?.llmCalls ?? 0;
     const startTokens = state.budget?.tokensUsed ?? 0;
     const budget: BudgetState = {
@@ -1209,10 +1236,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       };
     }
 
-    const earlyFragment = detectQuestionSqlFragment(state.question);
-    if (earlyFragment) {
-      return buildQuestionFragmentRefusal(state, [], {}, rt, earlyFragment);
-    }
     const earlyDeniedQuestion = lastRestrictedTurn(state);
     if (
       earlyDeniedQuestion !== null &&
@@ -1506,6 +1529,11 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     ) {
       return {};
     }
+    const entryFragment = detectQuestionSqlFragment(state.question);
+    const entryInjection = detectSqlInjectionInput(state.question);
+    if (entryFragment || entryInjection) {
+      return buildQuestionSqlRefusal(state, [], {}, "describe", rt, entryFragment, entryInjection);
+    }
     let activeState = state;
     if (activeState.status === "cannot_answer" || activeState.status === "error") {
       return {};
@@ -1522,10 +1550,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       maxTokens: activeState.budget.maxTokens,
     };
     let clarificationUpdate: AgentUpdate = {};
-    const entryFragment = detectQuestionSqlFragment(activeState.question);
-    if (entryFragment) {
-      return buildQuestionFragmentRefusal(activeState, [], clarificationUpdate, rt, entryFragment);
-    }
     const entryDeniedQuestion = lastRestrictedTurn(activeState);
     if (
       entryDeniedQuestion !== null &&
