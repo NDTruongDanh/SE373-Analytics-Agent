@@ -250,7 +250,73 @@ function makeSqlModel(sql: string, tablesUsed: string[], capturedPrompts?: strin
 }
 
 describe("end-to-end UC-01 flow through buildRootGraph", () => {
+  it.each([
+    { question: "Có bao nhiêu người bán thuộc vùng Tây?", table: "sellers", region: "Tây", count: 7 },
+    { question: "Có bao nhiêu khách hàng thuộc vùng Bắc?", table: "customers", region: "Bắc", count: 12 },
+  ])("uses guarded SQL without model calls for a clear scalar region count: $question", async ({ question, table, region, count }) => {
+    const calls: string[] = [];
+    const queries: string[] = [];
+    const proposals: string[] = [];
+    const intent = makeIntentModel({ requestedMetrics: [], schemaEntities: [table], queryMode: "standard_query" });
+    const search = async () => [semanticChunk({ chunkId: `table:${table}`, table, tables: [table], content: table })];
+    const executor = new ValidatedQueryExecutor({
+      model: makeSqlModel("SELECT 1", [], proposals),
+      mcp: { async call(tool, args) {
+        calls.push(tool);
+        if (tool === "describe_table") return { table, columns: [
+          { name: table === "sellers" ? "seller_id" : "customer_id", type: "integer", nullable: false, sensitive: false },
+          { name: "region_group", type: "text", nullable: false, sensitive: false },
+        ], primaryKey: [table === "sellers" ? "seller_id" : "customer_id"], foreignKeys: [] };
+        if (tool === "explain_query") return { estimatedCost: 2, estimatedRows: 1 };
+        if (tool === "run_query") { queries.push(String(args["sql"])); return { columns: ["n"], rows: [{ n: count }], rowCount: 1, truncated: false, maskedColumns: [], durationMs: 1 }; }
+        throw new Error(`unexpected tool ${tool}`);
+      } },
+    });
+    const graph = buildRootGraph({ checkpointer: new MemorySaver(), retrieve: createRetrieveSemantic({ search }),
+      synthesize: createAnswerSynthesizer({ model: null }), textToSql: {
+        listTables: async () => [...BASE_CATALOG, { name: table, schema: "public" }], semanticSearch: search,
+        intentModel: intent.model, executor: { run: (input) => executor.run(input) },
+      } });
+    const out = await graph.invoke({ question, route: "text-to-sql" }, runConfig(`region-${table}`, `region-${table}`));
+    expect(out).toMatchObject({ status: "ok", resultPreview: [{ n: count }] });
+    expect(out.intent.filters).toEqual([{ field: `${table}.region_group`, operator: "=", value: region }]);
+    expect(out.budget.llmCalls).toBe(0);
+    expect(intent.calls).toBe(0);
+    expect(proposals).toEqual([]);
+    expect(calls).toEqual(["describe_table", "explain_query", "run_query"]);
+    expect(queries).toEqual([`SELECT COUNT(*) AS n FROM public.${table} WHERE region_group = '${region}'`]);
+  });
 
+  it("keeps sensitive-column enforcement for a compiled region count", async () => {
+    const calls: string[] = [];
+    const search = async () => [semanticChunk({ chunkId: "table:customers", table: "customers", tables: ["customers"] })];
+    const executor = new ValidatedQueryExecutor({ model: makeSqlModel("SELECT 1", []), mcp: { async call(tool) {
+      calls.push(tool);
+      if (tool === "describe_table") return { table: "customers", columns: [
+        { name: "customer_id", type: "integer", nullable: false, sensitive: false },
+        { name: "region_group", type: "text", nullable: false, sensitive: true },
+      ], primaryKey: ["customer_id"], foreignKeys: [] };
+      throw new Error(`unexpected tool ${tool}`);
+    } } });
+    const graph = buildRootGraph({ checkpointer: new MemorySaver(), retrieve: createRetrieveSemantic({ search }),
+      textToSql: { listTables: async () => [...BASE_CATALOG, { name: "customers", schema: "public" }],
+        semanticSearch: search, intentModel: makeIntentModel({ requestedMetrics: [], schemaEntities: ["customers"], queryMode: "standard_query" }).model,
+        executor: { run: (input) => executor.run(input) } } });
+    const out = await graph.invoke({ question: "Có bao nhiêu khách hàng thuộc vùng Bắc?", route: "text-to-sql" }, runConfig("region-sensitive", "region-sensitive"));
+    expect(out.status).toBe("restricted");
+    expect(calls).toEqual(["describe_table"]);
+  });
+
+  it("falls back to intent extraction when the relevant semantic table is unavailable", async () => {
+    const intent = makeIntentModel({ requestedMetrics: [], schemaEntities: ["customers"], queryMode: "standard_query" });
+    const search = async () => [];
+    const graph = buildRootGraph({ checkpointer: new MemorySaver(), retrieve: createRetrieveSemantic({ search }),
+      textToSql: { listTables: async () => [...BASE_CATALOG, { name: "customers", schema: "public" }],
+        semanticSearch: search, intentModel: intent.model,
+        executor: { run: async () => ({ status: "ok" as const, sql: "SELECT 0 AS n", tablesUsed: ["customers"], columns: ["n"], rows: [{ n: 0 }], maskedColumns: [], attempts: 1 }) } } });
+    await graph.invoke({ question: "Có bao nhiêu khách hàng thuộc vùng Bắc?", route: "text-to-sql" }, runConfig("region-no-semantic", "region-no-semantic"));
+    expect(intent.calls).toBe(1);
+  });
   it("routes a grounded top-province quarter request through the validated executor", async () => {
     const question = "Top 2 tỉnh có doanh thu thuần cao nhất quý 4/2025?";
     const chunks = [

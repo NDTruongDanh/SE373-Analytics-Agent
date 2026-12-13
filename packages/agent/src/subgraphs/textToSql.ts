@@ -40,6 +40,7 @@ import {
 import { buildGovernedQueryFromIntent } from "../queryExecutor/index.js";
 import { normalizeMetricName } from "../queryExecutor/semanticCompiler.js";
 import { compileQuarterlyCategoryMom } from "../queryExecutor/quarterlyCategoryMom.js";
+import { compileSimpleRegionCount } from "../queryExecutor/simpleRegionCount.js";
 import { compileQuarterlyTopProvince, hasOnlyMatchingTopQuarterFilters } from "../queryExecutor/quarterlyTopProvince.js";
 import { setTransientQueryBuffer } from "../queryExecutor/transientBuffer.js";
 import {
@@ -1116,6 +1117,23 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       }
     }
 
+    const directRegionCount = !state.analysisState && Array.isArray(state.turnHistory) && state.turnHistory.length === 0
+      ? compileSimpleRegionCount(state.question) : undefined;
+    if (directRegionCount && semanticRetrieveStatus === "ok" && !checkBudget(budget).tripped &&
+        catalogTables.some((table) => table.schema === "public" && table.name === directRegionCount.table) &&
+        preStateChunks.some((chunk) => chunk.chunkId === `table:${directRegionCount.table}`)) {
+      rt.emit({ node: "understand", type: "node_done", durationMs: 0,
+        payload: { strategy: "simple_region_count", table: directRegionCount.table } });
+      return {
+        status: "no_data", answerText: "", budgetExceeded: false,
+        intent: { metric: null, dimensions: [], filters: [{ field: `${directRegionCount.table}.region_group`, operator: "=", value: directRegionCount.region }],
+          timeRange: null, requestedMetrics: [], schemaEntities: [directRegionCount.table], queryMode: "standard_query" },
+        catalogTables, catalogStatus, semanticChunks: preStateChunks, semanticQuery,
+        semanticRetrieveStatus, semanticErrorCode: null,
+        toolsCalled: dedupeTools([...state.toolsCalled, ...understandTools]),
+        budget: { deadlineMs: budget.deadlineMs },
+      };
+    }
     const prompt = buildIntentPrompt({
       question: state.question,
       skillContract: skill.contract,
@@ -1979,7 +1997,20 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       ? compileQuarterlyTopProvince(activeState.question) : undefined;
     const topQuery = topCandidate && topCandidate.tables.every((name) => publicTables.some((table) => table.name === name))
       ? topCandidate : undefined;
-    const specialized = momQuery ?? topQuery;
+    const regionCandidate = !activeState.analysisState && Array.isArray(activeState.turnHistory) && activeState.turnHistory.length === 0 &&
+      activeState.intent.metric === null && activeState.intent.requestedMetrics.length === 0 &&
+      activeState.intent.dimensions.length === 0 && activeState.intent.timeRange === null
+      ? compileSimpleRegionCount(activeState.question) : undefined;
+    const regionFilter = activeState.intent.filters;
+    const regionQuery = regionCandidate && regionFilter.length === 1 &&
+      regionFilter[0]?.field === `${regionCandidate.table}.region_group` &&
+      regionFilter[0]?.operator === "=" && regionFilter[0]?.value === regionCandidate.region &&
+      activeState.intent.schemaEntities.length === 1 &&
+      activeState.intent.schemaEntities[0] === regionCandidate.table &&
+      retrievedIds.has(`table:${regionCandidate.table}`) &&
+      publicTables.some((table) => table.name === regionCandidate.table)
+      ? { sql: regionCandidate.sql, tables: [regionCandidate.table] } : undefined;
+    const specialized = momQuery ?? topQuery ?? regionQuery;
     let result: ExecutorResult = countScope
       ? { status: "needs_clarification", reason: "Choose an order purchase date range.", table: countScope.table, sql: null, attempts: 0 }
       : await runQuery(specialized?.sql, specialized?.tables);
