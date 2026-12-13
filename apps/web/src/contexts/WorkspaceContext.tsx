@@ -11,12 +11,10 @@ import {
 import {
   clampSidePanelWidth,
   createThreadId,
-  loadPersistedActiveThreadId,
   loadPersistedSidePanelWidth,
   loadStoredThreads,
   removeStoredThread,
   renameStoredThread,
-  savePersistedActiveThreadId,
   savePersistedSidePanelWidth,
   saveStoredThreads,
   toThreadSummaries,
@@ -90,8 +88,6 @@ export interface WorkspaceContextValue {
   closeInspector: () => void;
   threads: SavedThreadSummary[];
   activeThreadKey: string;
-  streamingThreadKey: string | null;
-  setStreamingThreadKey: (key: string | null) => void;
   selectThread: (id: string) => void;
   startNewChat: () => void;
   deleteThread: (id: string) => void;
@@ -148,14 +144,7 @@ export function WorkspaceProvider({
   const [storedThreads, setStoredThreads] = useState<StoredThreadRecord[]>(() =>
     loadStoredThreads(),
   );
-  const [activeThreadKey, setActiveThreadKey] = useState<string>(() => {
-    const persisted = loadPersistedActiveThreadId();
-    if (persisted && loadStoredThreads().some((item) => item.id === persisted)) {
-      return persisted;
-    }
-    return createThreadId();
-  });
-  const [streamingThreadKey, setStreamingThreadKey] = useState<string | null>(null);
+  const [activeThreadKey, setActiveThreadKey] = useState<string>(() => createThreadId());
   const [sessionTraces, setSessionTraces] = useState<SessionTraceEntry[]>([]);
   const [approvalMode, setApprovalModeState] = useState<ApprovalMode>(() =>
     loadPersistedApprovalMode(),
@@ -232,7 +221,6 @@ export function WorkspaceProvider({
     (id: string) => {
       const record = storedThreads.find((item) => item.id === id);
       setActiveThreadKey(id);
-      savePersistedActiveThreadId(id);
       setSidePanelOpen(false);
       if (id !== activeThreadKey) setInspectorPayload(null);
       setMobileNavOpen(false);
@@ -243,7 +231,6 @@ export function WorkspaceProvider({
 
   const startNewChat = useCallback(() => {
     setActiveThreadKey(createThreadId());
-    savePersistedActiveThreadId(null);
     setSidePanelOpen(false);
     setInspectorPayload(null);
     setMobileNavOpen(false);
@@ -259,7 +246,6 @@ export function WorkspaceProvider({
       });
       if (id === activeThreadKey) {
         setActiveThreadKey(createThreadId());
-        savePersistedActiveThreadId(null);
         setSidePanelOpen(false);
         setInspectorPayload(null);
         onStartNewChat?.();
@@ -279,7 +265,6 @@ export function WorkspaceProvider({
   const syncActiveThread = useCallback(
     (meta: { title?: string; messageCount: number; threadId?: string; history?: unknown[] }) => {
       if (meta.messageCount <= 0) return;
-      savePersistedActiveThreadId(activeThreadKey);
       setStoredThreads((prev) => {
         const next = upsertStoredThread(prev, {
           id: activeThreadKey,
@@ -326,8 +311,6 @@ export function WorkspaceProvider({
       closeInspector,
       threads,
       activeThreadKey,
-      streamingThreadKey,
-      setStreamingThreadKey,
       selectThread,
       startNewChat,
       deleteThread,
@@ -356,8 +339,6 @@ export function WorkspaceProvider({
       closeInspector,
       threads,
       activeThreadKey,
-      streamingThreadKey,
-      setStreamingThreadKey,
       selectThread,
       startNewChat,
       deleteThread,

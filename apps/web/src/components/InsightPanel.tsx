@@ -151,13 +151,6 @@ export function InsightPanel({
   }
 
   const previewRows = Array.isArray(resultPreview) ? resultPreview : [];
-  if (
-    report.chartType === "none" &&
-    previewRows.length === 0 &&
-    report.insights.length === 0
-  ) {
-    return null;
-  }
   const columns = previewRows.length
     ? [...new Set(previewRows.flatMap((row) => Object.keys(row)))]
     : [];
@@ -174,10 +167,10 @@ export function InsightPanel({
   return (
     <section
       className="insight-panel mt-3"
-      aria-label="Bảng nhận định và dẫn chứng"
+      aria-label="Bảng nhận định và dẫn chứng UC-03"
       data-testid="insight-panel"
     >
-      <Card variant="card" width="full" className="space-y-3.5 rounded-2xl border border-border/90 bg-card/85 p-4 text-xs shadow-sm">
+      <Card variant="card" width="full" className="space-y-3.5 text-xs">
         <CardHeader
           icon={<Sparkles className="size-4 text-primary" aria-hidden="true" />}
           title={
@@ -240,7 +233,7 @@ export function InsightPanel({
             {report.insights.map((item, claimIndex) => (
               <li
                 key={claimIndex}
-                className="space-y-2 rounded-xl border border-border/80 bg-background/75 p-3 shadow-xs transition-all duration-200 hover:border-border hover:bg-card hover:shadow-sm motion-reduce:transition-none"
+                className="space-y-2 rounded-lg border border-border bg-muted/35 p-3 transition-colors hover:border-border/80"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <p className="m-0 flex-1 text-[13px] font-medium leading-relaxed text-foreground">
@@ -328,7 +321,10 @@ export function InsightPanel({
                 </Button>
               )}
             </div>
-            <div data-testid="insight-preview-table">
+            <div
+              className="overflow-hidden rounded-lg border border-border bg-card"
+              data-testid="insight-preview-table"
+            >
               <Table>
                 <TableHeader>
                   <TableRow>

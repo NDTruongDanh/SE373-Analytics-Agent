@@ -170,7 +170,7 @@ describe("PlanReviewPanel (UC-05 HITL plan review & editor)", () => {
     expect(within(baseline).getByText("2.04 tỷ VNĐ")).toBeInTheDocument();
     expect(within(baseline).getByText(/-460 triệu VNĐ \(-18\.4%\)/)).toBeInTheDocument();
     expect(screen.getByTestId("plan-review-asof").textContent).toContain("2026-10-01T07:00:00Z");
-    expect(screen.queryByTestId("plan-review-checkpoint")).not.toBeInTheDocument();
+    expect(screen.getByTestId("plan-review-checkpoint").textContent).toContain("ckpt-901");
     expect(screen.getByText(/Region → Channel → Category → Product/)).toBeInTheDocument();
     expect(screen.getAllByText(/Orders × AOV/).length).toBeGreaterThan(0);
 

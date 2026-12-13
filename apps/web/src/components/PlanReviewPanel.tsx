@@ -31,7 +31,6 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { cn } from "@/lib/utils";
-import { displayColumnLabel } from "@/lib/vietnameseLabels";
 import { StreamHttpError } from "@/stream";
 
 export interface PlanResumeSubmission {
@@ -151,6 +150,7 @@ function stepDisplayLabel(step: PlanStep): string {
 export function PlanReviewPanel({
   plan,
   runId,
+  threadId,
   checkpointId,
   asOf,
   busy = false,
@@ -411,9 +411,9 @@ export function PlanReviewPanel({
     <Card
       variant="card"
       width="full"
-      className="my-3 space-y-4 rounded-2xl border border-primary/30 bg-card/85 p-4 text-xs shadow-sm"
+      className="my-3 space-y-4 border-primary/30 text-xs"
       data-testid="plan-review-panel"
-      aria-label="Kiểm duyệt kế hoạch phân tích nguyên nhân gốc rễ"
+      aria-label="Kiểm duyệt kế hoạch phân tích nguyên nhân gốc rễ UC-05"
     >
       <div className="space-y-3 border-b border-border pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -422,9 +422,9 @@ export function PlanReviewPanel({
               variant="success"
               size="sm"
               icon={<GitBranch className="size-3" aria-hidden="true" />}
-              text="Duyệt kế hoạch phân tích"
+              text="UC-05 · Duyệt kế hoạch HITL"
             />
-            <Tag variant="neutral" size="sm" text={displayColumnLabel(plan.metricName)} />
+            <Tag variant="neutral" size="sm" text={`${plan.metricName} (${plan.metricType})`} />
             {plan.direction && (
               <Tag
                 variant={plan.direction === "decrease" ? "danger" : "success"}
@@ -434,6 +434,16 @@ export function PlanReviewPanel({
             )}
             {isModified && <Tag variant="warning" size="sm" text="Đã chỉnh sửa" />}
           </div>
+          {checkpointId && (
+            <span data-testid="plan-review-checkpoint">
+              <Tag
+                variant="info"
+                size="sm"
+                text={`Checkpoint: ${checkpointId}`}
+                styles={{ fontFamily: "var(--openui-font-code, monospace)" }}
+              />
+            </span>
+          )}
         </div>
 
         <CardHeader
@@ -442,8 +452,9 @@ export function PlanReviewPanel({
             <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1" data-testid="plan-review-asof">
                 <Clock className="size-3.5" aria-hidden="true" />
-                Dữ liệu tính đến: <strong>{asOf ?? "Theo dữ liệu tại thời điểm khởi chạy"}</strong>
+                Snapshot (asOf): <strong>{asOf ?? "Theo dữ liệu tại thời điểm khởi chạy"}</strong>
               </span>
+              {threadId && <span className="font-mono">Thread: {threadId}</span>}
             </div>
           }
         />
@@ -454,14 +465,14 @@ export function PlanReviewPanel({
         data-testid="plan-review-baseline"
       >
         <Card variant="sunk" width="full" className="space-y-1">
-          <span className="text-[11px] font-semibold text-muted-foreground">Kỳ cơ sở</span>
+          <span className="text-[11px] font-semibold text-muted-foreground">Kỳ cơ sở (V_base)</span>
           <MetricIndicatorInline
             value={formatMetricValue(plan.baselineVal, plan.metricName, plan.metricType)}
             subtext={`${plan.baselinePeriod.start} → ${plan.baselinePeriod.end}`}
           />
         </Card>
         <Card variant="sunk" width="full" className="space-y-1">
-          <span className="text-[11px] font-semibold text-muted-foreground">Kỳ phân tích</span>
+          <span className="text-[11px] font-semibold text-muted-foreground">Kỳ phân tích (V_curr)</span>
           <MetricIndicatorInline
             value={formatMetricValue(plan.currentVal, plan.metricName, plan.metricType)}
             subtext={`${plan.currentPeriod.start} → ${plan.currentPeriod.end}`}
@@ -469,12 +480,12 @@ export function PlanReviewPanel({
         </Card>
         <Card variant="sunk" width="full" className="space-y-1">
           <span className="text-[11px] font-semibold text-muted-foreground">
-            Biến động xác nhận
+            Biến động xác nhận (Δ)
           </span>
           <MetricIndicatorInline
             className={plan.absDelta < 0 ? "text-destructive" : "text-primary"}
             value={`${formatSignedDelta(plan.absDelta, plan.metricName, plan.metricType)} (${relativeChange === null ? "không xác định % tương đối" : formatSignedPct(relativeChange)})`}
-            subtext={`Tối đa ${plan.maxDepthLimit} cấp · Ngưỡng đóng góp ≥ ${plan.drilldownThreshold}%`}
+            subtext={`Tối đa ${plan.maxDepthLimit} tầng · ${plan.maxQueriesLimit} truy vấn · Ngưỡng ≥ ${plan.drilldownThreshold}%`}
           />
         </Card>
       </div>
@@ -536,8 +547,8 @@ export function PlanReviewPanel({
                   data-testid={`plan-step-row-${step.stepId}`}
                   data-step-status={step.status}
                   className={cn(
-                    "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 p-3 shadow-xs transition-all duration-200 motion-reduce:transition-none",
-                    isSkipped ? "bg-muted/50 opacity-75" : "bg-background/75 hover:border-border hover:bg-card hover:shadow-sm",
+                    "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 transition-colors",
+                    isSkipped ? "bg-muted/60 opacity-75" : "bg-card",
                   )}
                 >
                   <div className="min-w-0 flex-1 space-y-1">

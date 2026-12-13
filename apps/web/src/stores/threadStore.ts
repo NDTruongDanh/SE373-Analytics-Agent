@@ -1,7 +1,6 @@
 import type { SavedThreadSummary } from "@/contexts/WorkspaceContext";
 
 const THREADS_STORAGE_KEY = "se373:workspace:threads:v1";
-const ACTIVE_THREAD_STORAGE_KEY = "se373:workspace:active-thread:v1";
 const PANEL_WIDTH_STORAGE_KEY = "se373:workspace:side-panel-width:v1";
 const MAX_THREADS = 40;
 const MAX_MESSAGES_PER_THREAD = 50;
@@ -26,31 +25,6 @@ function safeLocalStorage(): Storage | null {
 export function createThreadId(): string {
   const random = Math.random().toString(36).slice(2, 8);
   return `thread-${Date.now()}-${random}`;
-}
-
-export function loadPersistedActiveThreadId(): string | null {
-  const storage = safeLocalStorage();
-  if (!storage) return null;
-  try {
-    const raw = storage.getItem(ACTIVE_THREAD_STORAGE_KEY);
-    return raw && raw.trim().length > 0 ? raw : null;
-  } catch {
-    return null;
-  }
-}
-
-export function savePersistedActiveThreadId(id: string | null): void {
-  const storage = safeLocalStorage();
-  if (!storage) return;
-  try {
-    if (id && id.trim().length > 0) {
-      storage.setItem(ACTIVE_THREAD_STORAGE_KEY, id);
-    } else {
-      storage.removeItem(ACTIVE_THREAD_STORAGE_KEY);
-    }
-  } catch {
-    return;
-  }
 }
 
 export function clampSidePanelWidth(desiredWidth: number, viewportWidth?: number): number {

@@ -1,15 +1,15 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, type MutableRefObject } from "react";
+import { useCallback, useMemo, useReducer, useState } from "react";
 import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router";
+import { chatReducer, initialChat } from "@/chat";
 import { MobileNavigation, Sidebar } from "@/components/shell/Sidebar";
 import { SidePanel } from "@/components/shell/SidePanel";
 import { TopHeader } from "@/components/shell/TopHeader";
 import { AppThemeProvider } from "@/contexts/ThemeContext";
 import { WorkspaceProvider } from "@/contexts/WorkspaceContext";
-import { useChatSession } from "@/hooks/useChatSession";
 import { createQueryClient } from "@/lib/queryClient";
 import { AlertsPage } from "@/pages/AlertsPage";
-import { ChatPage } from "@/pages/ChatPage";
+import { ChatPage, type ChatMessageItem } from "@/pages/ChatPage";
 import { EvalTracesPage } from "@/pages/EvalTracesPage";
 import "@/styles.css";
 import "@/progress.css";
@@ -18,53 +18,30 @@ export interface AppProps {
   initialEntries?: string[];
 }
 
-interface ThreadActions {
-  onSelectThread: (id: string, restored: unknown[] | null) => void;
-  onStartNewChat: () => void;
-}
-
-function WorkspaceContent({
-  threadActionsRef,
-}: {
-  threadActionsRef: MutableRefObject<ThreadActions | null>;
-}) {
-  const chat = useChatSession();
-  threadActionsRef.current = {
-    onSelectThread: chat.handleSelectThread,
-    onStartNewChat: chat.handleStartNewChat,
-  };
-
-  return (
-    <MobileNavigation>
-      <div className="flex h-full overflow-clip bg-background text-foreground">
-        <Sidebar />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <TopHeader />
-          <div className="flex min-h-0 flex-1 overflow-clip">
-            <main className="nao-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto">
-              <Routes>
-                <Route path="/" element={<ChatPage session={chat} />} />
-                <Route path="/alerts" element={<AlertsPage />} />
-                <Route path="/evals" element={<EvalTracesPage />} />
-              </Routes>
-            </main>
-            <SidePanel />
-          </div>
-        </div>
-      </div>
-    </MobileNavigation>
+function isChatHistoryArray(value: unknown[] | null): value is ChatMessageItem[] {
+  if (!Array.isArray(value)) return false;
+  return value.every(
+    (item) =>
+      typeof item === "object" &&
+      item !== null &&
+      ((item as { role?: unknown }).role === "user" ||
+        (item as { role?: unknown }).role === "assistant") &&
+      typeof (item as { text?: unknown }).text === "string",
   );
 }
 
 function WorkspaceShell() {
-  const threadActionsRef = useRef<ThreadActions | null>(null);
+  const [state, dispatch] = useReducer(chatReducer, initialChat);
+  const [history, setHistory] = useState<ChatMessageItem[]>([]);
 
-  const handleSelectThread = useCallback((id: string, restored: unknown[] | null) => {
-    threadActionsRef.current?.onSelectThread(id, restored);
+  const handleSelectThread = useCallback((_id: string, restored: unknown[] | null) => {
+    setHistory(isChatHistoryArray(restored) ? restored : []);
+    dispatch({ type: "reset" });
   }, []);
 
   const handleStartNewChat = useCallback(() => {
-    threadActionsRef.current?.onStartNewChat();
+    setHistory([]);
+    dispatch({ type: "reset" });
   }, []);
 
   return (
@@ -72,7 +49,34 @@ function WorkspaceShell() {
       onSelectThread={handleSelectThread}
       onStartNewChat={handleStartNewChat}
     >
-      <WorkspaceContent threadActionsRef={threadActionsRef} />
+      <MobileNavigation>
+        <div className="flex h-full overflow-clip bg-background text-foreground">
+          <Sidebar />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <TopHeader />
+            <div className="flex min-h-0 flex-1 overflow-clip">
+              <main className="nao-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto">
+                <Routes>
+                  <Route
+                    path="/"
+                    element={
+                      <ChatPage
+                        state={state}
+                        dispatch={dispatch}
+                        history={history}
+                        setHistory={setHistory}
+                      />
+                    }
+                  />
+                  <Route path="/alerts" element={<AlertsPage />} />
+                  <Route path="/evals" element={<EvalTracesPage />} />
+                </Routes>
+              </main>
+              <SidePanel />
+            </div>
+          </div>
+        </div>
+      </MobileNavigation>
     </WorkspaceProvider>
   );
 }
