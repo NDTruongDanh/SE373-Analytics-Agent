@@ -550,6 +550,16 @@ function normalizeDiagnosticValue(value: string): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
+function mismatchedRegionDiacritics(question: string, filters: readonly FilterLiteral[]): string | undefined {
+  const matches = [...question.normalize("NFC").matchAll(/(?:vùng|miền)\s+(bắc|trung|nam|tây|đông)(?![\p{L}\p{N}_])/giu)];
+  if (matches.length !== 1) return undefined;
+  const requested = matches[0]![1]!.toLocaleLowerCase("vi-VN");
+  const regions = filters.filter((filter) => filter.column.toLowerCase() === "region_group");
+  if (regions.length !== 1) return undefined;
+  const literal = regions[0]!.literal.normalize("NFC").toLocaleLowerCase("vi-VN");
+  return literal !== requested && normalizeDiagnosticValue(literal) === normalizeDiagnosticValue(requested)
+    ? requested : undefined;
+}
 function canonicalTableSet(tables: readonly string[]): string {
   const unique = new Set(tables.map((t) => t.toLowerCase()));
   return JSON.stringify([...unique].sort());
@@ -1133,6 +1143,19 @@ export class ValidatedQueryExecutor {
             attempts: attempt,
           };
         }
+      }
+      const mismatchedRegion = mismatchedRegionDiacritics(
+        input.question, stringFilterPredicates(guard.ast, catalog, guard.tables),
+      );
+      if (mismatchedRegion) {
+        lastError = dbToolError("INVALID_SQL", `Preserve the diacritics of the explicit region in the question: ${mismatchedRegion}.`);
+        if (attempt < effectiveMaxAttempts) {
+          repairFeedback = feedbackFor(lastError);
+          this.span({ node: "repair", type: "node_done", attempt,
+            payload: { code: lastError.code, strategy: "region_diacritics", nextAttempt: attempt + 1 } });
+          continue;
+        }
+        return executorFailure(lastError, sql, attempt);
       }
       if (hasUnexpectedYearUpperBound(input.question, sql)) {
         lastError = dbToolError("INVALID_SQL", "The question asks for data from a year onward; do not add an end date.");
