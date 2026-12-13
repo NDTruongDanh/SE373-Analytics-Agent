@@ -166,8 +166,10 @@ function normalizeDecimal(raw: string): string {
   const last = Math.max(lastComma, lastDot);
   const head = raw.slice(0, last).replace(/[.,]/g, "");
   const tail = raw.slice(last + 1);
-  // Three-digit trailing group with a non-empty head is treated as thousands ("5,200"); otherwise decimal ("5,2").
-  if (tail.length === 3 && head !== "") return `${head}${tail}`;
+  // Mixed separators always mark the final group as decimal ("708.976,976"); only a single separator type uses the 3-digit thousands heuristic ("5,200").
+  if ((lastComma === -1 || lastDot === -1) && tail.length === 3 && head !== "") {
+    return `${head}${tail}`;
+  }
   return `${head}.${tail}`;
 }
 
