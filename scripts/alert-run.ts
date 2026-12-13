@@ -116,6 +116,7 @@ function createWebhookTransport(webhookUrl: string): SendAlertTransport {
 function createTracedSynthesisModel(
   emit: AgentSpanEmitter,
   callbacks?: unknown[],
+  metadata?: Record<string, string>,
 ): ChatModelLike | undefined {
   if (!process.env.AGENT_MODEL_API_KEY) {
     return undefined;
@@ -130,7 +131,7 @@ function createTracedSynthesisModel(
       const startedAt = Date.now();
       const invokeOpts =
         callbacks && callbacks.length > 0
-          ? { ...(options ?? {}), callbacks }
+          ? { ...(options ?? {}), callbacks, metadata }
           : options;
       const response = await target.invoke(messages, invokeOpts);
       const usage = usageFromMessage(response);
@@ -217,13 +218,9 @@ async function main(): Promise<void> {
     emit,
   });
 
-  const langsmithTracer = createLangSmithTracer({
-    runId,
-    threadId,
-    userId,
-  });
+  const langsmithTracer = createLangSmithTracer();
   const callbacks = langsmithTracer ? [langsmithTracer] : undefined;
-  const synthesisModel = createTracedSynthesisModel(emit, callbacks);
+  const synthesisModel = createTracedSynthesisModel(emit, callbacks, { runId, threadId, userId });
 
   const transport: TracerRunConfig = {
     mcpUrl,

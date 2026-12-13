@@ -46,6 +46,7 @@ import {
 import { loadSkill } from "../../packages/agent/src/skills/loader.js";
 import type { ExecutorPrincipal } from "../../packages/agent/src/queryExecutor/executor.js";
 import { createSpanEmitter } from "../../packages/agent/src/telemetry/spans.js";
+import { matchesTopSegment } from "./segmentOracle.js";
 
 /** PRD UC-10 acceptance gates. */
 export const UC10_DETECTION_RATE_MIN = 0.8; // >= 4/5 seeded anomalies
@@ -95,6 +96,7 @@ interface Uc10CaseRow {
   expectedSeverity?: "info" | "warning" | "critical";
   expectedDirection?: "spike" | "drop";
   expectedSegmentIncludes?: string;
+  expectedTopRankedSegment?: boolean;
   requireSixFields?: boolean;
   maxFpPerWeek?: number;
   maxRetries?: number;
@@ -569,9 +571,14 @@ export async function gradeUc10(repoRoot: string): Promise<Uc10Results> {
           const directionOk = c.expectedDirection
             ? slice?.anomaly?.direction === c.expectedDirection
             : true;
-          const segmentOk = c.expectedSegmentIncludes
+          const rankedOk = !c.expectedTopRankedSegment || matchesTopSegment(
+            alert?.drilldownSegment,
+            subscription.suggestedSecondaryDimensions ?? [],
+            drillDownRows,
+          );
+          const segmentOk = rankedOk && (c.expectedSegmentIncludes
             ? Boolean(alert?.drilldownSegment.includes(c.expectedSegmentIncludes))
-            : true;
+            : true);
 
           exPass = Boolean(
             slice?.isAnomaly &&

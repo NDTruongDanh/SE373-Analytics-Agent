@@ -1,0 +1,46 @@
+{
+  "runId": "bde99798-12c4-4edf-a10b-4c685cd9b4a7",
+  "results": [
+    {
+      "sql": "SELECT COUNT(*) AS count FROM orders",
+      "rows": [
+        {
+          "count": "997665"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT COUNT(*) AS count, SUM(price_vnd) AS total FROM order_items",
+      "rows": [
+        {
+          "count": "1138526",
+          "total": "705293204000"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT COUNT(*) AS count FROM customers",
+      "rows": [
+        {
+          "count": "99441"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT COUNT(*) AS count FROM payments",
+      "rows": [
+        {
+          "count": "1041582"
+        }
+      ]
+    },
+    {
+      "sql": "SELECT COUNT(*) AS count FROM reviews",
+      "rows": [
+        {
+          "count": "987917"
+        }
+      ]
+    }
+  ]
+}

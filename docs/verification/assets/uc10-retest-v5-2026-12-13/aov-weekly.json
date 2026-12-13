@@ -1,0 +1,26 @@
+{
+  "sql": "SELECT CASE WHEN orders.purchase_date >= '2026-09-21T00:00:00+07:00' THEN 'current' ELSE 'prior' END AS period, SUM(order_items.price_vnd)::numeric / NULLIF(COUNT(DISTINCT orders.order_id),0) AS aov, COUNT(DISTINCT orders.order_id) AS orders FROM orders JOIN order_items ON orders.order_id = order_items.order_id WHERE orders.purchase_date >= '2026-09-14T00:00:00+07:00' AND orders.purchase_date < '2026-09-28T00:00:00+07:00' AND orders.status = 'delivered' GROUP BY CASE WHEN orders.purchase_date >= '2026-09-21T00:00:00+07:00' THEN 'current' ELSE 'prior' END",
+  "result": {
+    "columns": [
+      "period",
+      "aov",
+      "orders"
+    ],
+    "rows": [
+      {
+        "period": "current",
+        "aov": "439233.877901977644",
+        "orders": "3489"
+      },
+      {
+        "period": "prior",
+        "aov": "645703.549639489739",
+        "orders": "3606"
+      }
+    ],
+    "rowCount": 2,
+    "truncated": false,
+    "maskedColumns": [],
+    "durationMs": 180
+  }
+}

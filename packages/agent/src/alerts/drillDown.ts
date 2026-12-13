@@ -783,7 +783,9 @@ export async function runDrillDownAnalysis(
           anomaly.wowPercent,
           anomaly.zScore,
         ]);
-        if (grounded) {
+        // The available numeric check cannot establish whether an aggregate change
+        // was incorrectly attributed to a narrower drill-down segment.
+        if (grounded && !input.sliceFilter) {
           explanation = redacted.redacted;
         }
       }
