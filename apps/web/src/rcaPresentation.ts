@@ -7,6 +7,7 @@ export interface InspectorExecution {
   metricName: string;
   metricType: AnalysisPlan["metricType"];
   verifiedStepIds: string[];
+  causeEvidence: Array<{ stepId: string; label: string; sql: string }>;
 }
 
 export function formatMetricValue(
@@ -122,9 +123,9 @@ export function detectPremiseContradiction(
   return false;
 }
 
-export function buildInspectorExecution(rootCause: ChatRootCauseState): InspectorExecution | undefined {
+export function hasFalseRcaPremise(rootCause: ChatRootCauseState): boolean {
   const { answer, plan } = rootCause;
-  if (
+  return Boolean(
     rootCause.falsePremise ||
     rootCause.status === "false_premise" ||
     plan?.isValidBaseline === false ||
@@ -133,13 +134,24 @@ export function buildInspectorExecution(rootCause: ChatRootCauseState): Inspecto
       plan?.direction,
       rootCause.absDelta ?? answer?.absDelta ?? plan?.absDelta,
     )
-  ) {
-    return undefined;
-  }
+  );
+}
 
+export function buildInspectorExecution(rootCause: ChatRootCauseState): InspectorExecution | undefined {
+  if (hasFalseRcaPremise(rootCause)) return undefined;
+  const { answer, plan } = rootCause;
   const steps = resolveRcaSteps(rootCause.steps, plan, answer);
   const unexploredBranches = answer?.unexploredBranches ?? plan?.unexploredBranches ?? [];
   if (steps.length === 0 && unexploredBranches.length === 0) return undefined;
+  const causeEvidence = (answer?.primaryCauses ?? []).flatMap((cause) => {
+    if (!cause.sql || steps.some((step) => step.stepId === cause.stepId && step.sql === cause.sql)) {
+      return [];
+    }
+    const label = cause.dimensionPath.length > 0
+      ? cause.dimensionPath.join(" → ")
+      : (cause.dimensionValue ?? cause.dimensionOrFactor);
+    return [{ stepId: cause.stepId, label, sql: cause.sql }];
+  });
 
   const verifiedStepIds = plan
     ? (plan.segmentAttributionStatus === "verified" ? steps.map((step) => step.stepId) : [])
@@ -149,6 +161,7 @@ export function buildInspectorExecution(rootCause: ChatRootCauseState): Inspecto
     steps,
     unexploredBranches,
     verifiedStepIds,
+    causeEvidence,
     metricName: rootCause.metricName ?? answer?.metricName ?? plan?.metricName ?? "net_revenue",
     metricType: answer?.metricType ?? plan?.metricType ?? "additive",
   };

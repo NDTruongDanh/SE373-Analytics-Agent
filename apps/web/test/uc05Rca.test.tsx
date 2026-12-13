@@ -350,22 +350,40 @@ describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL dr
       },
     ];
 
-    render(<RootCauseView answer={answer} steps={steps} />);
+    render(<RootCauseView
+      answer={answer}
+      steps={steps}
+      resultPreview={[{ month: "2025-01", net_revenue_vnd: "13152355000" }]}
+    />);
 
     // OpenUI BarChart renders via <InsightChart />
     const chartEl = await screen.findByTestId("insight-chart");
     expect(chartEl.getAttribute("data-chart-type")).toBe("bar");
     expect(chartEl).toBeVisible();
+    expect(screen.queryByTestId("insight-preview-table")).not.toBeInTheDocument();
     expect(screen.getByTestId("rca-attribution-list")).toBeVisible();
     expect(screen.queryByText("Chi tiết kỹ thuật")).not.toBeInTheDocument();
     expect(screen.queryByTestId("rca-steps-tree")).not.toBeInTheDocument();
     expect(screen.queryByTestId("rca-unexplored-branches")).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("root-cause-view")).queryByText(/Xem bằng chứng/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Thanh ngang" }));
+    expect(screen.getByRole("img", { name: "Horizontal bar chart" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Vành khuyên" }));
+    expect(screen.getByTestId("insight-chart")).toHaveAttribute("data-chart-type", "pie");
+    expect(screen.getByRole("img", { name: "Pie chart" })).toBeInTheDocument();
+    expect(screen.getByText("Tỷ trọng tính trên các nguyên nhân hiển thị.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Đường so sánh hai kỳ" }));
+    expect(screen.getByTestId("insight-chart")).toHaveAttribute("data-chart-type", "line");
+    expect(screen.getByRole("img", { name: "Line chart" })).toBeInTheDocument();
 
     // Toggle to OpenUI Table mode
     fireEvent.click(screen.getByTestId("rca-chart-mode-table"));
     await waitFor(() =>
       expect(screen.getByTestId("insight-chart").getAttribute("data-chart-type")).toBe("table"),
     );
+    const comparisonTable = within(screen.getByTestId("rca-openui-chart-section")).getByTestId("insight-preview-table");
+    expect(within(comparisonTable).getByText("13.152.355.000")).toBeInTheDocument();
 
     // Contribution% bars
     const bars = screen.getAllByTestId("rca-contribution-bar");
@@ -396,9 +414,23 @@ describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL dr
 
     inspector.rerender(<RcaExecutionView execution={execution!} sqlWithheld />);
     expect(screen.queryByTestId("rca-sql-toggle-step_cat_gia_dung")).not.toBeInTheDocument();
+    expect(screen.queryByText("Bằng chứng theo nguyên nhân")).not.toBeInTheDocument();
     expect(screen.getByTestId("rca-steps-tree")).toBeVisible();
 
     expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it("hides the OpenUI donut when causes offset each other", () => {
+    const answer = makeSampleRootCause();
+    const [first, second] = answer.primaryCauses;
+    if (!first || !second) throw new Error("Expected two root causes");
+    render(<RootCauseView answer={{
+      ...answer,
+      primaryCauses: [first, { ...second, delta: 60_000_000, contributionPct: -13.04 }],
+    }} />);
+
+    expect(screen.queryByRole("button", { name: "Vành khuyên" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Thanh ngang" })).toBeInTheDocument();
   });
 
   it("renders an offsetting-segment warning for a ratio metric", () => {
@@ -541,7 +573,10 @@ describe("App end-to-end UC-05 HITL flow", () => {
     expect(screen.queryByTestId("rca-steps-tree")).not.toBeInTheDocument();
     expect(screen.queryByTestId("rca-unexplored-branches")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Mở bảng chi tiết" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Chi tiết" }));
+    expect(within(screen.getByTestId("root-cause-view")).queryByText(/Xem bằng chứng/)).not.toBeInTheDocument();
+    const openInspector = within(screen.getByTestId("root-cause-view")).getByRole("button", { name: "Mở Inspector" });
+    expect(screen.getAllByRole("button", { name: "Mở Inspector" })).toEqual([openInspector]);
+    fireEvent.click(openInspector);
     const inspector = within(screen.getByTestId("workspace-side-panel"));
     expect(inspector.getByRole("tab", { name: "Thực thi" })).toHaveAttribute("aria-selected", "true");
     expect(inspector.getByTestId("rca-step-status-step_region_north")).toHaveTextContent("skipped");
@@ -549,6 +584,14 @@ describe("App end-to-end UC-05 HITL flow", () => {
     expect(inspector.getByTestId("rca-unexplored-branches")).toHaveTextContent("PRUNED_BELOW_THRESHOLD");
     fireEvent.click(inspector.getByTestId("rca-sql-toggle-step_region_central"));
     expect(inspector.getByTestId("rca-sql-drawer-step_region_central")).toBeVisible();
+    const causeDetails = inspector.getByText("Xem bằng chứng (Miền Nam)").closest("details");
+    expect(causeDetails).not.toBeNull();
+    if (causeDetails) {
+      expect(causeDetails).not.toHaveAttribute("open");
+      fireEvent.click(within(causeDetails).getByText("Xem bằng chứng (Miền Nam)"));
+      expect(causeDetails).toHaveAttribute("open");
+      expect(causeDetails).toHaveTextContent(rcaAnswer.primaryCauses[1]!.sql!);
+    }
 
     expect(fetchMock).toHaveBeenCalledTimes(4);
     const resumeCallBody = JSON.parse(String(fetchMock.mock.calls[3]?.[1]?.body));

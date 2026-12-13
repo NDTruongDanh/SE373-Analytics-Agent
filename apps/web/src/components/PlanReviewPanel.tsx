@@ -411,13 +411,13 @@ export function PlanReviewPanel({
     <Card
       variant="card"
       width="full"
-      className="my-3 space-y-4 rounded-2xl border border-primary/30 bg-card/85 p-4 text-xs shadow-sm"
+      className="@container flex min-w-0 flex-col gap-4 rounded-2xl border border-primary/30 bg-card/85 p-4 text-sm shadow-sm"
       data-testid="plan-review-panel"
       aria-label="Kiểm duyệt kế hoạch phân tích nguyên nhân gốc rễ"
     >
       <div className="space-y-3 border-b border-border pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
             <Tag
               variant="success"
               size="sm"
@@ -450,25 +450,25 @@ export function PlanReviewPanel({
       </div>
 
       <div
-        className="grid gap-3 sm:grid-cols-3"
+        className="grid gap-3 @xl:grid-cols-3"
         data-testid="plan-review-baseline"
       >
-        <Card variant="sunk" width="full" className="space-y-1">
-          <span className="text-[11px] font-semibold text-muted-foreground">Kỳ cơ sở</span>
+        <Card variant="sunk" width="full" className="flex min-w-0 flex-col gap-2">
+          <span className="text-xs font-semibold text-muted-foreground">Kỳ cơ sở</span>
           <MetricIndicatorInline
             value={formatMetricValue(plan.baselineVal, plan.metricName, plan.metricType)}
             subtext={`${plan.baselinePeriod.start} → ${plan.baselinePeriod.end}`}
           />
         </Card>
-        <Card variant="sunk" width="full" className="space-y-1">
-          <span className="text-[11px] font-semibold text-muted-foreground">Kỳ phân tích</span>
+        <Card variant="sunk" width="full" className="flex min-w-0 flex-col gap-2">
+          <span className="text-xs font-semibold text-muted-foreground">Kỳ phân tích</span>
           <MetricIndicatorInline
             value={formatMetricValue(plan.currentVal, plan.metricName, plan.metricType)}
             subtext={`${plan.currentPeriod.start} → ${plan.currentPeriod.end}`}
           />
         </Card>
-        <Card variant="sunk" width="full" className="space-y-1">
-          <span className="text-[11px] font-semibold text-muted-foreground">
+        <Card variant="sunk" width="full" className="flex min-w-0 flex-col gap-2">
+          <span className="text-xs font-semibold text-muted-foreground">
             Biến động xác nhận
           </span>
           <MetricIndicatorInline
@@ -541,7 +541,7 @@ export function PlanReviewPanel({
                   )}
                 >
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Tag
                         variant="neutral"
                         size="sm"
@@ -632,10 +632,10 @@ export function PlanReviewPanel({
       <Card variant="sunk" width="full" className="space-y-3">
         <form
           onSubmit={handleAddStepForm}
-          className="grid gap-2.5 sm:grid-cols-4 sm:items-end"
+          className="grid gap-4 @lg:grid-cols-2 @3xl:grid-cols-4 @lg:items-end"
           aria-label="Thêm chiều phân tích tùy chỉnh"
         >
-          <div className="space-y-1">
+          <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={axisSelectId} className="block font-semibold text-foreground">
               Trục phân rã
             </label>
@@ -647,14 +647,14 @@ export function PlanReviewPanel({
                 setNewAxis(event.target.value as PlanStepAxis);
                 setNewParentId("");
               }}
-              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base font-normal text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <option value="dimension">Chiều ngang (dimension)</option>
               <option value="formula" disabled={factorOptions.length === 0}>Chiều dọc (formula)</option>
             </select>
           </div>
 
-          <div className="space-y-1">
+          <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={dimInputId} className="block font-semibold text-foreground">
               Chiều / Nhân tử
             </label>
@@ -666,7 +666,7 @@ export function PlanReviewPanel({
                 setNewDimension(event.target.value);
                 setNewParentId("");
               }}
-              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs"
+              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {stepOptions.map((option) => (
                 <option key={option} value={option}>{DIMENSION_LABELS[option as keyof typeof DIMENSION_LABELS] ?? option}</option>
@@ -674,7 +674,7 @@ export function PlanReviewPanel({
             </select>
           </div>
 
-          {newAxis === "dimension" && <div className="space-y-1">
+          {newAxis === "dimension" && <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={valInputId} className="block font-semibold text-foreground">
               Giá trị phân khúc
             </label>
@@ -689,14 +689,14 @@ export function PlanReviewPanel({
             />
           </div>}
 
-          {possibleParents.length > 0 && <div className="space-y-1">
+          {possibleParents.length > 0 && <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={parentInputId} className="block font-semibold text-foreground">Nhánh cha</label>
             <select
               id={parentInputId}
               value={selectedParent?.stepId ?? ""}
               disabled={isDisabled}
               onChange={(event) => setNewParentId(event.target.value)}
-              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 text-xs"
+              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <option value="">Cấp gốc</option>
               {possibleParents.map((parent) => (
@@ -705,7 +705,7 @@ export function PlanReviewPanel({
             </select>
           </div>}
 
-          <div className="space-y-1">
+          <div className="flex min-w-0 flex-col gap-2">
             <Button
               type="submit"
               variant="secondary"
