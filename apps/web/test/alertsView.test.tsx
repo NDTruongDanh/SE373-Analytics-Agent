@@ -54,31 +54,32 @@ describe("AlertsView (UC-10)", () => {
     expect(
       screen.getByText("regions.province = 'Đà Nẵng' AND categories.name_vi = 'Thực phẩm tươi sống'"),
     ).toBeTruthy();
-    expect(screen.getByText("fp-critical-a1")).toBeTruthy();
     expect(screen.getByText("18.50%")).toBeTruthy();
     expect(screen.getByText("4.20%")).toBeTruthy();
 
-    // evidenceSql starts collapsed and expands on toggle click
+    // technical details (fingerprint + evidenceSql) start collapsed and expand on toggle click
+    expect(screen.queryByText("fp-critical-a1")).toBeNull();
     expect(screen.queryByText(SAMPLE_ALERTS[0]!.evidenceSql)).toBeNull();
-    const toggleButtons = screen.getAllByRole("button", { name: /Xem SQL dẫn chứng/ });
+    const toggleButtons = screen.getAllByRole("button", { name: /Xem chi tiết kỹ thuật/ });
     fireEvent.click(toggleButtons[0]!);
+    expect(screen.getByText("fp-critical-a1")).toBeTruthy();
     expect(screen.getByText(SAMPLE_ALERTS[0]!.evidenceSql)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Ẩn SQL dẫn chứng/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Ẩn chi tiết kỹ thuật/ }));
+    expect(screen.queryByText("fp-critical-a1")).toBeNull();
     expect(screen.queryByText(SAMPLE_ALERTS[0]!.evidenceSql)).toBeNull();
   });
 
   it("filters anomaly cards by severity, recipient, and metric/segment search", () => {
     render(<AlertsView alerts={SAMPLE_ALERTS} />);
 
-    fireEvent.change(screen.getByLabelText("Mức độ"), {
-      target: { value: "warning" },
-    });
+    const severity = screen.getByRole("combobox", { name: "Mức độ" });
+    fireEvent.keyDown(severity, { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("option", { name: "warning" }));
     expect(screen.queryByText("metric:return_rate")).toBeNull();
     expect(screen.getByText("metric:review_score_avg")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Mức độ"), {
-      target: { value: "all" },
-    });
+    fireEvent.keyDown(severity, { key: "Enter" });
+    fireEvent.click(screen.getByRole("option", { name: "Tất cả mức độ" }));
     fireEvent.change(screen.getByLabelText("Người nhận"), {
       target: { value: "ops_lead" },
     });
@@ -101,7 +102,7 @@ describe("AlertsView (UC-10)", () => {
 
     const { container } = render(<AlertsView alerts={[xssAlert]} />);
     expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Xem SQL dẫn chứng/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Xem chi tiết kỹ thuật/ }));
     expect(screen.getByText("SELECT '<img src=x onerror=alert(2)>' AS payload")).toBeTruthy();
     expect(container.querySelector("img")).toBeNull();
   });
@@ -132,7 +133,7 @@ describe("AlertsView (UC-10)", () => {
         flushDigest: true,
       });
     });
-    expect(await screen.findByRole("status")).toBeTruthy();
+    expect((await screen.findByText("Kết quả quét thủ công (2026-09-14)")).closest('[role="status"]')).toBeTruthy();
     expect(screen.getByText("Bỏ qua trùng lặp 24h: 1")).toBeTruthy();
   });
 

@@ -18,9 +18,12 @@ import {
   Filter,
   Play,
   ShieldAlert,
+  TrendingDown,
+  TrendingUp,
   User,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { SeverityPicker } from "@/components/SeverityPicker";
 
 export interface ManualAlertRunSummary {
   date?: string;
@@ -63,7 +66,7 @@ const DEFAULT_SEEDED_ALERTS: AnomalyAlert[] = [
     date: "2026-09-14",
     fingerprint: "24ecdc0049150ed6be8cc921dd642d36b56b433f94e8bb2c27c98a00a0979352",
     message:
-      "Phát hiện metric:return_rate tăng đột biến vào ngày 2026-09-14 (z=+63.74, WoW=+340.5%). Vùng ảnh hưởng chính: regions.province = 'Đà Nẵng' AND categories.name_vi = 'Thực phẩm tươi sống'.",
+      "Tỷ lệ hoàn trả tăng đột biến vào ngày 14/09/2026 (tăng 340,5% so với tuần trước), tập trung tại Đà Nẵng ở nhóm hàng Thực phẩm tươi sống.",
   },
   {
     subscriptionId: "net-revenue-daily",
@@ -81,7 +84,7 @@ const DEFAULT_SEEDED_ALERTS: AnomalyAlert[] = [
     date: "2026-09-21",
     fingerprint: "9d81a4f7c2e13b0589c2e8a4f617093bc42d5a7f8e1c6b03d94a2e71f8c3a509",
     message:
-      "Phát hiện metric:net_revenue giảm đột biến vào ngày 2026-09-21 (z=-10.00, WoW=-51.1%). Vùng ảnh hưởng chính: customers.region_group = 'Nam' AND orders.channel_id = 'shopee'.",
+      "Doanh thu thuần giảm mạnh vào ngày 21/09/2026 (giảm 51,1% so với tuần trước), tập trung ở khách hàng miền Nam trên kênh Shopee.",
   },
   {
     subscriptionId: "review-score-daily",
@@ -99,15 +102,162 @@ const DEFAULT_SEEDED_ALERTS: AnomalyAlert[] = [
     date: "2026-09-25",
     fingerprint: "7b34c210f9d84b1a63e21c0748f5a9e1b3c7d2e4f8a9012b34c56d78e9f01a23",
     message:
-      "Phát hiện metric:review_score_avg giảm đột biến vào ngày 2026-09-25 (z=-2.54, WoW=-25.3%). Vùng ảnh hưởng chính: categories.name_vi = 'Mỹ phẩm' AND products.product_id = 'P_1089'.",
+      "Điểm đánh giá trung bình giảm mạnh vào ngày 25/09/2026 (giảm 25,3% so với tuần trước), tập trung ở nhóm Mỹ phẩm (mã sản phẩm P_1089).",
   },
 ];
 
-const SEVERITY_LABELS: Record<AlertSeverity, string> = {
-  critical: "Nghiêm trọng (critical)",
-  warning: "Cảnh báo (warning)",
-  info: "Thông tin (info)",
+const METRIC_LABELS: Record<string, string> = {
+  "metric:return_rate": "Tỷ lệ hoàn trả",
+  "metric:net_revenue": "Doanh thu thuần",
+  "metric:review_score_avg": "Điểm đánh giá trung bình",
+  "metric:order_count": "Số lượng đơn hàng",
+  "metric:gmv": "Tổng giá trị giao dịch (GMV)",
+  "metric:cancellation_rate": "Tỷ lệ hủy đơn",
+  "metric:aov": "Giá trị đơn hàng trung bình",
 };
+
+function formatMetricLabel(metric: string): string {
+  return METRIC_LABELS[metric] ?? metric.replace(/^metric:/, "").replaceAll("_", " ");
+}
+
+function formatSegmentNatural(segment: string): string {
+  const parts = segment
+    .split(/\s+AND\s+/i)
+    .map((part) => {
+      const eqMatch = /^\s*[\w.]+\s*=\s*'([^']*)'\s*$/.exec(part);
+      return eqMatch ? eqMatch[1] : part.trim();
+    })
+    .filter((v): v is string => Boolean(v));
+  return parts.join(", ");
+}
+
+function formatAlertMessage(alert: AnomalyAlert): string {
+  const raw = alert.message ?? "";
+  if (!raw) return "";
+  if (!raw.includes("metric:") && !raw.includes("Vùng ảnh hưởng chính:")) {
+    return raw;
+  }
+
+  let text = raw.replace(/metric:[a-z0-9_]+/gi, (m) => formatMetricLabel(m));
+  text = text.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, "$3/$2/$1");
+  text = text.replace(/\s*\(z=[^,]+,\s*WoW=([+-]?\d+(?:\.\d+)?)%\)/gi, (_, wow: string) => {
+    const num = Number(wow);
+    if (!Number.isFinite(num)) return "";
+    const abs = Math.abs(num).toFixed(1).replace(".", ",");
+    return num >= 0 ? ` (tăng ${abs}% so với tuần trước)` : ` (giảm ${abs}% so với tuần trước)`;
+  });
+  text = text.replace(/Vùng ảnh hưởng chính:\s*([^.]+)\.?/i, (_, seg: string) => {
+    const natural = formatSegmentNatural(seg);
+    return natural ? `Tập trung tại ${natural}.` : "";
+  });
+  return text.replace(/^Phát hiện\s+/i, "").trim();
+}
+
+const RECIPIENT_LABELS: Record<string, string> = {
+  ops_lead: "Trưởng bộ phận Vận hành",
+  finance_lead: "Trưởng bộ phận Tài chính",
+  customer_experience: "Trưởng bộ phận Trải nghiệm khách hàng",
+  sales_director: "Giám đốc Kinh doanh",
+};
+
+function formatRecipientLabel(recipientId: string): string {
+  return RECIPIENT_LABELS[recipientId] ?? recipientId.replaceAll("_", " ");
+}
+
+function formatDeviationNatural(deviation: string): string {
+  const wowMatch = /WoW=([+-]?\d+(?:\.\d+)?)%/i.exec(deviation);
+  if (wowMatch?.[1]) {
+    const num = Number(wowMatch[1]);
+    if (Number.isFinite(num)) {
+      const abs = Math.abs(num).toFixed(1).replace(".", ",");
+      return num >= 0 ? `Tăng ${abs}% so với tuần trước` : `Giảm ${abs}% so với tuần trước`;
+    }
+  }
+  return deviation;
+}
+
+function formatSqlForDisplay(sql: string): string {
+  const trimmed = sql.trim();
+  if (!trimmed || trimmed.includes("\n")) return trimmed;
+
+  const tokens: string[] = [];
+  let current = "";
+  let depth = 0;
+  let inSingleQuote = false;
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (ch === "'" && trimmed[i - 1] !== "\\") {
+      inSingleQuote = !inSingleQuote;
+      current += ch;
+      continue;
+    }
+    if (!inSingleQuote) {
+      if (ch === "(") depth += 1;
+      else if (ch === ")" && depth > 0) depth -= 1;
+
+      if (depth === 0) {
+        const rest = trimmed.slice(i);
+        const clauseMatch = /^(?:LEFT\s+JOIN|RIGHT\s+JOIN|INNER\s+JOIN|FULL\s+JOIN|CROSS\s+JOIN|JOIN|FROM|WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT|OFFSET|UNION\s+ALL|UNION)\b/i.exec(
+          rest,
+        );
+        if (clauseMatch && (i === 0 || /\s/.test(trimmed[i - 1]!))) {
+          if (current.trim()) tokens.push(current.trim());
+          current = clauseMatch[0].toUpperCase();
+          i += clauseMatch[0].length - 1;
+          continue;
+        }
+      }
+    }
+    current += ch;
+  }
+  if (current.trim()) tokens.push(current.trim());
+
+  const splitTopLevelCommas = (text: string): string[] => {
+    const parts: string[] = [];
+    let buf = "";
+    let d = 0;
+    let sq = false;
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i]!;
+      if (ch === "'" && text[i - 1] !== "\\") sq = !sq;
+      else if (!sq) {
+        if (ch === "(") d += 1;
+        else if (ch === ")" && d > 0) d -= 1;
+        else if (ch === "," && d === 0) {
+          parts.push(buf.trim());
+          buf = "";
+          continue;
+        }
+      }
+      buf += ch;
+    }
+    if (buf.trim()) parts.push(buf.trim());
+    return parts;
+  };
+
+  return tokens
+    .map((line) => {
+      const multiListMatch = /^(SELECT(?:\s+DISTINCT)?|GROUP\s+BY|ORDER\s+BY)\s+([\s\S]+)$/i.exec(
+        line,
+      );
+      if (multiListMatch) {
+        const keyword = multiListMatch[1]!.toUpperCase();
+        const items = splitTopLevelCommas(multiListMatch[2]!);
+        if (items.length > 1) {
+          return `${keyword}\n  ${items.join(",\n  ")}`;
+        }
+      }
+      if (/^(?:LEFT\s+|RIGHT\s+|INNER\s+|FULL\s+|CROSS\s+)?JOIN\b/i.test(line)) {
+        return line.replace(/\s+ON\s+/i, "\n  ON ");
+      }
+      if (/^(WHERE|HAVING)\b/i.test(line)) {
+        return line.replace(/\s+(AND|OR)\s+/gi, (_, op: string) => `\n  ${op.toUpperCase()} `);
+      }
+      return line;
+    })
+    .join("\n");
+}
 
 function severityTagVariant(severity: AlertSeverity): "danger" | "warning" | "info" {
   if (severity === "critical") return "danger";
@@ -152,6 +302,7 @@ export function AlertsView({
   const metricId = useId();
   const dateId = useId();
   const flushId = useId();
+  const filtersHeadingId = useId();
 
   useEffect(() => {
     if (alerts) {
@@ -267,40 +418,40 @@ export function AlertsView({
 
   return (
     <section
-      className="alerts-view space-y-5 text-xs"
+      className="alerts-view @container flex min-w-0 flex-col gap-6 text-sm"
       aria-label="Bảng cảnh báo bất thường"
     >
       <div
-        className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+        className="alerts-summary grid gap-3 @md:grid-cols-2 @3xl:grid-cols-4 @3xl:gap-4"
         role="region"
         aria-label="Tổng quan cảnh báo"
       >
-        <div className="flex items-baseline gap-2.5 rounded-xl border border-info/30 bg-info-surface/40 px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-3 rounded-xl border border-info/30 bg-info-surface/40 px-4 py-3">
           <span className="text-lg font-bold text-info tabular-nums">{counts.total}</span>
           <span className="text-xs font-medium text-foreground/85">Tổng cảnh báo</span>
         </div>
-        <div className="flex items-baseline gap-2.5 rounded-xl border border-destructive/40 bg-destructive-surface/50 px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-3 rounded-xl border border-destructive/40 bg-destructive-surface/50 px-4 py-3">
           <span className="text-lg font-bold text-destructive tabular-nums">{counts.critical}</span>
           <span className="text-xs font-medium text-destructive">Nghiêm trọng (Critical)</span>
         </div>
-        <div className="flex items-baseline gap-2.5 rounded-xl border border-warning/40 bg-warning-surface/50 px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-3 rounded-xl border border-warning/40 bg-warning-surface/50 px-4 py-3">
           <span className="text-lg font-bold text-warning tabular-nums">{counts.digest}</span>
           <span className="text-xs font-medium text-warning">Gom digest</span>
         </div>
-        <div className="flex items-baseline gap-2.5 rounded-xl border border-success/35 bg-success-surface/40 px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-3 rounded-xl border border-success/35 bg-success-surface/40 px-4 py-3">
           <span className="text-lg font-bold text-success tabular-nums">{counts.deduplicated}</span>
           <span className="text-xs font-medium text-foreground/85">Khử trùng lặp 24h</span>
         </div>
       </div>
 
-      <Card variant="card" width="full" className="space-y-4">
+      <Card variant="card" width="full" className="workspace-card gap-4">
         <form
-          className="flex flex-wrap items-end justify-between gap-4"
+          className="flex min-w-0 flex-wrap items-end justify-between gap-4"
           onSubmit={handleManualTrigger}
           aria-label="Chạy kiểm tra bất thường thủ công"
         >
-          <div className="flex flex-wrap items-end gap-4">
-            <div className="space-y-1">
+          <div className="flex min-w-0 max-w-full flex-wrap items-end gap-4">
+            <div className="flex w-48 min-w-0 max-w-full flex-col gap-2">
               <label htmlFor={dateId} className="block text-xs font-semibold text-foreground">
                 Ngày kiểm tra
               </label>
@@ -310,13 +461,13 @@ export function AlertsView({
                 value={targetDate}
                 onChange={(e) => setTargetDate(e.target.value)}
                 disabled={running}
-                className="flex h-9 rounded-lg border border-input bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-2 py-3 text-base @md:px-4 font-normal text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
             </div>
 
             <label
               htmlFor={flushId}
-              className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 text-xs font-medium text-foreground"
+              className="inline-flex min-h-11 min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm font-medium text-foreground"
             >
               <input
                 id={flushId}
@@ -324,7 +475,7 @@ export function AlertsView({
                 checked={flushDigest}
                 onChange={(e) => setFlushDigest(e.target.checked)}
                 disabled={running}
-                className="size-3.5 accent-primary"
+                className="size-4 shrink-0 accent-primary"
               />
               <span>Gửi ngay hàng đợi digest (--flush-digest)</span>
             </label>
@@ -375,32 +526,22 @@ export function AlertsView({
         variant="sunk"
         width="full"
         role="region"
-        aria-label="Bộ lọc cảnh báo"
-        className="space-y-3"
+        aria-labelledby={filtersHeadingId}
+        className="workspace-card gap-4"
       >
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
           <Filter className="size-3.5 text-primary" aria-hidden="true" />
-          <span>Lọc luồng cảnh báo</span>
+          <h2 id={filtersHeadingId} className="text-base font-semibold">Bộ lọc cảnh báo</h2>
         </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="space-y-1">
+        <div className="grid gap-4 @2xl:grid-cols-3">
+          <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={severityId} className="block font-semibold text-foreground">
               Mức độ
             </label>
-            <select
-              id={severityId}
-              value={severityFilter}
-              onChange={(e) => setSeverityFilter(e.target.value as "all" | AlertSeverity)}
-              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="all">Tất cả mức độ</option>
-              <option value="critical">critical</option>
-              <option value="warning">warning</option>
-              <option value="info">info</option>
-            </select>
+            <SeverityPicker id={severityId} value={severityFilter} onValueChange={setSeverityFilter} />
           </div>
 
-          <div className="space-y-1">
+          <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={recipientId} className="block font-semibold text-foreground">
               Người nhận
             </label>
@@ -408,18 +549,18 @@ export function AlertsView({
               id={recipientId}
               value={recipientFilter}
               onChange={(e) => setRecipientFilter(e.target.value)}
-              className="flex h-9 w-full rounded-lg border border-input bg-card px-2.5 py-1 text-xs font-medium text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base font-normal text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <option value="all">Tất cả người nhận</option>
               {recipients.map((rec) => (
                 <option key={rec} value={rec}>
-                  {rec}
+                  {formatRecipientLabel(rec)}
                 </option>
               ))}
             </select>
           </div>
 
-          <div className="space-y-1">
+          <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={metricId} className="block font-semibold text-foreground">
               Tìm chỉ số / phân đoạn
             </label>
@@ -436,11 +577,11 @@ export function AlertsView({
       </Card>
 
       {filteredAlerts.length === 0 ? (
-        <Card variant="card" width="full" className="py-10 text-center text-muted-foreground">
+        <Card variant="card" width="full" className="px-4 py-8 text-center text-muted-foreground">
           Không có cảnh báo nào khớp bộ lọc hiện tại.
         </Card>
       ) : (
-        <div className="space-y-3">
+        <div className="flex flex-col gap-4">
           {filteredAlerts.map((alert, idx) => {
             const key = alertCardKey(alert, idx);
             const sqlExpanded = Boolean(expandedSqlKeys[key]);
@@ -449,123 +590,140 @@ export function AlertsView({
             return (
               <article
                 key={key}
-                className={`alert-card alert-severity-${alert.severity}`}
+                className={`alert-card alert-severity-${alert.severity} workspace-card flex min-w-0 flex-col gap-4 rounded-2xl border border-border bg-card/70 shadow-sm`}
                 aria-label={`Cảnh báo ${alert.metric}`}
               >
-                <Card variant="card" width="full" className="space-y-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Tag
-                        variant={severityTagVariant(alert.severity)}
-                        size="sm"
-                        icon={<ShieldAlert className="size-3" aria-hidden="true" />}
-                        text={alert.severity}
-                      />
-                      <span className="text-[11px] font-medium text-muted-foreground">
-                        {SEVERITY_LABELS[alert.severity]}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Tag
+                      variant={severityTagVariant(alert.severity)}
+                      size="sm"
+                      icon={<ShieldAlert className="size-3" aria-hidden="true" />}
+                      text={alert.severity}
+                    />
+                    {alert.direction && (
+                      <span
+                        title={alert.direction === "spike" ? "Tăng đột biến" : "Giảm đột biến"}
+                        aria-label={alert.direction === "spike" ? "Tăng đột biến" : "Giảm đột biến"}
+                        className="inline-flex items-center justify-center rounded-md border border-border bg-muted/60 px-2 py-1"
+                      >
+                        {alert.direction === "spike" ? (
+                          <TrendingUp
+                            className="size-3.5 text-destructive"
+                            strokeWidth={2.75}
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <TrendingDown
+                            className="size-3.5 text-info"
+                            strokeWidth={2.75}
+                            aria-hidden="true"
+                          />
+                        )}
                       </span>
-                      {alert.direction && (
-                        <Tag variant="neutral" size="sm" text={alert.direction} />
-                      )}
-                      {alert.date && (
-                        <Tag
-                          variant="neutral"
-                          size="sm"
-                          text={alert.date}
-                          styles={{ fontFamily: "var(--openui-font-code, monospace)" }}
-                        />
-                      )}
-                    </div>
-                    <div className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                      <User className="size-3.5" aria-hidden="true" />
-                      <span>Người nhận:</span>
-                      <strong className="text-foreground">{alert.recipientId}</strong>
-                      {alert.recipientRole && <span>({alert.recipientRole})</span>}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <h2 className="m-0 font-mono text-sm font-semibold text-foreground">
-                      {alert.metric}
-                    </h2>
-                    {alert.message && (
-                      <p className="m-0 text-xs leading-relaxed text-muted-foreground">
-                        {alert.message}
-                      </p>
+                    )}
+                    {alert.date && (
+                      <Tag
+                        variant="neutral"
+                        size="sm"
+                        text={alert.date}
+                        styles={{ fontFamily: "var(--openui-font-code, monospace)" }}
+                      />
                     )}
                   </div>
+                  <div className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                    <User className="size-3.5" aria-hidden="true" />
+                    <span>Người nhận:</span>
+                    <strong className="text-foreground">
+                      {formatRecipientLabel(alert.recipientId)}
+                    </strong>
+                  </div>
+                </div>
 
-                  <dl className="m-0 grid gap-2.5 sm:grid-cols-3">
-                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
-                      <dt className="text-[11px] font-medium text-muted-foreground">
-                        Giá trị hiện tại
-                      </dt>
-                      <dd className="m-0 mt-1 text-sm font-semibold tabular-nums text-foreground">
-                        {formatMetricValue(alert.metric, alert.currentValue)}
-                      </dd>
-                    </div>
-                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
-                      <dt className="text-[11px] font-medium text-muted-foreground">
-                        Giá trị kỳ vọng
-                      </dt>
-                      <dd className="m-0 mt-1 text-sm font-semibold tabular-nums text-foreground">
-                        {formatMetricValue(alert.metric, alert.expectedValue)}
-                      </dd>
-                    </div>
-                    <div className="rounded-lg border border-border bg-muted/35 p-2.5">
-                      <dt className="text-[11px] font-medium text-muted-foreground">
-                        Mức lệch (deviation)
-                      </dt>
-                      <dd className="m-0 mt-1 font-mono text-xs font-semibold tabular-nums text-foreground">
-                        {alert.deviation}
-                      </dd>
-                    </div>
-                    <div className="rounded-lg border border-border bg-muted/35 p-2.5 sm:col-span-3">
-                      <dt className="text-[11px] font-medium text-muted-foreground">
-                        Vùng khoanh được (drilldownSegment)
-                      </dt>
-                      <dd className="m-0 mt-1 overflow-x-auto font-mono text-xs text-foreground">
-                        {alert.drilldownSegment}
-                      </dd>
-                    </div>
-                  </dl>
+                <div className="flex min-w-0 flex-col gap-2">
+                  <h2 className="m-0 text-lg font-semibold wrap-anywhere text-foreground">
+                    {formatMetricLabel(alert.metric)}
+                    <span className="sr-only">{alert.metric}</span>
+                  </h2>
+                  {alert.message && (
+                    <p className="m-0 text-sm wrap-anywhere text-muted-foreground">
+                      {formatAlertMessage(alert)}
+                    </p>
+                  )}
+                </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                <dl className="m-0 grid gap-3 @lg:grid-cols-3">
+                  <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-muted/35 p-3">
+                    <dt className="text-xs font-medium text-muted-foreground">
+                      Giá trị hiện tại
+                    </dt>
+                    <dd className="m-0 text-sm font-semibold tabular-nums text-foreground">
+                      {formatMetricValue(alert.metric, alert.currentValue)}
+                    </dd>
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-muted/35 p-3">
+                    <dt className="text-xs font-medium text-muted-foreground">
+                      Giá trị kỳ vọng
+                    </dt>
+                    <dd className="m-0 text-sm font-semibold tabular-nums text-foreground">
+                      {formatMetricValue(alert.metric, alert.expectedValue)}
+                    </dd>
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-muted/35 p-3">
+                    <dt className="text-xs font-medium text-muted-foreground">
+                      Mức biến động
+                    </dt>
+                    <dd className="m-0 text-sm font-semibold tabular-nums text-foreground">
+                      {formatDeviationNatural(alert.deviation)}
+                      <span className="sr-only">{alert.deviation}</span>
+                    </dd>
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-border bg-muted/35 p-3 @lg:col-span-3">
+                    <dt className="text-xs font-medium text-muted-foreground">
+                      Vùng khoanh được (drilldownSegment)
+                    </dt>
+                    <dd className="m-0 overflow-x-auto font-mono text-xs text-foreground">
+                      {alert.drilldownSegment}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="extra-small"
+                    className="keyboard-focus"
+                    aria-expanded={sqlExpanded}
+                    aria-controls={sqlRegionId}
+                    iconLeft={
+                      sqlExpanded ? (
+                        <ChevronDown className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <ChevronRight className="size-3.5" aria-hidden="true" />
+                      )
+                    }
+                    iconRight={<Code2 className="size-3.5" aria-hidden="true" />}
+                    onClick={() => toggleEvidenceSql(key)}
+                  >
+                    {sqlExpanded ? "Ẩn chi tiết kỹ thuật" : "Xem chi tiết kỹ thuật"}
+                  </Button>
+                </div>
+
+                {sqlExpanded && (
+                  <div id={sqlRegionId} className="flex min-w-0 flex-col gap-3">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <span>Dedup fingerprint (24h):</span>
-                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                      <code className="min-w-0 rounded bg-muted px-2 py-1 font-mono text-xs wrap-anywhere text-foreground">
                         {alert.fingerprint ?? "chưa cấp"}
                       </code>
                     </div>
-
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="extra-small"
-                      className="keyboard-focus"
-                      aria-expanded={sqlExpanded}
-                      aria-controls={sqlRegionId}
-                      iconLeft={
-                        sqlExpanded ? (
-                          <ChevronDown className="size-3.5" aria-hidden="true" />
-                        ) : (
-                          <ChevronRight className="size-3.5" aria-hidden="true" />
-                        )
-                      }
-                      iconRight={<Code2 className="size-3.5" aria-hidden="true" />}
-                      onClick={() => toggleEvidenceSql(key)}
-                    >
-                      {sqlExpanded ? "Ẩn SQL dẫn chứng" : "Xem SQL dẫn chứng"}
-                    </Button>
-                  </div>
-
-                  {sqlExpanded && (
-                    <div id={sqlRegionId} className="pt-1">
-                      <CodeBlock language="sql" codeString={alert.evidenceSql} />
-                      <span className="sr-only">{alert.evidenceSql}</span>
+                    <div className="[&_pre]:whitespace-pre-wrap [&_pre]:break-words">
+                      <CodeBlock language="sql" codeString={formatSqlForDisplay(alert.evidenceSql)} />
                     </div>
-                  )}
-                </Card>
+                    <span className="sr-only">{alert.evidenceSql}</span>
+                  </div>
+                )}
               </article>
             );
           })}
