@@ -1,6 +1,7 @@
 import express from "express";
 import { securityHeadersMiddleware } from "./middleware/security.js";
 import { assertTokensPresent, loadRegistryFromFile } from "./principals.js";
+import { createAlertsRouter } from "./routes/alerts.js";
 import { createAskRouter } from "./routes/ask.js";
 import { createHealthRouter } from "./routes/health.js";
 import { createRunsRouter } from "./routes/runs.js";
@@ -43,6 +44,7 @@ export function buildApp(options: BuildAppOptions): express.Express {
   app.use("/api", createAskRouter(ctx));
   app.use("/api", createRunsRouter(ctx));
   app.use("/api", createSemanticRouter(ctx));
+  app.use("/api", createAlertsRouter(ctx));
 
   return app;
 }
