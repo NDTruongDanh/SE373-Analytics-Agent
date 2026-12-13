@@ -100,3 +100,12 @@ export function saveChart(chart: ChartSnapshot): Promise<void> {
 export function removeSavedChart(id: string): Promise<void> {
   return updateSavedCharts((charts) => charts.filter((chart) => chart.id !== id));
 }
+
+export function restoreSavedChart(chart: SavedChart): Promise<void> {
+  return updateSavedCharts((charts) => {
+    if (charts.some((existing) => existing.id === chart.id)) return charts;
+    const parsed = savedChartSchema.safeParse(chart);
+    if (!parsed.success) return charts;
+    return [parsed.data, ...charts].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  });
+}
