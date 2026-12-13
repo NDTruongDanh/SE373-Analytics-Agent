@@ -1,0 +1,31 @@
+{
+  "id": "UC02-02",
+  "runId": "386190f5-bfc4-45a7-aeb6-4ccdfee85da9",
+  "threadId": "chat:analytics_app:386190f5-bfc4-45a7-aeb6-4ccdfee85da9",
+  "status": "ok",
+  "eventCount": 43,
+  "schemaErrors": 0,
+  "idsMatch": true,
+  "auditCount": 7,
+  "auditMatchesLog": true,
+  "hashValid": true,
+  "chainValid": true,
+  "piiHits": 0,
+  "runQueries": 1,
+  "tools": [
+    "list_tables",
+    "search_semantic_layer",
+    "describe_table",
+    "explain_query",
+    "run_query"
+  ],
+  "scans": {
+    "secret": false,
+    "email": false,
+    "phone": false,
+    "dsn": false,
+    "bearer": false
+  },
+  "sqlAvailable": true,
+  "traceAvailable": true
+}

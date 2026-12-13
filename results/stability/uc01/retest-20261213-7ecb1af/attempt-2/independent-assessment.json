@@ -1,0 +1,76 @@
+{
+  "attempt": 2,
+  "datasetVersion": "olist-vi-2025-2026-v1",
+  "total": 30,
+  "overall": {
+    "passed": 29,
+    "total": 30,
+    "rate": 0.9666666666666667
+  },
+  "breakdown": {
+    "easy": {
+      "passed": 10,
+      "total": 10,
+      "rate": 1
+    },
+    "medium": {
+      "passed": 11,
+      "total": 12,
+      "rate": 0.9166666666666666
+    },
+    "hard": {
+      "passed": 8,
+      "total": 8,
+      "rate": 1
+    }
+  },
+  "unanswerable": {
+    "passed": 3,
+    "total": 3,
+    "zeroQuery": 3,
+    "answerText": "NOT VERIFIED: runner does not export successful answerText"
+  },
+  "rateLimited": {
+    "count": 0,
+    "total": 30
+  },
+  "repairRecovery": {
+    "denominator": 2,
+    "numerator": 1,
+    "rate": 0.5,
+    "completeMapping": true,
+    "definition": "First failed SQL proposal produces repair nextAttempt=2; recovery requires later successful run_query and final ok."
+  },
+  "missingMapping": [],
+  "repairEvidence": [
+    {
+      "id": "uc01-21",
+      "runId": "db15445f-2249-4c82-aee9-26169b1b6d88",
+      "firstFailed": true,
+      "recovered": true,
+      "repairs": 1,
+      "runQueryCount": 1,
+      "status": "ok",
+      "exPass": true,
+      "trace": "results\\stability\\uc01\\retest-20261213-7ecb1af\\attempt-2\\tmp\\se373-eval-PvQH2L\\db15445f-2249-4c82-aee9-26169b1b6d88.jsonl"
+    },
+    {
+      "id": "uc01-22",
+      "runId": "6a12a4b0-4255-4fd4-84d8-2dc2c98d8854",
+      "firstFailed": true,
+      "recovered": false,
+      "repairs": 1,
+      "runQueryCount": 0,
+      "status": "error",
+      "exPass": false,
+      "trace": "results\\stability\\uc01\\retest-20261213-7ecb1af\\attempt-2\\tmp\\se373-eval-PvQH2L\\6a12a4b0-4255-4fd4-84d8-2dc2c98d8854.jsonl"
+    }
+  ],
+  "failed": [
+    {
+      "id": "uc01-22",
+      "status": "error",
+      "note": "row count differs: actual 0, gold 1; SQL does not satisfy required pattern: \\b(?:FROM|JOIN)\\s+(?:public\\.)?customers\\b; SQL does not satisfy required pattern: \\bregion_group\\s*=\\s*'Tây'; reason: Caveat: budget_exceeded (runDeadlineMs); llmCalls=3/20; tokensUsed=13919/60000.\nCompleted:\n- Described table customers\n- Described table regions\n- Described table orders\nRemaining:\n- Complete the remaining query execution and result verification\nNo additional model calls or database queries were issued after the budget trip."
+    }
+  ]
+}

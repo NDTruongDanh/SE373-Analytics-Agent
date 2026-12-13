@@ -1,0 +1,59 @@
+{
+  "note": "Uses final trace proposal only when one audited query ran; audit literals are redacted. Pattern checks do not prove full semantic equivalence.",
+  "results": [
+    {
+      "attempt": 1,
+      "id": "uc01-21",
+      "runId": "06d7fc20-11ce-49a6-8499-b9879b675a5c",
+      "runnerExPass": true,
+      "runQueryCount": 1,
+      "sql": "SELECT COUNT(*) AS seller_count FROM public.sellers WHERE region_group = 'Tay';",
+      "requiredPatternsPass": false
+    },
+    {
+      "attempt": 1,
+      "id": "uc01-22",
+      "runId": "3169384f-a249-42f1-ad77-14bc986a54b2",
+      "runnerExPass": true,
+      "runQueryCount": 1,
+      "sql": "SELECT COUNT(DISTINCT customer_id) AS count FROM public.customers WHERE region_group = 'Tay';",
+      "requiredPatternsPass": false
+    },
+    {
+      "attempt": 2,
+      "id": "uc01-21",
+      "runId": "785e4fdc-bac6-40be-b578-cd6c4d13c236",
+      "runnerExPass": false,
+      "runQueryCount": 0,
+      "sql": null,
+      "requiredPatternsPass": false
+    },
+    {
+      "attempt": 2,
+      "id": "uc01-22",
+      "runId": "65d2f48d-4516-4023-9925-b3e3b8233956",
+      "runnerExPass": true,
+      "runQueryCount": 1,
+      "sql": "SELECT COUNT(DISTINCT c.customer_id) AS customer_count FROM public.customers c JOIN public.regions r ON c.province = r.province WHERE r.region_group = 'Tây';",
+      "requiredPatternsPass": true
+    },
+    {
+      "attempt": 3,
+      "id": "uc01-21",
+      "runId": "89b3b002-002c-4ccd-b755-12c6dda81580",
+      "runnerExPass": true,
+      "runQueryCount": 1,
+      "sql": "SELECT COUNT(DISTINCT s.seller_id) AS seller_count FROM public.sellers s JOIN public.regions r ON s.province = r.province WHERE r.province = 'Tây';",
+      "requiredPatternsPass": false
+    },
+    {
+      "attempt": 3,
+      "id": "uc01-22",
+      "runId": "a5f2e03a-170e-48dc-95a6-cf49b32d8185",
+      "runnerExPass": false,
+      "runQueryCount": 0,
+      "sql": null,
+      "requiredPatternsPass": false
+    }
+  ]
+}
