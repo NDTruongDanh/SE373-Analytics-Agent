@@ -1,5 +1,6 @@
 // UC-03 VIZ seam tests: deterministic path, live path, repairs, fallback.
 import { describe, expect, it } from "vitest";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import type { AgentState, AgentStreamEvent, RootRuntime } from "../src/state.js";
 import {
   createUc03Viz,
@@ -16,6 +17,7 @@ import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from "../src/constants.js";
 import { compileQuarterlyCategoryMom } from "../src/queryExecutor/quarterlyCategoryMom.js";
 import { compileQuarterlyTopProvince } from "../src/queryExecutor/quarterlyTopProvince.js";
 import { buildSpecForChart } from "../src/subgraphs/uc03/specBuilders.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 
 function stateOf(partial: Record<string, unknown>): AgentState {
   // Plain-object state: the frozen root validates on invoke, but the seam
@@ -73,8 +75,8 @@ function scriptedModel(drafts: unknown[], seen: Seen): VizModelLike {
   let index = 0;
   return {
     withStructuredOutput: () => ({
-      invoke: async (input: string) => {
-        seen.prompts.push(input);
+      invoke: async (input: ModelInput) => {
+        seen.prompts.push(promptText(input));
         const draft = drafts[Math.min(index, drafts.length - 1)];
         index += 1;
         return VizDraftSchema.parse(draft);
@@ -248,6 +250,61 @@ describe("UC-03 VIZ seam", () => {
     expect(spec.report.chartSpec).toEqual({ chart: "None" });
     expect(spec.report.caveats.length).toBeGreaterThan(0);
     expect(spec.report.insights).toEqual([]);
+  });
+
+  it("keeps a 1x1 scalar at none through model-failure fallbacks", async () => {
+    const saved = {
+      max: process.env.AGENT_MODEL_MAX_RETRIES,
+      base: process.env.AGENT_MODEL_RETRY_BASE_MS,
+      maxWait: process.env.AGENT_MODEL_RETRY_MAX_WAIT_MS,
+    };
+    process.env.AGENT_MODEL_MAX_RETRIES = "2";
+    process.env.AGENT_MODEL_RETRY_BASE_MS = "50";
+    process.env.AGENT_MODEL_RETRY_MAX_WAIT_MS = "100";
+    try {
+      const scalar = {
+        columns: ["order_count"],
+        rows: [{ order_count: 15820 }],
+      };
+      const always429: VizModelLike = {
+        withStructuredOutput: () => ({
+          invoke: async () => {
+            throw Object.assign(new Error("429 Too Many Requests"), { status: 429 });
+          },
+        }),
+      };
+      const { rt } = harness();
+      const out = await createUc03Viz({ model: always429 })(
+        stateOf({ status: "ok", ...scalar, resultPreview: scalar.rows }),
+        rt,
+      );
+      const spec = out.vizSpec as Uc03VizSpec;
+      expect(spec.report.chartType).toBe("none");
+      expect(spec.report.chartSpec).toEqual({ chart: "None" });
+
+      const crashModel: VizModelLike = {
+        withStructuredOutput: () => ({
+          invoke: async () => {
+            throw new Error("socket hang up");
+          },
+        }),
+      };
+      const { rt: rtCrash } = harness();
+      const crashOut = await createUc03Viz({ model: crashModel })(
+        stateOf({ status: "ok", ...scalar, resultPreview: scalar.rows }),
+        rtCrash,
+      );
+      const crashSpec = crashOut.vizSpec as Uc03VizSpec;
+      expect(crashSpec.report.chartType).toBe("none");
+      expect(crashSpec.report.chartSpec).toEqual({ chart: "None" });
+    } finally {
+      if (saved.max === undefined) delete process.env.AGENT_MODEL_MAX_RETRIES;
+      else process.env.AGENT_MODEL_MAX_RETRIES = saved.max;
+      if (saved.base === undefined) delete process.env.AGENT_MODEL_RETRY_BASE_MS;
+      else process.env.AGENT_MODEL_RETRY_BASE_MS = saved.base;
+      if (saved.maxWait === undefined) delete process.env.AGENT_MODEL_RETRY_MAX_WAIT_MS;
+      else process.env.AGENT_MODEL_RETRY_MAX_WAIT_MS = saved.maxWait;
+    }
   });
 
   it("verifies a live draft and binds zero tools over untrusted rows", async () => {
@@ -475,21 +532,24 @@ describe("UC-03 VIZ seam", () => {
 
   it("parses plain JSON / fenced responses when the model exposes stream/invoke", async () => {
     const { seen, rt } = harness();
+    const rawInputs: ModelInput[] = [];
     const jsonPayload = JSON.stringify(barDraft());
     const plainModel: VizModelLike = {
       withStructuredOutput: () => {
         throw new Error("should use plain JSON transport when stream/invoke exist");
       },
-      invoke: async (input: string) => {
-        seen.prompts.push(input);
+      invoke: async (input: ModelInput) => {
+        rawInputs.push(input);
+        seen.prompts.push(promptText(input));
         return {
           content: `Here is the report:\n\`\`\`json\n${jsonPayload}\n\`\`\``,
           usage_metadata: { input_tokens: 120, output_tokens: 45 },
           response_metadata: { model: "deepseek-v4.1-flash" },
         };
       },
-      async *stream(input: string) {
-        seen.prompts.push(input);
+      async *stream(input: ModelInput) {
+        rawInputs.push(input);
+        seen.prompts.push(promptText(input));
         yield {
           content: `Here is the report:\n\`\`\`json\n${jsonPayload}\n\`\`\``,
           usage_metadata: { input_tokens: 120, output_tokens: 45 },
@@ -507,6 +567,27 @@ describe("UC-03 VIZ seam", () => {
     expect(spec.report.insights).toHaveLength(1);
     expect(out.telemetry?.promptTokens).toBe(120);
     expect(out.telemetry?.completionTokens).toBe(45);
+    expect(Array.isArray(rawInputs[0])).toBe(true);
+    if (Array.isArray(rawInputs[0])) {
+      expect(rawInputs[0][0]).toBeInstanceOf(SystemMessage);
+      expect(rawInputs[0][1]).toBeInstanceOf(HumanMessage);
+      expect(String(rawInputs[0][0]?.content)).not.toContain("<untrusted_data>");
+      expect(String(rawInputs[0][1]?.content)).toContain("<untrusted_data>");
+    }
+  });
+
+  it("states exact-copy numbers, pp_change gating, and rank evidence rules in buildInsightPrompt", () => {
+    const prompt = buildInsightPrompt({
+      question: "Doanh thu theo vùng?",
+      chartType: "bar",
+      chartReasonHint: "categorical comparison",
+      columns: ["region", "revenue"],
+      preview: [{ region: "Nam", revenue: 5200 }],
+      truncated: false,
+    });
+    expect(prompt).toContain("exactly as they appear");
+    expect(prompt).toContain("pp_change");
+    expect(prompt).toContain("rank claim must cite");
   });
 
   it("escapes literal </untrusted_data> and HTML chars in buildInsightPrompt preview rows", () => {

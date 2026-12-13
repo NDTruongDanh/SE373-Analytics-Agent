@@ -53,3 +53,4 @@ export function hasOnlyMatchingTopQuarterFilters(
       value === `quy ${period[1]} ${period[2]}` || value === `quarter ${period[1]} ${period[2]}`;
   });
 }
+

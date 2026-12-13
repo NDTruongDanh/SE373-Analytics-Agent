@@ -57,3 +57,4 @@ export function isCompiledQuarterlyCategoryMom(question: string, sql: string | n
     .replace(/\s+LIMIT\s+200\s*;?\s*$/i, "").replace(/\s+/g, " ").trim().toLowerCase();
   return normalize(compiled.sql) === normalize(sql);
 }
+

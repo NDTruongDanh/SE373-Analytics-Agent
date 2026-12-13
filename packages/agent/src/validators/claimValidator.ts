@@ -91,11 +91,16 @@ const DATE_SPAN_RE = new RegExp(
   "giu",
 );
 
-function dateSpans(text: string): Array<[number, number]> {
+const HEX_OR_UUID_SPAN_RE =
+  /(?<![\p{L}\d])(?=[a-f0-9-]*[a-f])(?=[a-f0-9-]*\d)[a-f0-9]{8,}(?:-[a-f0-9]{4,}){0,4}(?![\p{L}\d])/giu;
+const ATTACHED_UNIT_OR_SCALE_RE =
+  /^(?:[kmb](?:vnd|đ|đồng|dong|usd)?|vnd|vnđ|đồng|dong|đ|usd|pct|percent|pp|tỷ|tỉ|ti|triệu|trieu|nghìn|nghin)(?![\p{L}\d])/iu;
+
+function spanRanges(re: RegExp, text: string): Array<[number, number]> {
   const spans: Array<[number, number]> = [];
-  DATE_SPAN_RE.lastIndex = 0;
+  re.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = DATE_SPAN_RE.exec(text)) !== null) {
+  while ((match = re.exec(text)) !== null) {
     spans.push([match.index, match.index + match[0].length]);
   }
   return spans;
@@ -103,15 +108,20 @@ function dateSpans(text: string): Array<[number, number]> {
 
 export function extractClaimNumbers(claim: string): ExtractedNumber[] {
   const out: ExtractedNumber[] = [];
-  const spans = dateSpans(claim);
+  const excludedSpans = [
+    ...spanRanges(DATE_SPAN_RE, claim),
+    ...spanRanges(HEX_OR_UUID_SPAN_RE, claim),
+  ];
   NUMBER_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = NUMBER_RE.exec(claim)) !== null) {
     const start = match.index;
     const end = start + match[0].length;
-    if (spans.some(([from, to]) => start >= from && end <= to)) continue;
+    if (excludedSpans.some(([from, to]) => start >= from && end <= to)) continue;
+    if (start > 0 && /[A-Za-z]/.test(claim[start - 1]!)) continue;
     const rawDigits = match[0];
     const rest = claim.slice(end);
+    if (/^\p{L}/u.test(rest) && !ATTACHED_UNIT_OR_SCALE_RE.test(rest)) continue;
     let bare: number;
     if (/[.,]/.test(rawDigits)) {
       bare = Number(normalizeDecimal(rawDigits));
@@ -1029,9 +1039,22 @@ function verifyDeclaredDerivation(
         if (Number.isInteger(parsed)) explicitRanks.push(parsed);
       }
 
-      const globalRank = rankInRows(buffer.rows, ptr.pointer.column, ptr.value, asc);
+      const globalDesc = rankInRows(buffer.rows, ptr.pointer.column, ptr.value, false);
+      const globalAsc = rankInRows(buffer.rows, ptr.pointer.column, ptr.value, true);
+      const globalRank = asc ? globalAsc : globalDesc;
       let matchedRank = globalRank;
       let rankCheck = rankMatchesClaim(globalRank, numbers, explicitRanks, asc, insight.claim);
+
+      if (!rankCheck.matched && asc && globalAsc === 1) {
+        const groupSize = columnNumericValues(buffer.rows, ptr.pointer.column).length;
+        if (explicitRanks.includes(globalDesc) && globalDesc === groupSize) {
+          const descCheck = rankMatchesClaim(globalDesc, numbers, explicitRanks, asc, insight.claim);
+          if (descCheck.matched) {
+            matchedRank = globalDesc;
+            rankCheck = descCheck;
+          }
+        }
+      }
 
       if (!rankCheck.matched) {
         const subgroupRows = resolvePeerSubgroupRows(insight.evidence, ptr.pointer.column, buffer);
@@ -1041,6 +1064,17 @@ function verifyDeclaredDerivation(
           if (subgroupCheck.matched) {
             matchedRank = subgroupRank;
             rankCheck = subgroupCheck;
+          } else if (asc) {
+            const subDesc = rankInRows(subgroupRows, ptr.pointer.column, ptr.value, false);
+            const subAsc = rankInRows(subgroupRows, ptr.pointer.column, ptr.value, true);
+            const subSize = columnNumericValues(subgroupRows, ptr.pointer.column).length;
+            if (subAsc === 1 && explicitRanks.includes(subDesc) && subDesc === subSize) {
+              const subDescCheck = rankMatchesClaim(subDesc, numbers, explicitRanks, asc, insight.claim);
+              if (subDescCheck.matched) {
+                matchedRank = subDesc;
+                rankCheck = subDescCheck;
+              }
+            }
           }
         }
       }

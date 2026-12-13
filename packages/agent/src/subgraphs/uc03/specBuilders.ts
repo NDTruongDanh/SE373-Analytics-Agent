@@ -7,6 +7,7 @@ import { buildTableSpec } from "../../validators/renderChart.js";
 import {
   analyzeColumns,
   effectiveCategoricalColumns,
+  MAX_BAR_GROUPS,
   toNumberCell,
   type SelectorBuffer,
 } from "../../validators/chartSelector.js";
@@ -82,11 +83,73 @@ function buildLine(buffer: SelectorBuffer): OpenuiChartSpec | null {
   };
 }
 
+function buildGroupedBarByTime(
+  buffer: SelectorBuffer,
+  time: string,
+  cat: string,
+  valueCol: string,
+): OpenuiChartSpec | null {
+  const catVals: unknown[] = [];
+  const timeVals: unknown[] = [];
+  const seenCat = new Set<string>();
+  const seenTime = new Set<string>();
+  for (const row of buffer.rows) {
+    const cell = toNumberCell(row[valueCol]);
+    if (cell === null) continue;
+    const catKey = String(row[cat]);
+    const timeKey = String(row[time]);
+    if (!seenCat.has(catKey)) {
+      seenCat.add(catKey);
+      catVals.push(row[cat]);
+    }
+    if (!seenTime.has(timeKey)) {
+      seenTime.add(timeKey);
+      timeVals.push(row[time]);
+    }
+  }
+  if (timeVals.length === 0 || timeVals.length > 2) return null;
+  if (catVals.length < 2 || catVals.length > MAX_BAR_GROUPS) return null;
+  if (timeVals.length > MAX_SPEC_SERIES) return null;
+  const lookup = new Map<string, number>();
+  for (const row of buffer.rows) {
+    const cell = toNumberCell(row[valueCol]);
+    if (cell === null) continue;
+    const key = `${String(row[cat])}||${String(row[time])}`;
+    if (lookup.has(key)) return null;
+    lookup.set(key, cell);
+  }
+  const series = timeVals.map((timeVal) => {
+    const values = catVals.map((catVal) => {
+      const key = `${String(catVal)}||${String(timeVal)}`;
+      return lookup.get(key) ?? null;
+    });
+    if (values.some((value) => value === null)) return null;
+    return {
+      category: displayCellLabel(timeVal, time).slice(0, 128),
+      values: values as number[],
+    };
+  });
+  if (series.some((item) => item === null) || series.length === 0) return null;
+  return {
+    chart: "BarChart",
+    labels: catVals.map((value) => stringCell(value, cat)),
+    series: series as Array<{ category: string; values: number[] }>,
+    variant: "grouped",
+    xLabel: displayColumnLabel(cat).slice(0, 128),
+    yLabel: displayColumnLabel(valueCol).slice(0, 128),
+  };
+}
+
 function buildBar(buffer: SelectorBuffer): OpenuiChartSpec | null {
   const roles = analyzeColumns(buffer);
-  const cat = effectiveCategoricalColumns(roles, buffer)[0];
+  const cats = effectiveCategoricalColumns(roles, buffer);
+  const cat = cats[0];
   const seriesCols = roles.numericColumns.slice(0, MAX_SPEC_SERIES);
   if (cat === undefined || seriesCols.length === 0) return null;
+  if (seriesCols.length === 1 && roles.timeColumns.length > 0 && cats.length === 1) {
+    const grouped = buildGroupedBarByTime(buffer, roles.timeColumns[0]!, cat, seriesCols[0]!);
+    if (grouped !== null) return grouped;
+  }
   const rows = numericRows(buffer, seriesCols);
   if (rows.length === 0) return null;
   return {

@@ -656,6 +656,42 @@ describe("UC-03 H-05 polarity, derivations & truncation gates", () => {
     expect(truncatedSuperlative.stripped[0]?.reason).toMatch(/truncated/);
   });
 
+  it("accepts 'thứ 3 thấp nhất' for the lowest of 3 while stripping a wrong rank", () => {
+    const buffer: ClaimBuffer = {
+      columns: ["region_group", "net_revenue_vnd"],
+      rows: [
+        { region_group: "Trung", net_revenue_vnd: 5171648000 },
+        { region_group: "Nam", net_revenue_vnd: 1760900000 },
+        { region_group: "Bac", net_revenue_vnd: 1628468000 },
+      ],
+    };
+    const live = verifyNumericClaims(
+      [
+        {
+          claim: "Vùng Bắc có doanh thu thuần là 1.628.468.000 VNĐ, xếp thứ 3 thấp nhất.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Bac", value: 1628468000 }],
+        },
+      ],
+      buffer,
+    );
+    expect(live.stripped).toEqual([]);
+    expect(live.verified).toHaveLength(1);
+
+    const wrong = verifyNumericClaims(
+      [
+        {
+          claim: "Vùng Bắc có doanh thu thuần là 1.628.468.000 VNĐ, xếp thứ 2 thấp nhất.",
+          derivation: "rank",
+          evidence: [{ column: "net_revenue_vnd", rowKey: "Bac", value: 1628468000 }],
+        },
+      ],
+      buffer,
+    );
+    expect(wrong.verified).toHaveLength(0);
+    expect(wrong.stripped).toHaveLength(1);
+  });
+
   it("supports same-row pipe-joined composite rowKeys while rejecting cross-row spoofing and malformed keys", () => {
     const regionMonthBuffer: ClaimBuffer = {
       columns: ["month", "region_group", "net_revenue_vnd"],
@@ -828,5 +864,47 @@ describe("UC-03 H-05 polarity, derivations & truncation gates", () => {
     );
     expect(truncatedSubgroup.verified).toHaveLength(0);
     expect(truncatedSubgroup.stripped[0]?.reason).toMatch(/truncated/);
+  });
+
+  it("skips hex IDs, UUIDs, and alphanumeric codes while preserving metric numbers and units", () => {
+    expect(
+      extractClaimNumbers(
+        "Sản phẩm aca2eb7d00ea1a7b8ebd4e68314663af có 13.936.560 cặp dòng đơn hàng.",
+      ).map((n) => n.bare),
+    ).toEqual([13936560]);
+
+    expect(
+      extractClaimNumbers(
+        "Đơn 964f5f3c-0912-4345-8678-57a4a7fca6ba mã SKU123 hoặc 4e68 đạt 100k, 5m, 2b, 100vnd, tăng 50%.",
+      ).map((n) => ({ bare: n.bare, scaled: n.scaled, isPercent: n.isPercent })),
+    ).toEqual([
+      { bare: 100, scaled: 100e3, isPercent: false },
+      { bare: 5, scaled: 5e6, isPercent: false },
+      { bare: 2, scaled: 2e9, isPercent: false },
+      { bare: 100, scaled: 100, isPercent: false },
+      { bare: 50, scaled: 50, isPercent: true },
+    ]);
+
+    const hexClaimCheck = verifyNumericClaims(
+      [
+        {
+          claim: "Sản phẩm aca2eb7d00ea1a7b8ebd4e68314663af có 13.936.560 cặp dòng đơn hàng.",
+          derivation: "cell",
+          evidence: [
+            {
+              column: "pair_count",
+              rowKey: "aca2eb7d00ea1a7b8ebd4e68314663af",
+              value: 13936560,
+            },
+          ],
+        },
+      ],
+      {
+        columns: ["product_id", "pair_count"],
+        rows: [{ product_id: "aca2eb7d00ea1a7b8ebd4e68314663af", pair_count: "13936560" }],
+      },
+    );
+    expect(hexClaimCheck.stripped).toEqual([]);
+    expect(hexClaimCheck.verified).toHaveLength(1);
   });
 });

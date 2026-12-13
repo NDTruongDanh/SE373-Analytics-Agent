@@ -204,6 +204,28 @@ describe("redactPII", () => {
     expect(hit).toBe(false);
     expect(redacted).toBe(clean);
   });
+
+  it.each([
+    "964f5f3c-0912-4345-8678-57a4a7fca6ba",
+    "964f5f3c-0212-4345-8678-57a4a7fca6ba",
+    "964F5F3C-0285-8212-0590-57A4A7FCA6BA",
+    "12345678-0901-2345-6789-abcdef012345",
+  ])("preserves canonical UUID %s without phone masking corruption", (uuid) => {
+    expect(redactPII(uuid)).toEqual({ redacted: uuid, hit: false });
+    const withContext = `order ${uuid} processed`;
+    expect(redactPII(withContext)).toEqual({ redacted: withContext, hit: false });
+  });
+
+  it("preserves UUIDs while still masking phones and emails outside them", () => {
+    const uuid = "964f5f3c-0212-4345-8678-57a4a7fca6ba";
+    const { redacted, hit } = redactPII(
+      `order ${uuid} contact 0901 234 567 or lan@example.com`,
+    );
+    expect(hit).toBe(true);
+    expect(redacted).toBe(
+      `order ${uuid} contact [MASKED_PHONE] or [MASKED_EMAIL]`,
+    );
+  });
 });
 
 describe("redactRow", () => {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { MemorySaver, StateGraph, START, END, type BaseCheckpointSaver } from "@langchain/langgraph";
 import {
   buildBaselineQuery,
+  buildGroupedDimensionQuery,
   buildPartitionSegmentCohortQuery,
   buildPeriodSqlBounds,
   buildStepQuery,
@@ -10,6 +11,7 @@ import {
   createPlan,
   createRcaRuntime,
   executeAnalysis,
+  extractExplicitScopeMentions,
   getCauseCandidateNodes,
   getDateColumnType,
   getDisjointLeafNodes,
@@ -17,12 +19,14 @@ import {
   getNextDimension,
   identifyPrimaryRootCauses,
   parseRcaIntent,
+  rcaIntentPromptMessages,
   resolveScopedFilters,
   sanitizeRcaCandidateTables,
   slugify,
   synthesizeReport,
   toRegionGroup,
   validateBaseline,
+  validateRcaPlanEdit,
   verifyShiftShareCompleteness,
   verifySqlDateFilter,
   verifySqlMetricStatusFilter,
@@ -43,6 +47,7 @@ import { createChatModel } from "../src/models/factory.js";
 import { buildRootGraph } from "../src/graph.js";
 import { pauseForApproval, resumeDecision, makeThreadId } from "../src/hitl.js";
 import { AgentStateSchema, type AgentState, type RootRuntime } from "../src/state.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 import type { AnalysisPlan, PlanStep } from "@shared/contracts";
 
 describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
@@ -127,10 +132,12 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
 
   it("injects skill contract into intentModel prompt and uses structured output", async () => {
     let capturedPrompt = "";
+    let capturedInput: ModelInput = "";
     const fakeIntentModel = {
       withStructuredOutput: () => ({
-        invoke: async (prompt: string) => {
-          capturedPrompt = prompt;
+        invoke: async (prompt: ModelInput) => {
+          capturedInput = prompt;
+          capturedPrompt = promptText(prompt);
           return {
             metricName: "net_revenue",
             metricType: "additive" as const,
@@ -160,6 +167,13 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     await runtime.entry(mockState, mockRt as never);
     expect(capturedPrompt).toContain("Skill contract:");
     expect(capturedPrompt).toContain("root-cause-analysis");
+    expect(Array.isArray(capturedInput)).toBe(true);
+    if (Array.isArray(capturedInput)) {
+      expect(capturedInput.map((m) => m.type)).toEqual(["system", "human"]);
+      expect(String(capturedInput[0]?.content)).toContain("Skill contract:");
+      expect(String(capturedInput[0]?.content)).not.toContain(mockState.question);
+      expect(String(capturedInput[1]?.content)).toBe(`Question: ${mockState.question}`);
+    }
   });
 
   it("emits intent_model_error and rethrows when injected intentModel fails", async () => {
@@ -2497,13 +2511,14 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
       ),
     ).rejects.toThrow("Simulated host process crash after step 1 checkpoint");
 
-    // Verify intermediate step 1 write was persisted in checkpointer
+    // Verify intermediate step 1 write was persisted in checkpointer on rca_step_progress
     const tuple = await memory.getTuple({ configurable: { thread_id: threadId } });
-    const stepInterruptWrites = tuple?.pendingWrites?.filter(
-      (w: unknown[]) => Array.isArray(w) && w[1] === "__interrupt__",
+    const stepProgressWrites = tuple?.pendingWrites?.filter(
+      (w: unknown[]) => Array.isArray(w) && w[1] === "rca_step_progress",
     );
-    expect(stepInterruptWrites).toBeDefined();
-    expect(stepInterruptWrites!.length).toBeGreaterThan(0);
+    expect(stepProgressWrites).toBeDefined();
+    expect(stepProgressWrites!.length).toBeGreaterThan(0);
+    expect(String(stepProgressWrites![0]![0])).toMatch(/^step_/);
 
     // 3. Process restarts: new graph instance recovers state from checkpointer
     shouldCrashAfterStep1 = false;
@@ -4913,5 +4928,480 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
     } finally {
       nowSpy.mockRestore();
     }
+  });
+
+  it("UC05-S2: extracts province scope, filters c.province across baseline/branches without duplicate join c, and skips region partition", async () => {
+    const question = "Vì sao tỉ lệ hoàn đơn ở Đà Nẵng tháng 9/2026 tăng so với tháng 8/2026?";
+    const mentions = extractExplicitScopeMentions(question);
+    expect(mentions.canonical).toEqual({});
+    expect(mentions.unresolved).toEqual([{ dimension: "province", rawValue: "Đà Nẵng" }]);
+
+    const intent = parseRcaIntent(question);
+    expect(intent.metricName).toBe("return_rate");
+    expect(intent.metricType).toBe("ratio");
+    expect(intent.direction).toBe("increase");
+    expect(intent.scopedFilters).toEqual({ province: "Đà Nẵng" });
+
+    const prompt = rcaIntentPromptMessages(question, "contract");
+    expect(prompt.system).toContain("province");
+
+    const resolved = await resolveScopedFilters(
+      intent,
+      question,
+      {
+        call: async (_tool, args) => ({
+          rows: String(args["sql"]).includes("Đà Nẵng") ? [{ val: "Đà Nẵng" }] : [],
+        }),
+      },
+    );
+    expect(resolved).toEqual({ ok: true, scopedFilters: { province: "Đà Nẵng" } });
+
+    expect(getNextDimension(null, { province: "Đà Nẵng" })).toBe("channel");
+    expect(getNextDimension("channel", { province: "Đà Nẵng" })).toBe("category");
+
+    const period = { start: "2026-08-01", end: "2026-08-31" };
+    const baselineSql = buildBaselineQuery("return_rate", "ratio", period, undefined, { province: "Đà Nẵng" });
+    expect(baselineSql).toContain("JOIN public.customers c ON o.customer_id = c.customer_id");
+    expect(baselineSql).toContain("c.province = 'Đà Nẵng'");
+    expect(baselineSql.match(/JOIN public\.customers c\b/g)).toHaveLength(1);
+
+    const cohortSql = buildPartitionSegmentCohortQuery("return_rate", period, "channel", { province: "Đà Nẵng" });
+    expect(cohortSql).toContain("c.province = 'Đà Nẵng'");
+    expect(cohortSql.match(/JOIN public\.customers c\b/g)).toHaveLength(1);
+
+    const groupedSql = buildGroupedDimensionQuery("return_rate", "ratio", period, "channel", ["Shopee", "Lazada"], { province: "Đà Nẵng" });
+    expect(groupedSql).toContain("c.province = 'Đà Nẵng'");
+    expect(groupedSql.match(/JOIN public\.customers c\b/g)).toHaveLength(1);
+
+    const seenSqls: string[] = [];
+    const runtime = createRcaRuntime({
+      skipHitlReview: true,
+      candidateChannels: ["Shopee", "Lazada"],
+      candidateCategories: ["Đồ gia dụng"],
+      executor: {
+        run: async ({ initialSql }) => {
+          const sql = initialSql!;
+          seenSqls.push(sql);
+          const isCurr = sql.includes(">= '2026-09-01");
+          if (sql.includes("AS segment_name")) {
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: ["orders", "customers", "channels"],
+              columns: ["segment_name", "num_val", "denom_val"],
+              rows: [
+                { segment_name: "Shopee", num_val: isCurr ? 4 : 1, denom_val: 10 },
+                { segment_name: "Lazada", num_val: isCurr ? 2 : 1, denom_val: 10 },
+              ],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          }
+          if (sql.includes("AS dim_val")) {
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: ["orders", "customers", "channels"],
+              columns: ["dim_val", "val"],
+              rows: [
+                { dim_val: "Shopee", val: isCurr ? 0.4 : 0.1 },
+                { dim_val: "Lazada", val: isCurr ? 0.2 : 0.1 },
+              ],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          }
+          const val = sql.includes("CASE WHEN o.status = 'returned'")
+            ? (sql.includes("NULLIF") ? (isCurr ? 0.3 : 0.1) : (isCurr ? 6 : 2))
+            : 20;
+          return {
+            status: "ok",
+            sql,
+            tablesUsed: ["orders", "customers"],
+            columns: ["val"],
+            rows: [{ val }],
+            maskedColumns: [],
+            attempts: 1,
+          };
+        },
+      },
+    });
+    const out = await runtime.entry(
+      { question, route: RCA_ROUTE, toolsCalled: [] } as unknown as AgentState,
+      { emit: () => "", config: { configurable: { runId: "uc05_s2", userId: "test" } } } as unknown as RootRuntime,
+    );
+    expect(out.status).toBe("ok");
+    expect(out.analysisPlan?.scopedFilters).toEqual({ province: "Đà Nẵng" });
+    expect(out.analysisPlan?.steps.some((s) => s.dimensionOrFactor === "region")).toBe(false);
+    expect(out.analysisPlan?.steps.some((s) => s.dimensionOrFactor === "channel")).toBe(true);
+    expect(seenSqls.length).toBeGreaterThan(0);
+    for (const sql of seenSqls) {
+      expect(sql).toContain("c.province = 'Đà Nẵng'");
+      expect(sql.match(/JOIN public\.customers c\b/g)).toHaveLength(1);
+    }
+    const planForEdit = out.analysisPlan!;
+    expect(
+      validateRcaPlanEdit(planForEdit, {
+        action: "modify",
+        steps: [
+          {
+            stepId: "bad_region",
+            axis: "dimension",
+            dimensionOrFactor: "region",
+            dimensionValue: "Miền Trung",
+            parentId: null,
+            depth: 0,
+            status: "todo",
+            delta: 0,
+            contributionPct: 0,
+            sql: null,
+            retryCount: 0,
+          },
+        ],
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("UC05-S3: falls back to formula axis decomposition when product groups are hidden by minimum-group policy", async () => {
+    const question = "Vì sao doanh thu kênh Lazada ở miền Nam ngành Điện gia dụng tháng 09/2026 giảm so với tháng 08/2026?";
+    const intent = {
+      ...parseRcaIntent(question),
+      scopedFilters: { region: "Miền Nam", channel: "Lazada", category: "Điện gia dụng" },
+    };
+    const plan = createPlan(question, intent, {
+      isValidBaseline: true,
+      baselineVal: 105_114_000,
+      currentVal: 89_803_000,
+      absDelta: -15_311_000,
+      pctDelta: -14.57,
+      queriesExecuted: 2,
+    })!;
+
+    const executed = await executeAnalysis(
+      plan,
+      intent,
+      {
+        executor: {
+          run: async ({ initialSql }) => {
+            const sql = initialSql!;
+            if (sql.includes("GROUP BY p.name")) {
+              return {
+                status: "no_data",
+                sql,
+                tablesUsed: ["orders", "order_items", "products", "categories", "customers", "channels"],
+                columns: ["product_name", "val"],
+                rows: [],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            const isCurr = sql.includes(">= '2026-09-01");
+            if (sql.includes("COUNT(DISTINCT o.order_id)::float AS val")) {
+              return {
+                status: "ok",
+                sql,
+                tablesUsed: ["orders"],
+                columns: ["val"],
+                rows: [{ val: isCurr ? 22 : 24 }],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            if (sql.includes("o.status = 'delivered'") && sql.includes("NULLIF(COUNT(DISTINCT o.order_id)")) {
+              return {
+                status: "ok",
+                sql,
+                tablesUsed: ["orders", "order_items"],
+                columns: ["val"],
+                rows: [{ val: isCurr ? 4_172_863.636363637 : 4_463_083.333333333 }],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: ["orders", "order_items"],
+              columns: ["val"],
+              rows: [{ val: isCurr ? 2_000_000 : 2_000_000 }],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          },
+        },
+      },
+      { runId: "uc05_s3", userId: "test" },
+    );
+
+    const answer = synthesizeReport(executed);
+    expect(answer.mathVerified).toBe(true);
+    expect(answer.mathDiffRatio).toBeLessThanOrEqual(0.05);
+    expect(answer.primaryCauses.length).toBeGreaterThan(0);
+    expect(answer.primaryCauses.every((c) => c.axis === "formula" && Boolean(c.sql))).toBe(true);
+    expect(executed.unexploredBranches).toContainEqual({
+      axis: "dimension",
+      dimensionOrFactor: "product",
+      dimensionValue: null,
+      parentId: null,
+      reason: "PRUNED_BELOW_THRESHOLD",
+    });
+    expect(executed.segmentCompletenessNote).toContain("minimum-group");
+    expect(answer.finalReportMarkdown).toContain("minimum-group");
+  });
+
+  it("UC05-S1: batches sibling dimension queries with IN (...) filter, respects UC05-MODIFY, and executes additive formula steps within 20-query budget", async () => {
+    const question = "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?";
+    const intent = parseRcaIntent(question);
+    const plan = createPlan(question, intent, {
+      isValidBaseline: true,
+      baselineVal: 2_500_000_000,
+      currentVal: 2_040_000_000,
+      absDelta: -460_000_000,
+      pctDelta: -18.4,
+      queriesExecuted: 2,
+    })!;
+
+    // Simulate UC05-MODIFY removing Miền Bắc so only Miền Trung and Miền Nam remain.
+    plan.steps = plan.steps.filter((s) => s.dimensionValue !== "Miền Bắc");
+
+    const observedSqls: string[] = [];
+    const checkpointedIds: string[] = [];
+
+    const executed = await executeAnalysis(
+      plan,
+      intent,
+      {
+        candidateChannels: ["Shopee", "Lazada"],
+        candidateCategories: ["Đồ gia dụng", "Thời trang nữ"],
+        candidateProducts: [],
+        onStepExecuted: async (step) => {
+          checkpointedIds.push(step.stepId);
+        },
+        executor: {
+          run: async ({ initialSql }) => {
+            const sql = initialSql!;
+            observedSqls.push(sql);
+            const isCurr = sql.includes(">= '2026-09-01");
+            if (sql.includes("AS dim_val")) {
+              if (sql.includes("c.region_group IN")) {
+                expect(sql).not.toContain("'Bắc'");
+                return {
+                  status: "ok",
+                  sql,
+                  tablesUsed: ["orders", "order_items", "customers"],
+                  columns: ["dim_val", "val"],
+                  rows: [
+                    { dim_val: "Trung", val: isCurr ? 800_000_000 : 1_200_000_000 },
+                    { dim_val: "Nam", val: isCurr ? 480_000_000 : 540_000_000 },
+                  ],
+                  maskedColumns: [],
+                  attempts: 1,
+                };
+              }
+              if (sql.includes("ch.channel_name IN")) {
+                return {
+                  status: "ok",
+                  sql,
+                  tablesUsed: ["orders", "order_items", "channels"],
+                  columns: ["dim_val", "val"],
+                  rows: [
+                    { dim_val: "Shopee", val: isCurr ? 450_000_000 : 800_000_000 },
+                    { dim_val: "Lazada", val: isCurr ? 350_000_000 : 400_000_000 },
+                  ],
+                  maskedColumns: [],
+                  attempts: 1,
+                };
+              }
+              if (sql.includes("cat.name_vi IN")) {
+                return {
+                  status: "ok",
+                  sql,
+                  tablesUsed: ["orders", "order_items", "products", "categories"],
+                  columns: ["dim_val", "val"],
+                  rows: [
+                    { dim_val: "Đồ gia dụng", val: isCurr ? 200_000_000 : 500_000_000 },
+                    { dim_val: "Thời trang nữ", val: isCurr ? 250_000_000 : 300_000_000 },
+                  ],
+                  maskedColumns: [],
+                  attempts: 1,
+                };
+              }
+            }
+            if (sql.includes("COUNT(DISTINCT o.order_id)::float AS val")) {
+              return {
+                status: "ok",
+                sql,
+                tablesUsed: ["orders"],
+                columns: ["val"],
+                rows: [{ val: isCurr ? 4200 : 5000 }],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            if (sql.includes("o.status = 'delivered'") && sql.includes("NULLIF(COUNT(DISTINCT o.order_id)")) {
+              return {
+                status: "ok",
+                sql,
+                tablesUsed: ["orders", "order_items"],
+                columns: ["val"],
+                rows: [{ val: isCurr ? 500_000 : 510_000 }],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: ["orders", "order_items"],
+              columns: ["val"],
+              rows: [{ val: isCurr ? 60_000_000 : 50_000_000 }],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          },
+        },
+      },
+      { runId: "uc05_s1", userId: "test" },
+    );
+
+    expect(executed.totalQueriesCount).toBeLessThanOrEqual(20);
+    // 2 (regions) + 2 (channels) + 2 (categories) + 6 (3 formula steps) = 12 executor queries (+ 2 baseline = 14)
+    expect(observedSqls).toHaveLength(12);
+    expect(executed.totalQueriesCount).toBe(14);
+    expect(executed.unexploredBranches.some((b) => b.reason === "MAX_QUERIES_REACHED")).toBe(false);
+    expect(executed.steps.some((s) => s.dimensionValue === "Miền Bắc")).toBe(false);
+    expect(executed.steps.some((s) => s.axis === "dimension" && s.dimensionOrFactor === "category" && s.dimensionValue === "Đồ gia dụng" && s.status === "done")).toBe(true);
+    expect(executed.steps.some((s) => s.axis === "formula" && s.dimensionOrFactor === "delivered_orders" && s.status === "done")).toBe(true);
+    expect(executed.steps.some((s) => s.axis === "formula" && s.dimensionOrFactor === "delivered_aov" && s.status === "done")).toBe(true);
+    expect(executed.steps.some((s) => s.axis === "formula" && s.dimensionOrFactor === "return_deductions" && s.status === "done")).toBe(true);
+    expect(checkpointedIds.length).toBeGreaterThanOrEqual(6);
+
+    const answer = synthesizeReport(executed);
+    expect(answer.mathVerified).toBe(true);
+    expect(answer.mathDiffRatio).toBeLessThanOrEqual(0.05);
+    expect(answer.primaryCauses.some((c) => c.axis === "formula")).toBe(true);
+    expect(answer.primaryCauses.some((c) => c.axis === "dimension" && c.dimensionValue === "Đồ gia dụng")).toBe(true);
+  });
+
+  it("UC05-CRASH: reads highest-progress plan across rca_step_progress and __interrupt__, skips validateBaseline and done steps on resume", async () => {
+    const memory = new MemorySaver();
+    const threadId = makeThreadId("uc05_crash", "mid_plan_resume");
+
+    let baselineCalls = 0;
+    const executedStepSqlIds: string[] = [];
+
+    const baseDeps = {
+      candidateChannels: ["Shopee", "Lazada"],
+      candidateCategories: [],
+      fetchBaseline: async (_m: string, _t: "additive" | "ratio", period: { start: string }) => {
+        baselineCalls++;
+        return period.start.includes("08") ? 2_500_000_000 : 2_040_000_000;
+      },
+      fetchStepMetrics: async (step: PlanStep) => {
+        executedStepSqlIds.push(step.stepId);
+        if (step.stepId === "step_region_central") {
+          return { baselineVal: 1_200_000_000, currentVal: 800_000_000 };
+        }
+        if (step.stepId === "step_region_north") {
+          return { baselineVal: 800_000_000, currentVal: 760_000_000 };
+        }
+        return { baselineVal: 500_000_000, currentVal: 480_000_000 };
+      },
+    };
+
+    const rt1 = createRcaRuntime(baseDeps);
+    const graph1 = new StateGraph(AgentStateSchema)
+      .addNode("rca", rt1.entry)
+      .addEdge(START, "rca")
+      .addEdge("rca", END)
+      .compile({ checkpointer: memory });
+
+    await graph1.invoke(
+      { question: "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?", route: RCA_ROUTE },
+      { configurable: { thread_id: threadId } },
+    );
+    expect(baselineCalls).toBe(2);
+
+    const tuple = await memory.getTuple({ configurable: { thread_id: threadId } });
+    const initWrite = tuple?.pendingWrites?.find((w) => w[1] === "__interrupt__")?.[2] as {
+      value: { plan: AnalysisPlan; currentPlan: AnalysisPlan };
+    };
+    const midPlan: AnalysisPlan = structuredClone(initWrite.value.plan);
+    const north = midPlan.steps.find((s) => s.stepId === "step_region_north")!;
+    Object.assign(north, {
+      status: "skipped",
+      delta: -40_000_000,
+      contributionPct: 8.7,
+      sql: "SELECT 1",
+    });
+    const central = midPlan.steps.find((s) => s.stepId === "step_region_central")!;
+    Object.assign(central, {
+      status: "done",
+      delta: -400_000_000,
+      contributionPct: 86.96,
+      sql: "SELECT 2",
+    });
+    midPlan.totalQueriesCount = 6;
+    midPlan.residualOtherAbs = 40_000_000;
+    midPlan.unexploredBranches = [
+      {
+        axis: "dimension",
+        dimensionOrFactor: "region",
+        dimensionValue: "Miền Bắc",
+        parentId: null,
+        reason: "PRUNED_BELOW_THRESHOLD",
+      },
+    ];
+    midPlan.steps.push({
+      stepId: "step_channel_shopee_step_region_central",
+      axis: "dimension",
+      dimensionOrFactor: "channel",
+      dimensionValue: "Shopee",
+      dimensionPath: ["Miền Trung", "Shopee"],
+      parentId: "step_region_central",
+      depth: 1,
+      status: "todo",
+      delta: 0,
+      contributionPct: 0,
+      sql: null,
+      retryCount: 0,
+    });
+
+    await memory.putWrites(
+      tuple!.config,
+      [
+        [
+          "rca_step_progress",
+          {
+            id: "step_step_region_central",
+            value: { action: "review_analysis_plan", currentPlan: midPlan, plan: midPlan },
+          },
+        ],
+      ],
+      "step_step_region_central",
+    );
+
+    const rt2 = createRcaRuntime(baseDeps);
+    const graph2 = new StateGraph(AgentStateSchema)
+      .addNode("rca", rt2.entry)
+      .addEdge(START, "rca")
+      .addEdge("rca", END)
+      .compile({ checkpointer: memory });
+
+    const resumed = (await graph2.invoke(
+      resumeDecision({ action: "approve" }),
+      { configurable: { thread_id: threadId } },
+    )) as AgentState;
+
+    expect(resumed.status).toBe("ok");
+    // validateBaseline was NOT re-run on resume
+    expect(baselineCalls).toBe(2);
+    // Already-done/skipped steps were NOT re-executed, while remaining todo steps finished
+    expect(executedStepSqlIds).not.toContain("step_region_north");
+    expect(executedStepSqlIds).not.toContain("step_region_central");
+    expect(executedStepSqlIds).toContain("step_region_south");
+    expect(executedStepSqlIds).toContain("step_channel_shopee_step_region_central");
+    expect(resumed.analysisPlan?.steps.some((s) => s.status === "todo")).toBe(false);
+    expect(resumed.rootCauseAnswer?.mathVerified).toBe(true);
   });
 });

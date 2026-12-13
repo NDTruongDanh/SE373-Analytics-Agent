@@ -24,15 +24,21 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { InsightChart } from "@/charts";
-import type { ChatRootCauseState, ChatState, ChatVizState } from "@/chat";
+import {
+  describeSseEvent,
+  type ChatRootCauseState,
+  type ChatState,
+  type ChatVizState,
+  type ThoughtSection,
+} from "@/chat";
 import { InsightPanel } from "@/components/InsightPanel";
 import { PlanReviewPanel, type PlanResumeSubmission } from "@/components/PlanReviewPanel";
 import { RootCauseView } from "@/components/RootCauseView";
 import { SafeMarkdown } from "@/components/chat/SafeMarkdown";
 import { ThoughtSummaryPanel } from "@/components/chat/ThoughtSummaryPanel";
 import type { InspectorPayload, InspectorTab } from "@/contexts/WorkspaceContext";
-import { ResultDrawer } from "@/drawer";
-import type { ChatMessageItem } from "@/pages/ChatPage";
+import type { ChatMessageItem } from "@/hooks/useChatSession";
+import { cn } from "@/lib/utils";
 
 export interface TurnInspectorInput {
   turnId: string;
@@ -103,6 +109,46 @@ function buildFollowUps(
     "Xem xu hướng biến động theo từng tháng trong quý gần nhất",
     "Phân tách kết quả này theo kênh bán hàng và ngành hàng",
   ];
+}
+
+function deriveFallbackThoughts(
+  events: SseProgressEvent[],
+  streaming: boolean,
+): ThoughtSection[] {
+  const seen = new Set<string>();
+  const list: ThoughtSection[] = [];
+  for (const event of events) {
+    if (event.event === "completed" || event.event === "failed" || event.event === "viz") {
+      continue;
+    }
+    const label = describeSseEvent(event).label;
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    list.push({
+      sectionId: `event-${event.event}-${list.length}`,
+      title: label,
+      index: list.length,
+      phase: "done",
+    });
+  }
+  if (streaming && list.length > 0) {
+    const last = list[list.length - 1]!;
+    list[list.length - 1] = { ...last, phase: "streaming" };
+  }
+  return list;
+}
+
+function hasDisplayableViz(
+  viz: ChatVizState | null | undefined,
+  preview: Record<string, unknown>[] | undefined,
+): viz is ChatVizState {
+  if (!viz) return false;
+  const rows = preview ?? viz.resultPreview ?? [];
+  return !(
+    viz.report.chartType === "none" &&
+    viz.report.insights.length === 0 &&
+    rows.length === 0
+  );
 }
 
 export function MessageThread({
@@ -227,13 +273,15 @@ export function MessageThread({
     onChooseClarification(trimmed);
   }
 
+  const liveThoughtSections =
+    state.thoughtSections.length > 0
+      ? state.thoughtSections
+      : deriveFallbackThoughts(state.events, busy && state.streamingAnswer.length === 0);
   const showLiveThought =
-    state.thoughtSections.length > 0 &&
-    (busy || state.phase === "waiting" || state.phase === "failed" || lastAssistantIndex < 0);
-  const isThinking =
-    busy &&
-    state.streamingAnswer.length === 0 &&
-    state.thoughtSections.some((section) => section.phase === "streaming");
+    (busy && state.streamingAnswer.length === 0) ||
+    (liveThoughtSections.length > 0 &&
+      (busy || state.phase === "waiting" || state.phase === "failed" || lastAssistantIndex < 0));
+  const isThinking = busy && state.streamingAnswer.length === 0;
 
   const activeInspectorPayload = useMemo(
     () =>
@@ -346,16 +394,21 @@ export function MessageThread({
               runId: message.runId ?? (isLastAssistantMessage ? state.runId : null),
               threadId: message.threadId ?? (isLastAssistantMessage ? state.threadId : null),
             });
+            const turnVisibleViz = hasDisplayableViz(turnViz, turnPreview) ? turnViz : null;
             const showPlainMarkdown =
               !turnRootCause ||
               (!turnRootCause.falsePremise &&
                 message.text !== turnRootCause.answer?.finalReportMarkdown);
-            const turnThoughts =
+            const rawTurnThoughts =
               message.thoughtSections && message.thoughtSections.length > 0
                 ? message.thoughtSections
                 : isLastAssistantMessage
                   ? state.thoughtSections
                   : [];
+            const turnThoughts =
+              rawTurnThoughts.length > 0
+                ? rawTurnThoughts
+                : deriveFallbackThoughts(turnEvents, false);
             const renderTurnThought =
               turnThoughts.length > 0 && !(isLastAssistantMessage && showLiveThought);
 
@@ -377,8 +430,16 @@ export function MessageThread({
                 )}
 
                 {showPlainMarkdown && (
-                  <div className="min-w-0 px-0.5">
-                    <SafeMarkdown content={message.text} />
+                  <div
+                    className={cn(
+                      "min-w-0 rounded-2xl border border-primary/20 border-l-[3px] border-l-primary bg-card/90 px-4 py-3.5 shadow-xs",
+                      isLastAssistantMessage && "animate-rise",
+                    )}
+                  >
+                    <SafeMarkdown
+                      content={message.text}
+                      className="text-[15.5px] leading-7 text-foreground"
+                    />
                   </div>
                 )}
 
@@ -411,13 +472,13 @@ export function MessageThread({
                           : null
                       }
                     />
-                    {turnViz && (
+                    {turnVisibleViz && (
                       <div className="space-y-2">
                         {onOpenInspector && (
                           <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/25 px-3 py-1.5">
                             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                               <BarChart3 className="size-3.5 text-primary" aria-hidden="true" />
-                              {turnViz.title}
+                              {turnVisibleViz.title}
                             </span>
                             <button
                               type="button"
@@ -430,9 +491,9 @@ export function MessageThread({
                           </div>
                         )}
                         <InsightPanel
-                          report={turnViz.report}
+                          report={turnVisibleViz.report}
                           resultPreview={turnPreview}
-                          truncated={turnViz.truncated}
+                          truncated={turnVisibleViz.truncated}
                           activeEvidence={activeEvidence}
                           onSelectEvidence={onSelectEvidence}
                         />
@@ -440,12 +501,12 @@ export function MessageThread({
                     )}
                   </div>
                 ) : (
-                  turnViz && (
+                  turnVisibleViz && (
                     <div className="space-y-3 rounded-xl border border-border/80 bg-card/60 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
                           <BarChart3 className="size-3.5 text-primary" aria-hidden="true" />
-                          <span>{turnViz.title}</span>
+                          <span>{turnVisibleViz.title}</span>
                         </span>
                         {onOpenInspector && (
                           <button
@@ -459,18 +520,18 @@ export function MessageThread({
                         )}
                       </div>
                       <InsightChart
-                        title={turnViz.title}
-                        report={turnViz.report}
-                        lang={turnViz.openuiLang}
+                        title={turnVisibleViz.title}
+                        report={turnVisibleViz.report}
+                        lang={turnVisibleViz.openuiLang}
                         streaming={false}
                       />
                       <InsightPanel
-                        report={turnViz.report}
+                        report={turnVisibleViz.report}
                         resultPreview={turnPreview}
-                        truncated={turnViz.truncated}
+                        truncated={turnVisibleViz.truncated}
                         hidePreviewTable={
-                          turnViz.report.chartType === "table" &&
-                          turnViz.report.insights.length === 0
+                          turnVisibleViz.report.chartType === "table" &&
+                          turnVisibleViz.report.insights.length === 0
                         }
                         activeEvidence={activeEvidence}
                         onSelectEvidence={onSelectEvidence}
@@ -505,7 +566,7 @@ export function MessageThread({
 
           {showLiveThought && (
             <ThoughtSummaryPanel
-              sections={state.thoughtSections}
+              sections={liveThoughtSections}
               thinking={isThinking}
             />
           )}
@@ -522,12 +583,15 @@ export function MessageThread({
                 <strong className="font-semibold text-foreground">Trợ lý phân tích</strong>
               </div>
               {state.streamingAnswer.length > 0 && (
-                <div className="min-w-0 px-0.5">
-                  <SafeMarkdown content={state.streamingAnswer} />
+                <div className="min-w-0 rounded-2xl border border-primary/25 border-l-[3px] border-l-primary bg-card/90 px-4 py-3.5 shadow-xs">
+                  <SafeMarkdown
+                    content={state.streamingAnswer}
+                    className="text-[15.5px] leading-7 text-foreground"
+                  />
                   {state.vizPhase === "idle" && (
                     <span
                       aria-hidden="true"
-                      className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 animate-pulse rounded-xs bg-primary/75"
+                      className="ml-0.5 inline-block h-4 w-1.5 translate-y-0.5 animate-pulse rounded-xs bg-primary/75"
                     />
                   )}
                 </div>
@@ -570,7 +634,7 @@ export function MessageThread({
             </article>
           )}
 
-          {busy && state.viz && (
+          {busy && hasDisplayableViz(state.viz, state.answerDetail?.resultPreview) && (
             <div
               className="flex min-w-0 flex-col gap-3 rounded-xl border border-primary/25 bg-card/70 p-3"
               data-testid="streaming-viz-turn"
@@ -764,14 +828,6 @@ export function MessageThread({
                   )}
                 </div>
               }
-            />
-          )}
-
-          {state.events.length > 0 && state.phase !== "idle" && (
-            <ResultDrawer
-              events={state.events}
-              answer={state.answerDetail ?? undefined}
-              highlightedEvidence={activeEvidence}
             />
           )}
 

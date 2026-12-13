@@ -9,7 +9,6 @@ import {
   Card,
   CodeBlock,
   Input,
-  MetricIndicatorInline,
   Tag,
 } from "@openuidev/react-ui";
 import {
@@ -269,32 +268,29 @@ export function AlertsView({
   return (
     <section
       className="alerts-view space-y-5 text-xs"
-      aria-label="Bảng cảnh báo bất thường UC-10"
+      aria-label="Bảng cảnh báo bất thường"
     >
       <div
         className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
         role="region"
         aria-label="Tổng quan cảnh báo"
       >
-        <Card variant="card" width="full">
-          <MetricIndicatorInline value={String(counts.total)} subtext="Tổng cảnh báo" />
-        </Card>
-        <Card variant="card" width="full">
-          <MetricIndicatorInline
-            className="text-destructive"
-            value={String(counts.critical)}
-            subtext="Nghiêm trọng (Critical)"
-          />
-        </Card>
-        <Card variant="card" width="full">
-          <MetricIndicatorInline value={String(counts.digest)} subtext="Gom digest" />
-        </Card>
-        <Card variant="card" width="full">
-          <MetricIndicatorInline
-            value={String(counts.deduplicated)}
-            subtext="Khử trùng lặp 24h"
-          />
-        </Card>
+        <div className="flex items-baseline gap-2.5 rounded-xl border border-info/30 bg-info-surface/40 px-3.5 py-2.5">
+          <span className="text-lg font-bold text-info tabular-nums">{counts.total}</span>
+          <span className="text-xs font-medium text-foreground/85">Tổng cảnh báo</span>
+        </div>
+        <div className="flex items-baseline gap-2.5 rounded-xl border border-destructive/40 bg-destructive-surface/50 px-3.5 py-2.5">
+          <span className="text-lg font-bold text-destructive tabular-nums">{counts.critical}</span>
+          <span className="text-xs font-medium text-destructive">Nghiêm trọng (Critical)</span>
+        </div>
+        <div className="flex items-baseline gap-2.5 rounded-xl border border-warning/40 bg-warning-surface/50 px-3.5 py-2.5">
+          <span className="text-lg font-bold text-warning tabular-nums">{counts.digest}</span>
+          <span className="text-xs font-medium text-warning">Gom digest</span>
+        </div>
+        <div className="flex items-baseline gap-2.5 rounded-xl border border-success/35 bg-success-surface/40 px-3.5 py-2.5">
+          <span className="text-lg font-bold text-success tabular-nums">{counts.deduplicated}</span>
+          <span className="text-xs font-medium text-foreground/85">Khử trùng lặp 24h</span>
+        </div>
       </div>
 
       <Card variant="card" width="full" className="space-y-4">
