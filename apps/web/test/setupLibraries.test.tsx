@@ -89,7 +89,7 @@ describe("Workspace routing & React Query", () => {
   it("renders AlertsView at /alerts", () => {
     render(<App initialEntries={["/alerts"]} />);
     expect(screen.getByRole("heading", { name: "Cảnh báo bất thường" })).toBeInTheDocument();
-    expect(screen.getByText("metric:return_rate")).toBeInTheDocument();
+    expect(screen.getByText(/Chưa có kết quả kiểm tra bất thường/)).toBeInTheDocument();
   });
 
   it("triggers semantic re-index and shows counts on success", async () => {
