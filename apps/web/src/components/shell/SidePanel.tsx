@@ -119,7 +119,7 @@ export function SidePanel() {
           <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
             <div className="flex min-w-0 flex-col gap-1">
               <div className="text-xs font-medium text-muted-foreground">
-                Inspector
+                Chi tiết phân tích
               </div>
               <h2 className="wrap-anywhere font-display text-base font-semibold text-foreground">
                 {inspectorPayload.title}
