@@ -220,7 +220,7 @@ export interface RcaRuntimeDeps {
     principal: ExecutorPrincipal,
   ) => Promise<number>;
   resolveScopedFilterValue?: (
-    dimension: "category" | "product",
+    dimension: "province" | "category" | "product",
     rawValue: string,
   ) => Promise<string | null>;
   fetchPartitionSegments?: (
@@ -1373,7 +1373,7 @@ const CHANNEL_CANONICAL_MAP: Record<string, string> = {
 
 export interface ExplicitScopeMentions {
   canonical: ScopedFilters;
-  unresolved: Array<{ dimension: "region" | "channel" | "category" | "product"; rawValue: string }>;
+  unresolved: Array<{ dimension: "region" | "province" | "channel" | "category" | "product"; rawValue: string }>;
 }
 
 function trimEntityClause(raw: string): string {
@@ -1392,7 +1392,7 @@ export function normalizeCanonicalChannel(raw: string): string | null {
 
 export function extractExplicitScopeMentions(question: string): ExplicitScopeMentions {
   const canonical: ScopedFilters = {};
-  const unresolved: Array<{ dimension: "region" | "channel" | "category" | "product"; rawValue: string }> = [];
+  const unresolved: Array<{ dimension: "region" | "province" | "channel" | "category" | "product"; rawValue: string }> = [];
 
   const qLower = question.toLowerCase();
   if (/(?:mi[ềe]n\s+b[ắa]c)/i.test(qLower)) {
@@ -1449,6 +1449,25 @@ export function extractExplicitScopeMentions(question: string): ExplicitScopeMen
     }
   }
 
+  const provinceRegex = /(?:^|\s)(?:tại(?!\s+sao\b)|ở|tỉnh|thành\s+phố)\s+([^,?.!]+)/gi;
+  let provinceMatch: RegExpExecArray | null;
+  while ((provinceMatch = provinceRegex.exec(question)) !== null) {
+    const stripped = (provinceMatch[1] ?? "").replace(/^(?:tỉnh|thành\s+phố)\s+/i, "");
+    const candidate = trimEntityClause(stripped);
+    if (!candidate) continue;
+    if (normalizeCanonicalRegion(candidate) || normalizeCanonicalChannel(candidate)) continue;
+    if (
+      /^\d/.test(candidate) ||
+      /^(?:đây|đó|này|kia|mức|dưới|ngoài|kỳ|thời\s+điểm|giai\s+đoạn|toàn\s+quốc|tất\s+cả|nhóm|mảng|bên|phía|sàn|nền\s+tảng|hệ\s+thống|công\s+ty)\b/i.test(
+        candidate,
+      )
+    ) {
+      continue;
+    }
+    unresolved.push({ dimension: "province", rawValue: candidate });
+    break;
+  }
+
   return { canonical, unresolved };
 }
 
@@ -1472,7 +1491,7 @@ export function parseRcaIntent(question: string): RcaIntent {
       denominator: "delivered_orders",
       formula: "delivered_revenue / delivered_orders",
     };
-  } else if (/(?:tỷ lệ hoàn|tỷ lệ trả hàng|return[-_ ]?rate|hoàn đơn)/i.test(q)) {
+  } else if (/(?:t[ỉỷ] lệ hoàn|t[ỉỷ] lệ trả hàng|return[-_ ]?rate|hoàn đơn)/i.test(q)) {
     metricName = "return_rate";
     metricType = "ratio";
     formulaComponents = {
@@ -1486,8 +1505,13 @@ export function parseRcaIntent(question: string): RcaIntent {
   }
 
   const scopeMentions = extractExplicitScopeMentions(question);
+  const inferredFilters: ScopedFilters = { ...scopeMentions.canonical };
+  const provinceMention = scopeMentions.unresolved.find((u) => u.dimension === "province");
+  if (provinceMention && !inferredFilters.province) {
+    inferredFilters.province = provinceMention.rawValue;
+  }
   const scopedFilters =
-    Object.keys(scopeMentions.canonical).length > 0 ? scopeMentions.canonical : undefined;
+    Object.keys(inferredFilters).length > 0 ? inferredFilters : undefined;
 
   const buildResult = (current: TimePeriod, baseline: TimePeriod): RcaIntent => ({
     metricName,
@@ -1616,10 +1640,10 @@ export function rcaIntentPromptMessages(
 ): PromptMessages {
   const system = [
     "Extract a structured root cause analysis diagnostic intent from the user question in Vietnamese.",
-    "Identify target metric, metric type (additive or ratio), direction (decrease or increase), time periods (YYYY-MM-DD), and any explicit scopedFilters ({region, channel, category, product}).",
+    "Identify target metric, metric type (additive or ratio), direction (decrease or increase), time periods (YYYY-MM-DD), and any explicit scopedFilters ({region, province, channel, category, product}).",
     "For aov, formulaComponents MUST be { numerator: 'delivered_revenue', denominator: 'delivered_orders', formula: 'delivered_revenue / delivered_orders' }.",
     `Only select candidateTables from these actual database tables: ${availableTables.join(", ")}.`,
-    'Return a JSON object with keys: metricName ("net_revenue"|"aov"|"return_rate"), metricType ("additive"|"ratio"), direction ("decrease"|"increase"), isExplicitDirection (boolean), currentPeriod ({start,end}), baselinePeriod ({start,end}), candidateTables (string[]), optional formulaComponents ({numerator,denominator,formula}), and optional scopedFilters ({region,channel,category,product}).',
+    'Return a JSON object with keys: metricName ("net_revenue"|"aov"|"return_rate"), metricType ("additive"|"ratio"), direction ("decrease"|"increase"), isExplicitDirection (boolean), currentPeriod ({start,end}), baselinePeriod ({start,end}), candidateTables (string[]), optional formulaComponents ({numerator,denominator,formula}), and optional scopedFilters ({region,province,channel,category,product}).',
     `Skill contract:\n${skillContract}`,
   ].join("\n\n");
   return {
@@ -1675,27 +1699,43 @@ function buildScopedJoinAndWhere(
   baseTableIsOrdersOnly: boolean,
   asOf?: string,
   groupByProduct = false,
+  extraGroupDim?: "region" | "channel" | "category" | "product",
 ): { joinsStr: string; whereStr: string; colType: "timestamptz" | "date" } {
   const joins: string[] = [];
   const whereClauses: string[] = [];
-  const needsProducts = Boolean(groupByProduct || filters["category"] || filters["product"]);
+  const needsProducts = Boolean(
+    groupByProduct ||
+      filters["category"] ||
+      filters["product"] ||
+      extraGroupDim === "category" ||
+      extraGroupDim === "product",
+  );
   if (baseTableIsOrdersOnly && needsProducts) {
     joins.push("JOIN public.order_items i ON o.order_id = i.order_id");
   }
-  if (filters["region"]) {
+  if (filters["region"] || filters["province"] || extraGroupDim === "region") {
     joins.push("JOIN public.customers c ON o.customer_id = c.customer_id");
-    whereClauses.push(`c.region_group = '${escapeSqlLiteral(toRegionGroup(filters["region"]))}'`);
+    if (filters["region"]) {
+      whereClauses.push(`c.region_group = '${escapeSqlLiteral(toRegionGroup(filters["region"]))}'`);
+    }
+    if (filters["province"]) {
+      whereClauses.push(`c.province = '${escapeSqlLiteral(filters["province"])}'`);
+    }
   }
-  if (filters["channel"]) {
+  if (filters["channel"] || extraGroupDim === "channel") {
     joins.push("JOIN public.channels ch ON o.channel_id = ch.channel_id");
-    whereClauses.push(`ch.channel_name = '${escapeSqlLiteral(filters["channel"])}'`);
+    if (filters["channel"]) {
+      whereClauses.push(`ch.channel_name = '${escapeSqlLiteral(filters["channel"])}'`);
+    }
   }
   if (needsProducts) {
     joins.push("JOIN public.products p ON i.product_id = p.product_id");
   }
-  if (filters["category"]) {
+  if (filters["category"] || extraGroupDim === "category") {
     joins.push("JOIN public.categories cat ON p.category_id = cat.category_id");
-    whereClauses.push(`cat.name_vi = '${escapeSqlLiteral(filters["category"])}'`);
+    if (filters["category"]) {
+      whereClauses.push(`cat.name_vi = '${escapeSqlLiteral(filters["category"])}'`);
+    }
   }
   if (filters["product"]) {
     whereClauses.push(`p.name = '${escapeSqlLiteral(filters["product"])}'`);
@@ -2084,6 +2124,107 @@ export function syncPlanFormulaFactorNames(plan: AnalysisPlan): void {
   }
 }
 
+function buildFormulaStepsForPlan(
+  metricName: string,
+  metricType: MetricType,
+  formulaComponents?: FormulaComponents,
+): PlanStep[] {
+  if (metricType === "additive") {
+    return [
+      {
+        stepId: "step_factor_delivered_orders",
+        axis: "formula",
+        dimensionOrFactor: "delivered_orders",
+        dimensionValue: null,
+        dimensionPath: ["formula", "delivered_orders"],
+        parentId: null,
+        depth: 0,
+        status: "todo",
+        delta: 0,
+        contributionPct: 0,
+        sql: null,
+        retryCount: 0,
+        hypothesis: "Biến động số lượng đơn giao thành công (Delivered Orders)",
+      },
+      {
+        stepId: "step_factor_delivered_aov",
+        axis: "formula",
+        dimensionOrFactor: "delivered_aov",
+        dimensionValue: null,
+        dimensionPath: ["formula", "delivered_aov"],
+        parentId: null,
+        depth: 0,
+        status: "todo",
+        delta: 0,
+        contributionPct: 0,
+        sql: null,
+        retryCount: 0,
+        hypothesis: "Biến động giá trị đơn trung bình của đơn giao thành công (Delivered AOV)",
+      },
+      {
+        stepId: "step_factor_return_deductions",
+        axis: "formula",
+        dimensionOrFactor: "return_deductions",
+        dimensionValue: null,
+        dimensionPath: ["formula", "return_deductions"],
+        parentId: null,
+        depth: 0,
+        status: "todo",
+        delta: 0,
+        contributionPct: 0,
+        sql: null,
+        retryCount: 0,
+        hypothesis: "Biến động khấu trừ từ hàng hoàn (Return Deductions)",
+      },
+    ];
+  }
+  const normalizedFormula: FormulaComponents =
+    metricName === "aov"
+      ? {
+          numerator: "delivered_revenue",
+          denominator: "delivered_orders",
+          formula: "delivered_revenue / delivered_orders",
+        }
+      : metricName === "return_rate"
+        ? { numerator: "returned_orders", denominator: "total_orders", formula: "returned_orders / total_orders" }
+        : (formulaComponents ?? {
+            numerator: "numerator",
+            denominator: "denominator",
+          });
+  return [
+    {
+      stepId: "step_factor_numerator",
+      axis: "formula",
+      dimensionOrFactor: normalizedFormula.numerator,
+      dimensionValue: null,
+      dimensionPath: ["formula", normalizedFormula.numerator],
+      parentId: null,
+      depth: 0,
+      status: "todo",
+      delta: 0,
+      contributionPct: 0,
+      sql: null,
+      retryCount: 0,
+      hypothesis: `Biến động của thành phần tử số (${normalizedFormula.numerator})`,
+    },
+    {
+      stepId: "step_factor_denominator",
+      axis: "formula",
+      dimensionOrFactor: normalizedFormula.denominator,
+      dimensionValue: null,
+      dimensionPath: ["formula", normalizedFormula.denominator],
+      parentId: null,
+      depth: 0,
+      status: "todo",
+      delta: 0,
+      contributionPct: 0,
+      sql: null,
+      retryCount: 0,
+      hypothesis: `Biến động của thành phần mẫu số (${normalizedFormula.denominator})`,
+    },
+  ];
+}
+
 export function createPlan(
   question: string,
   intent: RcaIntent,
@@ -2118,97 +2259,11 @@ export function createPlan(
 
   if (intent.metricType === "additive") {
     if (options?.includeFormulaAxisForAdditive && !isZeroOrders) {
-      steps.push({
-        stepId: "step_factor_delivered_orders",
-        axis: "formula",
-        dimensionOrFactor: "delivered_orders",
-        dimensionValue: null,
-        dimensionPath: ["formula", "delivered_orders"],
-        parentId: null,
-        depth: 0,
-        status: "todo",
-        delta: 0,
-        contributionPct: 0,
-        sql: null,
-        retryCount: 0,
-        hypothesis: "Biến động số lượng đơn giao thành công (Delivered Orders)",
-      });
-      steps.push({
-        stepId: "step_factor_delivered_aov",
-        axis: "formula",
-        dimensionOrFactor: "delivered_aov",
-        dimensionValue: null,
-        dimensionPath: ["formula", "delivered_aov"],
-        parentId: null,
-        depth: 0,
-        status: "todo",
-        delta: 0,
-        contributionPct: 0,
-        sql: null,
-        retryCount: 0,
-        hypothesis: "Biến động giá trị đơn trung bình của đơn giao thành công (Delivered AOV)",
-      });
-      steps.push({
-        stepId: "step_factor_return_deductions",
-        axis: "formula",
-        dimensionOrFactor: "return_deductions",
-        dimensionValue: null,
-        dimensionPath: ["formula", "return_deductions"],
-        parentId: null,
-        depth: 0,
-        status: "todo",
-        delta: 0,
-        contributionPct: 0,
-        sql: null,
-        retryCount: 0,
-        hypothesis: "Biến động khấu trừ từ hàng hoàn (Return Deductions)",
-      });
+      steps.push(...buildFormulaStepsForPlan(intent.metricName, "additive", intent.formulaComponents));
     }
   } else {
     if (!isZeroOrders) {
-      const normalizedFormula: FormulaComponents =
-        intent.metricName === "aov"
-          ? {
-              numerator: "delivered_revenue",
-              denominator: "delivered_orders",
-              formula: "delivered_revenue / delivered_orders",
-            }
-          : intent.metricName === "return_rate"
-            ? { numerator: "returned_orders", denominator: "total_orders", formula: "returned_orders / total_orders" }
-            : (intent.formulaComponents ?? {
-              numerator: "numerator",
-              denominator: "denominator",
-            });
-      steps.push({
-        stepId: "step_factor_numerator",
-        axis: "formula",
-        dimensionOrFactor: normalizedFormula.numerator,
-        dimensionValue: null,
-        dimensionPath: ["formula", normalizedFormula.numerator],
-        parentId: null,
-        depth: 0,
-        status: "todo",
-        delta: 0,
-        contributionPct: 0,
-        sql: null,
-        retryCount: 0,
-        hypothesis: `Biến động của thành phần tử số (${normalizedFormula.numerator})`,
-      });
-      steps.push({
-        stepId: "step_factor_denominator",
-        axis: "formula",
-        dimensionOrFactor: normalizedFormula.denominator,
-        dimensionValue: null,
-        dimensionPath: ["formula", normalizedFormula.denominator],
-        parentId: null,
-        depth: 0,
-        status: "todo",
-        delta: 0,
-        contributionPct: 0,
-        sql: null,
-        retryCount: 0,
-        hypothesis: `Biến động của thành phần mẫu số (${normalizedFormula.denominator})`,
-      });
+      steps.push(...buildFormulaStepsForPlan(intent.metricName, intent.metricType, intent.formulaComponents));
     }
   }
 
@@ -2341,7 +2396,7 @@ export function collectInheritedFilters(
   }
 
   if (scopedFilters) {
-    for (const dim of DIMENSION_ORDER) {
+    for (const dim of ["region", "province", "channel", "category", "product"] as const) {
       const val = scopedFilters[dim];
       if (val && !(dim in filters)) {
         filters[dim] = val;
@@ -2399,7 +2454,7 @@ export function validateRcaPlanEdit(
 
     const dimension = DIMENSION_ORDER.find((name) => name === step.dimensionOrFactor);
     if (!dimension) return { ok: false, message: "UC-05 chỉ hỗ trợ các chiều region, channel, category và product." };
-    if (plan.scopedFilters?.[dimension]) {
+    if (plan.scopedFilters?.[dimension] || (dimension === "region" && plan.scopedFilters?.province)) {
       return { ok: false, message: `Chiều ${dimension} đã cố định trong phạm vi phân tích.` };
     }
     const trustedStep = originalSteps.get(step.stepId);
@@ -2460,6 +2515,9 @@ export function getNextDimension(
   }
   for (let i = startIdx; i < DIMENSION_ORDER.length; i++) {
     const dim = DIMENSION_ORDER[i];
+    if (dim === "region" && scopedFilters?.province) {
+      continue;
+    }
     if (!scopedFilters?.[dim]) {
       return dim;
     }
@@ -2556,6 +2614,48 @@ function buildProductMetricsQuery(plan: AnalysisPlan, period: TimePeriod, filter
     : "SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END)::float";
   const status = plan.metricName === "aov" ? "= 'delivered'" : "IN ('delivered', 'returned')";
   return `SELECT p.name AS product_name, ${aggregate} AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status ${status} AND ${whereStr} GROUP BY p.name`;
+}
+
+export function buildGroupedDimensionQuery(
+  metricName: string,
+  metricType: MetricType,
+  period: TimePeriod,
+  dimension: "region" | "channel" | "category" | "product",
+  dimensionValues: readonly string[],
+  parentFilters: Record<string, string> = {},
+  asOf?: string,
+): string {
+  const isReturnRateOnly = metricType === "ratio" && metricName === "return_rate";
+  const filtersWithoutDim = { ...parentFilters };
+  delete filtersWithoutDim[dimension];
+  const { joinsStr, whereStr } = buildScopedJoinAndWhere(
+    metricName,
+    period,
+    filtersWithoutDim,
+    isReturnRateOnly,
+    asOf,
+    dimension === "product",
+    dimension,
+  );
+  const dimCol =
+    dimension === "region"
+      ? "c.region_group"
+      : dimension === "channel"
+        ? "ch.channel_name"
+        : dimension === "category"
+          ? "cat.name_vi"
+          : "p.name";
+  const normalizedValues = [...new Set(
+    dimensionValues.map((v) => (dimension === "region" ? toRegionGroup(v) : v)),
+  )];
+  const inClause = `${dimCol} IN (${normalizedValues.map((v) => `'${escapeSqlLiteral(v)}'`).join(", ")})`;
+  if (metricType === "ratio" && metricName === "aov") {
+    return `SELECT ${dimCol} AS dim_val, (COALESCE(SUM(i.price_vnd), 0)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status = 'delivered' AND ${whereStr} AND ${inClause} GROUP BY ${dimCol}`;
+  }
+  if (isReturnRateOnly) {
+    return `SELECT ${dimCol} AS dim_val, (COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.orders o${joinsStr} WHERE ${whereStr} AND ${inClause} GROUP BY ${dimCol}`;
+  }
+  return `SELECT ${dimCol} AS dim_val, COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status IN ('delivered', 'returned') AND ${whereStr} AND ${inClause} GROUP BY ${dimCol}`;
 }
 
 function pairedSqlEvidence(baselineSql: string, currentSql: string, method: string): string {
@@ -2719,7 +2819,10 @@ export async function executeAnalysis(
     return affectedParents;
   };
 
-  const discoverProducts = async (step: PlanStep, filters: Record<string, string>): Promise<PlanStep[]> => {
+  const discoverProducts = async (
+    step: PlanStep,
+    filters: Record<string, string>,
+  ): Promise<{ steps: PlanStep[]; suppressedByPolicy: boolean; sql?: string }> => {
     const executor = deps.executor;
     if (!executor) throw new Error("Không có kết nối truy vấn để xác định sản phẩm.");
     const productValues = new Map<string, { baseline?: number; current?: number }>();
@@ -2766,7 +2869,15 @@ export async function executeAnalysis(
     const ranked = comparable.filter(({ delta }) => delta !== 0)
       .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta) || a.name.localeCompare(b.name, "vi"));
     if (comparable.length === 0) {
-      throw new Error("Không có nhóm sản phẩm hiển thị ở cả hai kỳ. Chính sách dữ liệu có thể ẩn các nhóm dưới ngưỡng tối thiểu.");
+      return {
+        steps: [],
+        suppressedByPolicy: true,
+        sql: pairedSqlEvidence(
+          sqls[0]!,
+          sqls[1]!,
+          "Chỉ số từng sản phẩm; nhóm dưới ngưỡng tối thiểu bị ẩn theo chính sách dữ liệu",
+        ),
+      };
     }
     if (ranked.length === 0) throw new Error("Các nhóm sản phẩm so sánh được không có biến động.");
 
@@ -2804,7 +2915,7 @@ export async function executeAnalysis(
         errorMessage: `${productValues.size - comparable.length} nhóm chỉ hiển thị ở một kỳ, chưa đủ dữ liệu để tính chênh lệch.`,
       });
     }
-    return children;
+    return { steps: children, suppressedByPolicy: false };
   };
 
   const expandChildSteps = (parentStep: PlanStep) => {
@@ -2927,7 +3038,38 @@ export async function executeAnalysis(
     }
   };
 
-  while (plan.steps.some((s) => s.status === "todo")) {
+  const appendAdditiveFormulaIfBudgetAllows = (): boolean => {
+    if (
+      deps.fetchStepMetrics ||
+      !deps.executor ||
+      plan.metricType !== "additive" ||
+      plan.metricName !== "net_revenue" ||
+      plan.steps.some((s) => s.axis === "formula") ||
+      !plan.steps.some((s) => s.axis === "dimension" && s.status === "done") ||
+      !plan.steps.some(
+        (s) => s.axis === "dimension" && s.parentId === null && !isProductDiscoveryStep(s),
+      ) ||
+      plan.totalQueriesCount + 6 > drillQueryLimit
+    ) {
+      return false;
+    }
+    plan.steps.push(
+      ...buildFormulaStepsForPlan(
+        plan.metricName,
+        plan.metricType,
+        plan.formulaComponents ?? intent.formulaComponents,
+      ),
+    );
+    return true;
+  };
+
+  while (true) {
+    if (!plan.steps.some((s) => s.status === "todo")) {
+      if (appendAdditiveFormulaIfBudgetAllows()) {
+        continue;
+      }
+      break;
+    }
     throwIfRcaBudgetExceeded(deps.budget, {
       completed: plan.steps
         .filter((candidate) => candidate.status === "done")
@@ -2948,8 +3090,17 @@ export async function executeAnalysis(
       break;
     }
 
-    const step = plan.steps.find((s) => s.status === "todo");
+    let step = plan.steps.find((s) => s.status === "todo");
     if (!step) break;
+
+    if (
+      isProductDiscoveryStep(step) &&
+      step.parentId !== null &&
+      appendAdditiveFormulaIfBudgetAllows()
+    ) {
+      step = plan.steps.find((s) => s.status === "todo");
+      if (!step) break;
+    }
 
     if (step.status === "done" || step.status === "failed" || step.status === "skipped") {
       continue;
@@ -2971,13 +3122,300 @@ export async function executeAnalysis(
     }
 
     const validDimension = DIMENSION_ORDER.find((dimension) => dimension === step.dimensionOrFactor);
-    if (step.axis === "dimension" && (!validDimension || plan.scopedFilters?.[validDimension] ||
-      (!step.dimensionValue?.trim() && !isProductDiscoveryStep(step)))) {
+    if (
+      step.axis === "dimension" &&
+      (!validDimension ||
+        plan.scopedFilters?.[validDimension] ||
+        (validDimension === "region" && plan.scopedFilters?.province) ||
+        (!step.dimensionValue?.trim() && !isProductDiscoveryStep(step)))
+    ) {
       step.status = "failed";
       step.errorMessage = "Bước dimension không có bộ lọc phân khúc hợp lệ.";
       await deps.onStepExecuted?.(step, plan);
       continue;
     }
+
+    const canBatchSiblings =
+      !deps.fetchStepMetrics &&
+      Boolean(deps.executor) &&
+      step.axis === "dimension" &&
+      !isProductDiscoveryStep(step);
+    const batchSiblings = canBatchSiblings
+      ? plan.steps.filter(
+          (s) =>
+            s.status === "todo" &&
+            s.axis === "dimension" &&
+            !isProductDiscoveryStep(s) &&
+            s.parentId === step.parentId &&
+            s.dimensionOrFactor === step.dimensionOrFactor &&
+            s.depth <= maxDepth &&
+            Boolean(s.dimensionValue?.trim()) &&
+            !plan.scopedFilters?.[s.dimensionOrFactor as keyof ScopedFilters] &&
+            !(s.dimensionOrFactor === "region" && plan.scopedFilters?.province),
+        )
+      : [];
+
+    if (batchSiblings.length > 1 && deps.executor) {
+      const batchDim = step.dimensionOrFactor as "region" | "channel" | "category" | "product";
+      for (const s of batchSiblings) {
+        s.status = "doing";
+      }
+      const parentStep = step.parentId ? plan.steps.find((s) => s.stepId === step.parentId) : undefined;
+      const batchFilters = parentStep
+        ? collectInheritedFilters(parentStep, plan.steps, plan.scopedFilters)
+        : collectInheritedFilters({ ...step, dimensionValue: null }, plan.steps, plan.scopedFilters);
+      const dimValues = batchSiblings.map((s) => s.dimensionValue!.trim());
+
+      let batchBaseMap: Map<string, number> | null = null;
+      let batchCurrMap: Map<string, number> | null = null;
+      let batchSqlExecuted: string | null = null;
+      let batchQuotaStopped = false;
+      let batchAttempt = 0;
+      let batchLastError: Error | null = null;
+
+      while (batchAttempt <= 2) {
+        if (plan.totalQueriesCount + 2 > drillQueryLimit) {
+          for (const s of batchSiblings) {
+            s.status = "skipped";
+            plan.unexploredBranches.push({
+              axis: s.axis,
+              dimensionOrFactor: s.dimensionOrFactor,
+              dimensionValue: s.dimensionValue,
+              parentId: s.parentId,
+              reason: "MAX_QUERIES_REACHED",
+            });
+          }
+          const affectedParents = markAllRemainingSkipped("MAX_QUERIES_REACHED");
+          const parentsToRescue = new Set<string | null>(affectedParents);
+          parentsToRescue.add(step.parentId);
+          for (const pid of parentsToRescue) {
+            tryRescueSiblingGroup(pid, false);
+          }
+          batchQuotaStopped = true;
+          break;
+        }
+
+        try {
+          const expectedDateCol = getMetricDateColumn(plan.metricName);
+          const baseSql = buildGroupedDimensionQuery(
+            plan.metricName,
+            plan.metricType,
+            plan.baselinePeriod,
+            batchDim,
+            dimValues,
+            batchFilters,
+            plan.asOf,
+          );
+          const currSql = buildGroupedDimensionQuery(
+            plan.metricName,
+            plan.metricType,
+            plan.currentPeriod,
+            batchDim,
+            dimValues,
+            batchFilters,
+            plan.asOf,
+          );
+          const stepGuardCtx: RcaMetricGuardContext = {
+            metricName: plan.metricName,
+            metricType: plan.metricType,
+            axis: "dimension",
+          };
+          deps.setTargetTable?.(targetTable);
+          deps.setAllowedDateColumns?.([expectedDateCol]);
+          deps.setMetricContext?.(stepGuardCtx);
+
+          const contractSnippet = deps.skillContract ? `\n\nSkill contract:\n${deps.skillContract}` : "";
+          deps.setActivePeriod?.(plan.baselinePeriod);
+          const baseRes = await deps.executor.run({
+            question: `Calculate grouped baseline for ${batchDim} siblings (${dimValues.join(", ")}) from ${plan.baselinePeriod.start} to ${plan.baselinePeriod.end}.${contractSnippet}\n\nReference SQL: ${baseSql}`,
+            initialSql: baseSql,
+            candidateTables,
+            principal,
+            ...(deps.budget ? { budget: deps.budget } : {}),
+            maxAttempts: 1,
+          });
+          plan.totalQueriesCount += typeof baseRes.attempts === "number" ? baseRes.attempts : 1;
+
+          if (baseRes.status === "error" && "budgetExceeded" in baseRes && baseRes.budgetExceeded) {
+            throw new RcaBudgetExceededError(baseRes.tripReason, {
+              completed: plan.steps
+                .filter((candidate) => candidate.status === "done")
+                .map((candidate) => `Completed ${candidate.dimensionOrFactor}`),
+              remaining: plan.steps
+                .filter((candidate) => candidate.status === "todo" || candidate.status === "doing")
+                .map((candidate) => `Analyze ${candidate.dimensionOrFactor}`),
+              verifiedSql: baseRes.partials.verifiedSql,
+              verifiedFigures: { baselineVal: plan.baselineVal, currentVal: plan.currentVal },
+            });
+          }
+
+          if (baseRes.status !== "ok" && baseRes.status !== "no_data") {
+            const err =
+              "error" in baseRes
+                ? baseRes.error.message
+                : "reason" in baseRes
+                  ? baseRes.reason
+                  : "Executor failed";
+            throw new Error(`Grouped baseline query failed: ${err}`);
+          }
+          if (baseRes.status === "ok" && baseRes.truncated) {
+            throw new Error("Kết quả truy vấn nhóm kỳ mốc bị cắt bớt.");
+          }
+
+          if (plan.totalQueriesCount >= drillQueryLimit) {
+            for (const s of batchSiblings) {
+              s.status = "skipped";
+              plan.unexploredBranches.push({
+                axis: s.axis,
+                dimensionOrFactor: s.dimensionOrFactor,
+                dimensionValue: s.dimensionValue,
+                parentId: s.parentId,
+                reason: "MAX_QUERIES_REACHED",
+              });
+            }
+            const affectedParents = markAllRemainingSkipped("MAX_QUERIES_REACHED");
+            const parentsToRescue = new Set<string | null>(affectedParents);
+            parentsToRescue.add(step.parentId);
+            for (const pid of parentsToRescue) {
+              tryRescueSiblingGroup(pid, false);
+            }
+            batchQuotaStopped = true;
+            break;
+          }
+
+          deps.setActivePeriod?.(plan.currentPeriod);
+          const currRes = await deps.executor.run({
+            question: `Calculate grouped current for ${batchDim} siblings (${dimValues.join(", ")}) from ${plan.currentPeriod.start} to ${plan.currentPeriod.end}.${contractSnippet}\n\nReference SQL: ${currSql}`,
+            initialSql: currSql,
+            candidateTables,
+            principal,
+            ...(deps.budget ? { budget: deps.budget } : {}),
+            maxAttempts: 1,
+          });
+          plan.totalQueriesCount += typeof currRes.attempts === "number" ? currRes.attempts : 1;
+
+          if (currRes.status === "error" && "budgetExceeded" in currRes && currRes.budgetExceeded) {
+            throw new RcaBudgetExceededError(currRes.tripReason, {
+              completed: plan.steps
+                .filter((candidate) => candidate.status === "done")
+                .map((candidate) => `Completed ${candidate.dimensionOrFactor}`),
+              remaining: plan.steps
+                .filter((candidate) => candidate.status === "todo" || candidate.status === "doing")
+                .map((candidate) => `Analyze ${candidate.dimensionOrFactor}`),
+              verifiedSql: currRes.partials.verifiedSql ?? baseRes.sql,
+              verifiedFigures: { baselineVal: plan.baselineVal, currentVal: plan.currentVal },
+            });
+          }
+
+          if (currRes.status !== "ok" && currRes.status !== "no_data") {
+            const err =
+              "error" in currRes
+                ? currRes.error.message
+                : "reason" in currRes
+                  ? currRes.reason
+                  : "Executor failed";
+            throw new Error(`Grouped current query failed: ${err}`);
+          }
+          if (currRes.status === "ok" && currRes.truncated) {
+            throw new Error("Kết quả truy vấn nhóm kỳ phân tích bị cắt bớt.");
+          }
+
+          const toGroupMap = (rows: readonly Record<string, unknown>[]): Map<string, number> => {
+            const map = new Map<string, number>();
+            for (const row of rows) {
+              const label = row["dim_val"];
+              if (typeof label !== "string" || !label.trim()) {
+                throw new Error("Truy vấn nhóm thiếu nhãn phân khúc (dim_val).");
+              }
+              const rawVal = row["val"];
+              const numVal = rawVal == null ? 0 : Number(rawVal);
+              if (!Number.isFinite(numVal)) {
+                throw new Error("Truy vấn nhóm chứa giá trị chỉ số không hợp lệ.");
+              }
+              map.set(label.trim(), numVal);
+            }
+            return map;
+          };
+
+          batchBaseMap = toGroupMap(baseRes.rows);
+          batchCurrMap = toGroupMap(currRes.rows);
+          batchSqlExecuted = pairedSqlEvidence(baseRes.sql, currRes.sql, "Chỉ số phân khúc theo nhóm");
+          break;
+        } catch (err: unknown) {
+          if (err instanceof RcaBudgetExceededError) {
+            for (const s of batchSiblings) {
+              if (s.status === "doing") s.status = "todo";
+            }
+            throw err;
+          }
+          batchAttempt++;
+          const clampedRetry = Math.min(2, batchAttempt);
+          for (const s of batchSiblings) {
+            s.retryCount = clampedRetry;
+          }
+          batchLastError = err instanceof Error ? err : new Error(String(err));
+          if (batchAttempt > 2) {
+            for (const s of batchSiblings) {
+              s.status = "failed";
+              s.errorMessage = batchLastError.message;
+            }
+            break;
+          }
+        } finally {
+          deps.setActivePeriod?.(null);
+          deps.setAllowedDateColumns?.(null);
+          deps.setTargetTable?.(null);
+          deps.setMetricContext?.(null);
+        }
+      }
+
+      if (batchQuotaStopped) {
+        for (const s of batchSiblings) {
+          await deps.onStepExecuted?.(s, plan);
+        }
+        continue;
+      }
+
+      if (!batchBaseMap || !batchCurrMap) {
+        tryRescueSiblingGroup(step.parentId);
+        for (const s of batchSiblings) {
+          await deps.onStepExecuted?.(s, plan);
+        }
+        continue;
+      }
+
+      for (const s of batchSiblings) {
+        const key = batchDim === "region" ? toRegionGroup(s.dimensionValue!) : s.dimensionValue!.trim();
+        const bVal = batchBaseMap.get(key) ?? 0;
+        const cVal = batchCurrMap.get(key) ?? 0;
+        const delta = cVal - bVal;
+        s.delta = delta;
+        s.sql = batchSqlExecuted;
+        const contributionPct = plan.absDelta !== 0 ? (delta / plan.absDelta) * 100 : 0;
+        s.contributionPct = Number(contributionPct.toFixed(2));
+        if (Math.abs(contributionPct) >= threshold) {
+          s.status = "done";
+          expandChildSteps(s);
+        } else {
+          s.status = "skipped";
+          plan.residualOtherAbs += Math.abs(delta);
+          plan.unexploredBranches.push({
+            axis: s.axis,
+            dimensionOrFactor: s.dimensionOrFactor,
+            dimensionValue: s.dimensionValue,
+            parentId: s.parentId,
+            reason: "PRUNED_BELOW_THRESHOLD",
+          });
+        }
+      }
+
+      tryRescueSiblingGroup(step.parentId);
+      for (const s of batchSiblings) {
+        await deps.onStepExecuted?.(s, plan);
+      }
+      continue;
+    }
+
     step.status = "doing";
     const combinedFilters = collectInheritedFilters(step, plan.steps, plan.scopedFilters);
 
@@ -2990,8 +3428,35 @@ export async function executeAnalysis(
             tryRescueSiblingGroup(pid, false);
           }
         } else {
-          const products = await discoverProducts(step, combinedFilters);
-          plan.steps.splice(plan.steps.indexOf(step), 1, ...products);
+          const discovery = await discoverProducts(step, combinedFilters);
+          if (discovery.suppressedByPolicy) {
+            step.status = "skipped";
+            step.delta = 0;
+            step.contributionPct = 0;
+            step.sql = discovery.sql ?? null;
+            step.hypothesis =
+              "Các nhóm sản phẩm bị ẩn bởi chính sách bảo mật nhóm tối thiểu (minimum-group policy).";
+            plan.unexploredBranches.push({
+              axis: "dimension",
+              dimensionOrFactor: "product",
+              dimensionValue: null,
+              parentId: step.parentId,
+              reason: "PRUNED_BELOW_THRESHOLD",
+            });
+            plan.segmentCompletenessNote =
+              "Các nhóm ở cấp sản phẩm bị ẩn do chính sách nhóm tối thiểu (minimum-group policy); đã bổ sung phân tích theo trục công thức (Formula).";
+            if (!plan.steps.some((s) => s.axis === "formula")) {
+              plan.steps.push(
+                ...buildFormulaStepsForPlan(
+                  plan.metricName,
+                  plan.metricType,
+                  plan.formulaComponents ?? intent.formulaComponents,
+                ),
+              );
+            }
+          } else {
+            plan.steps.splice(plan.steps.indexOf(step), 1, ...discovery.steps);
+          }
         }
       } catch (error) {
         if (error instanceof RcaBudgetExceededError) {
@@ -3127,7 +3592,7 @@ export async function executeAnalysis(
                 ? baseRes.error.message
                 : "reason" in baseRes
                   ? baseRes.reason
-                  : `Executor failed: ${baseRes.status}`;
+                  : "Executor failed";
             throw new Error(`Baseline query failed: ${err}`);
           }
 
@@ -3190,7 +3655,7 @@ export async function executeAnalysis(
                 ? currRes.error.message
                 : "reason" in currRes
                   ? currRes.reason
-                  : `Executor failed: ${currRes.status}`;
+                  : "Executor failed";
             throw new Error(`Current query failed: ${err}`);
           }
 
@@ -4487,6 +4952,9 @@ export function generateMarkdownReport(
     const label = step.dimensionValue ? `${step.dimensionOrFactor}=${step.dimensionValue}` : step.dimensionOrFactor;
     unexploredLines.push(`- \`${label}\`: **${step.status}**${step.errorMessage ? ` — ${step.errorMessage}` : ""}`);
   }
+  if (plan.segmentAttributionStatus === "not_applicable" && plan.segmentCompletenessNote) {
+    unexploredLines.push(`- ${plan.segmentCompletenessNote}`);
+  }
   if (!rca.mathVerified) {
     unexploredLines.push("- Chưa đối soát được toàn bộ biến động; các nhánh ứng viên hiện tại chưa đủ để kết luận nguyên nhân đầy đủ.");
   }
@@ -4675,12 +5143,18 @@ function extractMcpRows(result: unknown): Array<Record<string, unknown>> {
 }
 
 async function lookupCatalogFilterValue(
-  dimension: "category" | "product",
+  dimension: "province" | "category" | "product",
   rawValue: string,
   mcpCaller?: McpToolCaller,
   customResolver?: RcaRuntimeDeps["resolveScopedFilterValue"],
 ): Promise<{ matched: string } | { clarification: string }> {
   const cleaned = rawValue.trim();
+  const labelVi =
+    dimension === "province"
+      ? "tỉnh/thành phố"
+      : dimension === "category"
+        ? "ngành hàng"
+        : "sản phẩm";
   if (!cleaned) {
     return { clarification: `Giá trị lọc ${dimension} trống, vui lòng cung cấp tên cụ thể.` };
   }
@@ -4688,23 +5162,40 @@ async function lookupCatalogFilterValue(
     const resolved = await customResolver(dimension, cleaned);
     if (!resolved) {
       return {
-        clarification: `Không tìm thấy ${dimension === "category" ? "ngành hàng" : "sản phẩm"} '${cleaned}' trong danh mục dữ liệu. Vui lòng kiểm tra lại tên chính xác trước khi phân tích.`,
+        clarification: `Không tìm thấy ${labelVi} '${cleaned}' trong danh mục dữ liệu. Vui lòng kiểm tra lại tên chính xác trước khi phân tích.`,
       };
     }
     return { matched: resolved };
   }
   if (!mcpCaller) {
     return {
-      clarification: `Không thể xác minh ${dimension === "category" ? "ngành hàng" : "sản phẩm"} '${cleaned}' vì thiếu kết nối danh mục dữ liệu. Vui lòng làm rõ hoặc kết nối CSDL trước khi phân tích.`,
+      clarification: `Không thể xác minh ${labelVi} '${cleaned}' vì thiếu kết nối danh mục dữ liệu. Vui lòng làm rõ hoặc kết nối CSDL trước khi phân tích.`,
     };
   }
-  const table = dimension === "category" ? "public.categories" : "public.products";
-  const col = dimension === "category" ? "name_vi" : "name";
+  const table =
+    dimension === "province"
+      ? "public.regions"
+      : dimension === "category"
+        ? "public.categories"
+        : "public.products";
+  const col =
+    dimension === "province"
+      ? "province"
+      : dimension === "category"
+        ? "name_vi"
+        : "name";
   const escaped = escapeSqlLiteral(cleaned);
   const exactSql = `SELECT ${col} AS val FROM ${table} WHERE LOWER(TRIM(${col})) = LOWER(TRIM('${escaped}')) LIMIT 5`;
   const exactRows = extractMcpRows(await mcpCaller.call("run_query", { sql: exactSql, maxRows: 5 }));
   if (exactRows.length === 1 && typeof exactRows[0]?.["val"] === "string") {
     return { matched: exactRows[0]["val"] as string };
+  }
+  if (dimension === "province") {
+    const dotInsensitiveSql = `SELECT ${col} AS val FROM ${table} WHERE REPLACE(LOWER(TRIM(${col})), '.', '') = REPLACE(LOWER(TRIM('${escaped}')), '.', '') LIMIT 5`;
+    const dotRows = extractMcpRows(await mcpCaller.call("run_query", { sql: dotInsensitiveSql, maxRows: 5 }));
+    if (dotRows.length === 1 && typeof dotRows[0]?.["val"] === "string") {
+      return { matched: dotRows[0]["val"] as string };
+    }
   }
   const fuzzySql = `SELECT DISTINCT ${col} AS val FROM ${table} WHERE ${col} ILIKE '%${escaped}%' LIMIT 5`;
   const fuzzyRows = extractMcpRows(await mcpCaller.call("run_query", { sql: fuzzySql, maxRows: 5 }));
@@ -4714,11 +5205,11 @@ async function lookupCatalogFilterValue(
   if (fuzzyRows.length > 1) {
     const options = fuzzyRows.map((r) => String(r["val"])).join(", ");
     return {
-      clarification: `Tên ${dimension === "category" ? "ngành hàng" : "sản phẩm"} '${cleaned}' khớp nhiều giá trị (${options}). Vui lòng chọn chính xác một giá trị.`,
+      clarification: `Tên ${labelVi} '${cleaned}' khớp nhiều giá trị (${options}). Vui lòng chọn chính xác một giá trị.`,
     };
   }
   return {
-    clarification: `Không tìm thấy ${dimension === "category" ? "ngành hàng" : "sản phẩm"} '${cleaned}' trong cơ sở dữ liệu. Vui lòng làm rõ lại phạm vi lọc.`,
+    clarification: `Không tìm thấy ${labelVi} '${cleaned}' trong cơ sở dữ liệu. Vui lòng làm rõ lại phạm vi lọc.`,
   };
 }
 
@@ -4774,6 +5265,44 @@ export async function resolveScopedFilters(
       }
     }
     merged.channel = questionChannel;
+  }
+
+  const questionProvinceRaw = mentions.unresolved.find((u) => u.dimension === "province")?.rawValue;
+  const modelProvinceRaw = intent.scopedFilters?.province;
+  if (questionProvinceRaw) {
+    if (mcpCaller || customResolver) {
+      const qLookup = await lookupCatalogFilterValue("province", questionProvinceRaw, mcpCaller, customResolver);
+      if ("clarification" in qLookup) {
+        return { ok: false, clarificationMessage: qLookup.clarification };
+      }
+      if (modelProvinceRaw && modelProvinceRaw.trim()) {
+        const mNorm = modelProvinceRaw.trim().toLowerCase();
+        const qNorm = questionProvinceRaw.trim().toLowerCase();
+        const matchedNorm = qLookup.matched.trim().toLowerCase();
+        if (mNorm !== qNorm && mNorm !== matchedNorm) {
+          const mLookup = await lookupCatalogFilterValue("province", modelProvinceRaw, mcpCaller, customResolver);
+          if ("clarification" in mLookup || mLookup.matched.trim().toLowerCase() !== matchedNorm) {
+            return {
+              ok: false,
+              clarificationMessage: `Phạm vi tỉnh/thành phố trong câu hỏi ('${qLookup.matched}') mâu thuẫn với bộ lọc mô hình đề xuất ('${modelProvinceRaw}'). Vui lòng làm rõ chính xác tỉnh/thành phố cần phân tích.`,
+            };
+          }
+        }
+      }
+      merged.province = qLookup.matched;
+    } else {
+      if (
+        modelProvinceRaw &&
+        modelProvinceRaw.trim() &&
+        modelProvinceRaw.trim().toLowerCase() !== questionProvinceRaw.trim().toLowerCase()
+      ) {
+        return {
+          ok: false,
+          clarificationMessage: `Phạm vi tỉnh/thành phố trong câu hỏi ('${questionProvinceRaw}') mâu thuẫn với bộ lọc mô hình đề xuất ('${modelProvinceRaw}'). Vui lòng làm rõ chính xác tỉnh/thành phố cần phân tích.`,
+        };
+      }
+      merged.province = questionProvinceRaw;
+    }
   }
 
   for (const dim of ["category", "product"] as const) {
@@ -5192,14 +5721,12 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
     } else if (checkpointer && threadId) {
       try {
         let tuple = await checkpointer.getTuple({ configurable: { thread_id: threadId } });
-        let interruptWrites = tuple?.pendingWrites?.filter(
-          (w: unknown[]) => Array.isArray(w) && w[1] === "__interrupt__",
-        );
+        const isRcaPlanWrite = (w: unknown[]): boolean =>
+          Array.isArray(w) && (w[1] === "rca_step_progress" || w[1] === "__interrupt__");
+        let interruptWrites = tuple?.pendingWrites?.filter(isRcaPlanWrite);
         if ((!interruptWrites || interruptWrites.length === 0) && tuple?.parentConfig) {
           const parentTuple = await checkpointer.getTuple(tuple.parentConfig);
-          const parentInterruptWrites = parentTuple?.pendingWrites?.filter(
-            (w: unknown[]) => Array.isArray(w) && w[1] === "__interrupt__",
-          );
+          const parentInterruptWrites = parentTuple?.pendingWrites?.filter(isRcaPlanWrite);
           if (parentInterruptWrites && parentInterruptWrites.length > 0) {
             tuple = parentTuple;
             interruptWrites = parentInterruptWrites;
@@ -5221,7 +5748,10 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
               }
               const completedCount = parsed.data.steps.filter((s) => s.status !== "todo").length;
               const score = completedCount * 1000 + parsed.data.totalQueriesCount;
-              if (score > maxScore) {
+              if (
+                score > maxScore ||
+                (score === maxScore && (write as unknown[])[1] === "rca_step_progress")
+              ) {
                 maxScore = score;
                 bestWrite = write as unknown[];
               }
@@ -5667,7 +6197,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                 currentTuple.config,
                 [
                   [
-                    "__interrupt__",
+                    "rca_step_progress",
                     {
                       id: `step_${step.stepId}`,
                       value: {

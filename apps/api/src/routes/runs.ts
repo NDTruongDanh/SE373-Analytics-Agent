@@ -26,8 +26,10 @@ import {
   buildRunGraph,
   configurableForRun,
   emitInterruptWaiting,
+  hasRcaCrashProgress,
   isRecord,
   LANGSMITH_FLUSH_TIMEOUT_MS,
+  readBaseCheckpointId,
   readCheckpointId,
   resolveYoloInterrupts,
   streamCompletion,
@@ -126,11 +128,18 @@ export function createRunsRouter(ctx: AppContext): Router {
       }
       const activeCheckpointId = await readCheckpointId(ctx.options.checkpointer, stored.threadId);
       if (activeCheckpointId !== checkpointId) {
-        res.status(409).json({
-          code: "CONFLICT",
-          message: "stale checkpointId: checkpoint does not match active interrupt",
-        });
-        return;
+        const baseCheckpointId = await readBaseCheckpointId(ctx.options.checkpointer, stored.threadId);
+        const crashRecoveryAllowed =
+          baseCheckpointId !== undefined &&
+          checkpointId === baseCheckpointId &&
+          (await hasRcaCrashProgress(ctx.options.checkpointer, stored.threadId));
+        if (!crashRecoveryAllowed) {
+          res.status(409).json({
+            code: "CONFLICT",
+            message: "stale checkpointId: checkpoint does not match active interrupt",
+          });
+          return;
+        }
       }
       const rcaInterrupt = activeInterrupts.map((entry) => entry.value).find(
         (value) => isRecord(value) && value["action"] === "review_analysis_plan",

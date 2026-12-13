@@ -808,4 +808,54 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     expect(tightOut.budgetExceeded).toBeUndefined();
     expect(tightOut.answerText).toContain("Tìm thấy 3 dòng kết quả:");
   });
+
+  it("grounds cell claims referencing hex product IDs without false ungrounded_cell_number failures", async () => {
+    const state = baseState({
+      question: "Với mỗi sản phẩm, đếm số cặp dòng đơn hàng khác nhau",
+      columns: ["product_id", "pair_count"],
+      resultPreview: [
+        { product_id: "aca2eb7d00ea1a7b8ebd4e68314663af", pair_count: "13936560" },
+      ],
+      rowCount: 1,
+    });
+    const emitted: SpanEvent[] = [];
+    const out = await createAnswerSynthesizer({
+      model: {
+        invoke: async () => ({ content: "" }),
+        stream: async function* () {
+          yield {
+            content: JSON.stringify({
+              claims: [
+                {
+                  claim: "Sản phẩm aca2eb7d00ea1a7b8ebd4e68314663af có 13.936.560 cặp dòng đơn hàng.",
+                  derivation: "cell",
+                  evidence: [
+                    {
+                      column: "pair_count",
+                      rowKey: "aca2eb7d00ea1a7b8ebd4e68314663af",
+                      value: 13936560,
+                    },
+                  ],
+                },
+              ],
+            }),
+          };
+        },
+      },
+    })(state, {
+      emit: (event) => {
+        emitted.push(event);
+        return "s-hex";
+      },
+      config: {},
+    } as unknown as RootRuntime);
+
+    expect(out.answerText).toBe(
+      "Sản phẩm aca2eb7d00ea1a7b8ebd4e68314663af có 13.936.560 cặp dòng đơn hàng.",
+    );
+    expect(emitted.at(-1)?.payload).toMatchObject({
+      mode: "model_verified",
+    });
+    expect(emitted.at(-1)?.payload).not.toHaveProperty("failedClaimCount");
+  });
 });

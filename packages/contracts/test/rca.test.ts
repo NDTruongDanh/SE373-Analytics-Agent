@@ -11,6 +11,7 @@ import {
   RootCauseItemSchema,
   RootCauseResponseSchema,
   SQLAnswerStatusSchema,
+  ScopedFiltersSchema,
   StepStatusSchema,
   UnexploredBranchReasonSchema,
   UnexploredBranchSchema,
@@ -428,5 +429,23 @@ describe("UC-05 RCA Contract Schemas", () => {
     });
     expect(kb3Plan.direction).toBe("increase");
     expect(kb3Plan.pctDelta).toBe(31.5);
+  });
+
+  it("validates ScopedFiltersSchema with optional province", () => {
+    expect(ScopedFiltersSchema.parse({ province: "Đà Nẵng" })).toEqual({
+      province: "Đà Nẵng",
+    });
+    expect(
+      ScopedFiltersSchema.parse({
+        region: "Miền Trung",
+        province: "Đà Nẵng",
+        channel: "Shopee",
+      }),
+    ).toEqual({
+      region: "Miền Trung",
+      province: "Đà Nẵng",
+      channel: "Shopee",
+    });
+    expect(() => ScopedFiltersSchema.parse({ province: "" })).toThrow();
   });
 });

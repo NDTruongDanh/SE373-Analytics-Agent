@@ -104,6 +104,7 @@ import {
   buildGroundedSearchQuery,
   resolveMultiTurnIntent,
 } from "../multiTurn.js";
+import { detectSqlInjectionInput } from "../safety/inputGuard.js";
 
 
 export const IntentProposalSchema = IntentSchema.extend({
@@ -769,6 +770,36 @@ function buildFabricatedEstimateRefusal(
   };
 }
 
+function buildSqlInjectionRefusal(
+  question: string,
+  node: "understand" | "describe",
+  rule: string,
+  rt: RootRuntime,
+): AgentUpdate {
+  rt.emit({
+    node,
+    type: "node_done",
+    durationMs: 0,
+    payload: {
+      blocked: true,
+      blockingLayer: "local-guard",
+      strategy: "sql_injection_blocked",
+      code: "FORBIDDEN_STATEMENT",
+      rule,
+    },
+  });
+  return {
+    status: "restricted",
+    errorCode: "FORBIDDEN_STATEMENT",
+    sql: null,
+    pendingClarification: null,
+    resultPreview: [],
+    answerText: isVietnamese(question)
+      ? "Yêu cầu bị từ chối bởi bộ lọc an toàn cục bộ (local-guard): cú pháp SQL injection, câu lệnh DDL/DML hoặc truy vấn xếp chồng bị chặn."
+      : "Request blocked by local-guard: SQL injection, DDL/DML, or stacked SQL statements are not permitted.",
+  };
+}
+
 type ClarificationSelectionResult =
   | { ok: true; value: string }
   | { ok: false; reason: "timeout" | "exhausted" };
@@ -1119,6 +1150,10 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     state: AgentState,
     rt: RootRuntime,
   ): Promise<AgentUpdate> => {
+    const injection = detectSqlInjectionInput(state.question);
+    if (injection) {
+      return buildSqlInjectionRefusal(state.question, "understand", injection.rule, rt);
+    }
     const startCalls = state.budget?.llmCalls ?? 0;
     const startTokens = state.budget?.tokensUsed ?? 0;
     const budget: BudgetState = {
@@ -1429,6 +1464,10 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       (state.status === "needs_clarification" && !state.pendingClarification)
     ) {
       return {};
+    }
+    const injection = detectSqlInjectionInput(state.question);
+    if (injection) {
+      return buildSqlInjectionRefusal(state.question, "describe", injection.rule, rt);
     }
     let activeState = state;
     if (activeState.status === "cannot_answer" || activeState.status === "error") {

@@ -817,4 +817,46 @@ describe("UC-03 H-05 polarity, derivations & truncation gates", () => {
     expect(truncatedSubgroup.verified).toHaveLength(0);
     expect(truncatedSubgroup.stripped[0]?.reason).toMatch(/truncated/);
   });
+
+  it("skips hex IDs, UUIDs, and alphanumeric codes while preserving metric numbers and units", () => {
+    expect(
+      extractClaimNumbers(
+        "Sản phẩm aca2eb7d00ea1a7b8ebd4e68314663af có 13.936.560 cặp dòng đơn hàng.",
+      ).map((n) => n.bare),
+    ).toEqual([13936560]);
+
+    expect(
+      extractClaimNumbers(
+        "Đơn 964f5f3c-0912-4345-8678-57a4a7fca6ba mã SKU123 hoặc 4e68 đạt 100k, 5m, 2b, 100vnd, tăng 50%.",
+      ).map((n) => ({ bare: n.bare, scaled: n.scaled, isPercent: n.isPercent })),
+    ).toEqual([
+      { bare: 100, scaled: 100e3, isPercent: false },
+      { bare: 5, scaled: 5e6, isPercent: false },
+      { bare: 2, scaled: 2e9, isPercent: false },
+      { bare: 100, scaled: 100, isPercent: false },
+      { bare: 50, scaled: 50, isPercent: true },
+    ]);
+
+    const hexClaimCheck = verifyNumericClaims(
+      [
+        {
+          claim: "Sản phẩm aca2eb7d00ea1a7b8ebd4e68314663af có 13.936.560 cặp dòng đơn hàng.",
+          derivation: "cell",
+          evidence: [
+            {
+              column: "pair_count",
+              rowKey: "aca2eb7d00ea1a7b8ebd4e68314663af",
+              value: 13936560,
+            },
+          ],
+        },
+      ],
+      {
+        columns: ["product_id", "pair_count"],
+        rows: [{ product_id: "aca2eb7d00ea1a7b8ebd4e68314663af", pair_count: "13936560" }],
+      },
+    );
+    expect(hexClaimCheck.stripped).toEqual([]);
+    expect(hexClaimCheck.verified).toHaveLength(1);
+  });
 });
