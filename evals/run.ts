@@ -56,6 +56,7 @@ import type { SchemaCatalog } from "@shared/contracts";
 import { LARGE_TABLES } from "../packages/mcp-server/src/catalog.js";
 import { EVAL_CLIENTS_ENV } from "../packages/mcp-server/src/config.js";
 import { gradeExecution } from "./exGrader.js";
+import { hasRequiredRegionScope } from "./regionScope.js";
 import { compareRuns, summarizeCases, type EvalResultsFile } from "./regression.js";
 import {
   gatewayStageFor,
@@ -111,6 +112,7 @@ export interface EvalCase {
   tags?: string[];
   clarificationRange?: string;
   requiredSqlPatterns?: string[];
+  requiredRegionFilter?: { table: string; value: string };
 }
 
 export interface HarnessOutcome {
@@ -198,6 +200,13 @@ export function validateCase(raw: unknown): {
       (!Array.isArray(raw["requiredSqlPatterns"]) || !raw["requiredSqlPatterns"].every((pattern) => typeof pattern === "string"))) {
     errors.push("requiredSqlPatterns must be an array of strings");
   }
+  if (raw["requiredRegionFilter"] !== undefined) {
+    const region = raw["requiredRegionFilter"];
+    if (!isRecord(region) || typeof region["table"] !== "string" || !/^[a-z_][a-z0-9_]*$/.test(region["table"]) ||
+        typeof region["value"] !== "string" || region["value"].trim() === "") {
+      errors.push("requiredRegionFilter must contain a valid table and non-empty value");
+    }
+  }
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -213,6 +222,7 @@ export function validateCase(raw: unknown): {
       tags: (raw["tags"] as string[] | undefined) ?? [],
       clarificationRange: (raw["clarificationRange"] as string | undefined) ?? undefined,
       requiredSqlPatterns: (raw["requiredSqlPatterns"] as string[] | undefined) ?? undefined,
+      requiredRegionFilter: (raw["requiredRegionFilter"] as { table: string; value: string } | undefined) ?? undefined,
     },
   };
 }
@@ -666,6 +676,10 @@ export async function runEval(
         pass = false;
         mismatches = [...mismatches, ...failures.map((pattern) => `SQL does not satisfy required pattern: ${pattern}`)];
       }
+    }
+    if (c.requiredRegionFilter && !(await hasRequiredRegionScope(outcome.sql, c.requiredRegionFilter.table, c.requiredRegionFilter.value))) {
+      pass = false;
+      mismatches = [...mismatches, "SQL does not contain the required conjunctive region filter on an allowed table"];
     }
     const isRateLimited =
       outcome.status === "rate_limited" ||

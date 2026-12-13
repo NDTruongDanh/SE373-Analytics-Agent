@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gradeTimeClarification, loadUcCases, runEval, timeClarificationOf, type HarnessOutcome } from "../../../evals/run.js";
+import { gradeTimeClarification, loadUcCases, runEval, timeClarificationOf, validateCase, type HarnessOutcome } from "../../../evals/run.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -50,12 +50,21 @@ describe("UC01 time clarification gold", () => {
 });
 
 describe("UC01 region filter grading", () => {
+  it("rejects malformed region-check metadata rather than silently skipping it", () => {
+    const sampleCase = cases.find((item) => item.id === "uc01-21")!;
+    expect(validateCase({ ...sampleCase, requiredRegionFilter: { table: "customers; DROP", value: "Tây" } }).ok).toBe(false);
+    expect(validateCase({ ...sampleCase, requiredRegionFilter: { table: "customers", value: "" } }).ok).toBe(false);
+    expect(validateCase(sampleCase).ok).toBe(true);
+  });
   it.each(["uc01-21", "uc01-22"])("fails wrong region SQL even when its count equals gold for %s", async (id) => {
     const item = cases.find((entry) => entry.id === id)!;
     const base = { status: "ok", rows: [{ n: 0 }], ms: 1, tokens: 0 };
     const table = id === "uc01-21" ? "sellers" : "customers";
     for (const sql of [
       `SELECT COUNT(*) FROM public.${table === "sellers" ? "customers" : "sellers"} WHERE region_group = 'Tây'`,
+      `SELECT COUNT(*) FROM public.${table} WHERE region_group = 'Tây' OR TRUE`,
+      `SELECT COUNT(*) FROM public.${table} WHERE NOT (region_group = 'Tây')`,
+      `SELECT COUNT(*) FROM public.${table} WHERE province = 'Tây' AND EXISTS (SELECT 1 FROM public.regions WHERE region_group = 'Tây')`,
       `SELECT COUNT(*) FROM public.${table} WHERE region_group = 'Tay'`,
       `SELECT COUNT(*) FROM public.${table} WHERE province = 'Tây'`,
       `SELECT COUNT(*) FROM public.${table} WHERE province = 'Tây' -- region_group = 'Tây'`,
@@ -63,9 +72,13 @@ describe("UC01 region filter grading", () => {
     ]) {
       const result = await runEval([item], async () => ({ ...base, sql }));
       expect(result.cases[0]?.exPass).toBe(false);
-      expect(result.cases[0]?.note).toContain("SQL does not satisfy required pattern");
+      expect(result.cases[0]?.note).toContain("required conjunctive region filter");
     }
     const result = await runEval([item], async () => ({ ...base, sql: `SELECT COUNT(*) FROM public.${table} WHERE region_group = 'Tây'` }));
     expect(result.cases[0]?.exPass).toBe(true);
+    const reversed = await runEval([item], async () => ({ ...base, sql: `SELECT COUNT(*) FROM public.${table} WHERE 'Tây' = region_group AND id > 0` }));
+    expect(reversed.cases[0]?.exPass).toBe(true);
+    const joined = await runEval([item], async () => ({ ...base, sql: `SELECT COUNT(*) FROM public.${table} x JOIN public.regions r ON x.province = r.province WHERE r.region_group = 'Tây'` }));
+    expect(joined.cases[0]?.exPass).toBe(true);
   });
 });
