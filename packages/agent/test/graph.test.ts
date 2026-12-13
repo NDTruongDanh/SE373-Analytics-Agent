@@ -511,6 +511,7 @@ describe("root graph seam", () => {
 
   it("resumes a line-item count with the selected range and the orders join", async () => {
     const runs: ExecutorRunInput[] = [];
+    let optionCalls = 0;
     const graph = buildRootGraph({
       retrieve: async () => ({}),
       textToSql: {
@@ -520,7 +521,7 @@ describe("root graph seam", () => {
           schemaEntities: ["order_items"], queryMode: "standard_query" as const,
         }) }) },
         executor: {
-          timeRangeOptions: async () => ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"],
+          timeRangeOptions: async () => { optionCalls += 1; return ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"]; },
           run: async (input) => {
             runs.push(input);
             if (!input.timeRange) return { status: "needs_clarification" as const, reason: "time required", table: "order_items", sql: null, attempts: 1 };
@@ -534,6 +535,7 @@ describe("root graph seam", () => {
     expect(pendingFromInterrupt(paused)?.field).toBe("timeRange");
     const out = await graph.invoke(resumeDecision("2026-07-01/2026-10-01"), config);
     expect(out.status).toBe("ok");
+    expect(optionCalls).toBe(1);
     const resumed = runs.find((run) => run.timeRange === "2026-07-01/2026-10-01");
     expect(resumed?.candidateTables).toEqual(expect.arrayContaining(["orders", "order_items"]));
     expect(resumed?.governedQuery?.metrics).toContain("order_item_count");

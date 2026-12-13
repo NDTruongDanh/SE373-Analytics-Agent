@@ -5,6 +5,7 @@ import {
 } from "@shared/contracts";
 import { z } from "zod";
 import type { Callbacks } from "@langchain/core/callbacks/manager";
+import { task } from "@langchain/langgraph";
 import {
   createChatModel,
   createSemanticCacheContext,
@@ -2030,7 +2031,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           pendingClarification: null,
         };
       }
-      const options = await executor.timeRangeOptions?.({ principal: identity, budget });
+      const options = executor.timeRangeOptions
+        ? await task("time_range_options", async () => executor.timeRangeOptions!({ principal: identity, budget }))()
+        : undefined;
       if (!options || options.length < 2 || options.length > 4) {
         return {
           ...clarificationUpdate,
