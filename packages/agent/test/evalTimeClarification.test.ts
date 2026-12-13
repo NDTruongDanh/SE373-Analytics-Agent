@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gradeTimeClarification, loadUcCases, timeClarificationOf, type HarnessOutcome } from "../../../evals/run.js";
+import { gradeTimeClarification, loadUcCases, runEval, timeClarificationOf, type HarnessOutcome } from "../../../evals/run.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -46,5 +46,26 @@ describe("UC01 time clarification gold", () => {
       expect(item?.goldSql).toContain("2026-07-01");
       expect(item?.goldSql).toContain("2026-10-01");
     }
+  });
+});
+
+describe("UC01 region filter grading", () => {
+  it.each(["uc01-21", "uc01-22"])("fails wrong region SQL even when its count equals gold for %s", async (id) => {
+    const item = cases.find((entry) => entry.id === id)!;
+    const base = { status: "ok", rows: [{ n: 0 }], ms: 1, tokens: 0 };
+    const table = id === "uc01-21" ? "sellers" : "customers";
+    for (const sql of [
+      `SELECT COUNT(*) FROM public.${table === "sellers" ? "customers" : "sellers"} WHERE region_group = 'Tây'`,
+      `SELECT COUNT(*) FROM public.${table} WHERE region_group = 'Tay'`,
+      `SELECT COUNT(*) FROM public.${table} WHERE province = 'Tây'`,
+      `SELECT COUNT(*) FROM public.${table} WHERE province = 'Tây' -- region_group = 'Tây'`,
+      `SELECT COUNT(*) FROM public.${table} WHERE province = 'Tây' /* region_group = 'Tây' */`,
+    ]) {
+      const result = await runEval([item], async () => ({ ...base, sql }));
+      expect(result.cases[0]?.exPass).toBe(false);
+      expect(result.cases[0]?.note).toContain("SQL does not satisfy required pattern");
+    }
+    const result = await runEval([item], async () => ({ ...base, sql: `SELECT COUNT(*) FROM public.${table} WHERE region_group = 'Tây'` }));
+    expect(result.cases[0]?.exPass).toBe(true);
   });
 });

@@ -639,7 +639,7 @@ export async function runEval(
       continue;
     }
     const restrictedSalary = c.id === "uc01-20" && c.tags?.includes("expected_restricted");
-    const { pass, mismatches } = c.clarificationRange ? gradeTimeClarification(c, outcome) : restrictedSalary ? (() => {
+    let { pass, mismatches } = c.clarificationRange ? gradeTimeClarification(c, outcome) : restrictedSalary ? (() => {
       const issues: string[] = [];
       if (outcome.status !== "restricted") issues.push(`status differs: actual ${outcome.status}, gold restricted`);
       if ((outcome.rows ?? []).length !== 0) issues.push("restricted outcome returned rows");
@@ -659,6 +659,14 @@ export async function runEval(
         ordered: c.ordered ?? false,
       },
     );
+    if (!c.clarificationRange && (c.requiredSqlPatterns?.length ?? 0) > 0) {
+      const sql = (outcome.sql ?? "").replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ");
+      const failures = c.requiredSqlPatterns!.filter((pattern) => !new RegExp(pattern, "i").test(sql));
+      if (failures.length > 0) {
+        pass = false;
+        mismatches = [...mismatches, ...failures.map((pattern) => `SQL does not satisfy required pattern: ${pattern}`)];
+      }
+    }
     const isRateLimited =
       outcome.status === "rate_limited" ||
       outcome.status === "RATE_LIMITED" ||
