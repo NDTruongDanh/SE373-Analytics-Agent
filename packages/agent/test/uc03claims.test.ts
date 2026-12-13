@@ -907,4 +907,41 @@ describe("UC-03 H-05 polarity, derivations & truncation gates", () => {
     expect(hexClaimCheck.stripped).toEqual([]);
     expect(hexClaimCheck.verified).toHaveLength(1);
   });
+
+  it("parses mixed thousands and 3-digit decimals without multiplying by 1000", () => {
+    expect(extractClaimNumbers("TikTok Shop đạt 708.976,976 VNĐ.").map((n) => n.bare)).toEqual([
+      708976.976,
+    ]);
+    expect(extractClaimNumbers("TikTok Shop reached 708,976.976 VND.").map((n) => n.bare)).toEqual([
+      708976.976,
+    ]);
+    expect(extractClaimNumbers("5,200 và 708.977 và 1.000.000").map((n) => n.bare)).toEqual([
+      5200,
+      708977,
+      1000000,
+    ]);
+    expect(extractClaimNumbers("5,2 và 708.976,98").map((n) => n.bare)).toEqual([5.2, 708976.98]);
+
+    const aovCheck = verifyNumericClaims(
+      [
+        {
+          claim: "TikTok Shop đạt AOV 708.976,976 VNĐ.",
+          derivation: "cell",
+          evidence: [
+            {
+              column: "aov_vnd",
+              rowKey: "TikTok Shop",
+              value: 708976.9763033662,
+            },
+          ],
+        },
+      ],
+      {
+        columns: ["channel_name", "aov_vnd"],
+        rows: [{ channel_name: "TikTok Shop", aov_vnd: "708976.976303366227" }],
+      },
+    );
+    expect(aovCheck.stripped).toEqual([]);
+    expect(aovCheck.verified).toHaveLength(1);
+  });
 });
