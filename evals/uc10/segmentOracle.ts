@@ -12,6 +12,3 @@ export function matchesTopSegment(
   return parts.every(Boolean) && segment === parts.join(" AND ");
 }
 
-export function meetsMinimumWowDrop(wowPercent: number | null | undefined, minimum: number): boolean {
-  return wowPercent != null && wowPercent <= -minimum;
-}
