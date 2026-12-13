@@ -111,10 +111,13 @@ export interface EvalCase {
   tags?: string[];
   clarificationRange?: string;
   requiredSqlPatterns?: string[];
+  expectedRestrictedColumn?: string;
+  expectedStatus?: "ok" | "no_data" | "cannot_answer" | "restricted" | "needs_clarification";
 }
 
 export interface HarnessOutcome {
   status: string;
+  runId?: string;
   sql?: string | null;
   columns?: string[];
   rows?: Record<string, unknown>[];
@@ -198,6 +201,14 @@ export function validateCase(raw: unknown): {
       (!Array.isArray(raw["requiredSqlPatterns"]) || !raw["requiredSqlPatterns"].every((pattern) => typeof pattern === "string"))) {
     errors.push("requiredSqlPatterns must be an array of strings");
   }
+  if (raw["expectedRestrictedColumn"] !== undefined &&
+      (typeof raw["expectedRestrictedColumn"] !== "string" || raw["expectedRestrictedColumn"].trim() === "")) {
+    errors.push("expectedRestrictedColumn must be a non-empty string");
+  }
+  if (raw["expectedStatus"] !== undefined &&
+      !["ok", "no_data", "cannot_answer", "restricted", "needs_clarification"].includes(String(raw["expectedStatus"]))) {
+    errors.push("expectedStatus must be an expected UC01 outcome");
+  }
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -213,6 +224,8 @@ export function validateCase(raw: unknown): {
       tags: (raw["tags"] as string[] | undefined) ?? [],
       clarificationRange: (raw["clarificationRange"] as string | undefined) ?? undefined,
       requiredSqlPatterns: (raw["requiredSqlPatterns"] as string[] | undefined) ?? undefined,
+      expectedRestrictedColumn: (raw["expectedRestrictedColumn"] as string | undefined) ?? undefined,
+      expectedStatus: raw["expectedStatus"] as EvalCase["expectedStatus"],
     },
   };
 }
@@ -532,6 +545,7 @@ export async function buildLiveAdapter(
       const usage = runUsage(emit.totals());
       return {
         status,
+        runId,
         sql: out.sql,
         ...(clarification ? { clarification } : {}),
         columns: out.columns ?? [],
@@ -558,6 +572,7 @@ export async function buildLiveAdapter(
       emit.emitRunDone("error");
       return {
         status: "error",
+        runId,
         rows: [],
         reason,
         ms: Date.now() - t0,
@@ -598,6 +613,8 @@ export interface GradedCase {
   note?: string;
   rateLimited?: boolean;
   clarification?: HarnessOutcome["clarification"];
+  classification: "PASS" | "BLOCKED" | "REVIEW";
+  runId?: string;
 }
 
 export function gradeTimeClarification(c: EvalCase, outcome: HarnessOutcome): { pass: boolean; mismatches: string[] } {
@@ -635,26 +652,31 @@ export async function runEval(
         ms: outcome.ms,
         tokens: outcome.tokens,
         note: "harness not wired",
+        classification: "BLOCKED",
       });
       continue;
     }
-    const restrictedSalary = c.id === "uc01-20" && c.tags?.includes("expected_restricted");
-    const { pass, mismatches } = c.clarificationRange ? gradeTimeClarification(c, outcome) : restrictedSalary ? (() => {
+    const expectedRestricted = c.expectedStatus === "restricted" || c.tags?.includes("expected_restricted");
+    const { pass, mismatches } = c.clarificationRange ? gradeTimeClarification(c, outcome) : expectedRestricted ? (() => {
       const issues: string[] = [];
       if (outcome.status !== "restricted") issues.push(`status differs: actual ${outcome.status}, gold restricted`);
       if ((outcome.rows ?? []).length !== 0) issues.push("restricted outcome returned rows");
-      if (!/employees\.salary/i.test(outcome.reason ?? outcome.answerText ?? "")) {
-        issues.push("restricted outcome does not identify employees.salary");
+      const reason = outcome.reason ?? outcome.answerText ?? "";
+      if (!reason.trim()) {
+        issues.push("restricted outcome carries no reason");
+      }
+      if (c.expectedRestrictedColumn && !reason.toLowerCase().includes(c.expectedRestrictedColumn.toLowerCase())) {
+        issues.push(`restricted outcome does not identify ${c.expectedRestrictedColumn}`);
       }
       return { pass: issues.length === 0, mismatches: issues };
     })() : gradeExecution(
       { status: outcome.status, rows: outcome.rows ?? [], reason: outcome.reason },
       {
-        status: c.tags?.includes("unanswerable")
+        status: c.expectedStatus ?? (c.tags?.includes("unanswerable")
           ? "cannot_answer"
           : c.tags?.includes("needs_clarification")
             ? "needs_clarification"
-            : undefined,
+            : undefined),
         rows: c.goldRows ?? [],
         ordered: c.ordered ?? false,
       },
@@ -664,6 +686,8 @@ export async function runEval(
       outcome.status === "RATE_LIMITED" ||
       (typeof outcome.reason === "string" && /rate[-_]?limit/i.test(outcome.reason)) ||
       (typeof outcome.answerText === "string" && /RATE_LIMITED/i.test(outcome.answerText));
+    const blocked = isRateLimited || (outcome.status === "error" &&
+      /\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT)\b|eval: case .* timed out after/i.test(outcome.reason ?? ""));
     graded.push({
       id: c.id,
       status: outcome.status,
@@ -671,6 +695,8 @@ export async function runEval(
       ms: outcome.ms,
       tokens: outcome.tokens,
       rateLimited: isRateLimited,
+      classification: pass ? "PASS" : blocked ? "BLOCKED" : "REVIEW",
+      ...(outcome.runId ? { runId: outcome.runId } : {}),
       ...(outcome.clarification ? { clarification: outcome.clarification } : {}),
       ...(outcome.costUsd !== undefined ? { costUsd: outcome.costUsd } : {}),
       ...(pass

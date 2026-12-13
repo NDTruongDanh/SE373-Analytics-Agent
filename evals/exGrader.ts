@@ -3,8 +3,8 @@
 // strings coerce to numbers first (D-19, results pass through untouched
 // elsewhere); numbers compare within half a percent relative tolerance;
 // NULL equals only NULL; ISO timestamps normalize through Date parsing;
-// column names are ignored (values compare positionally after canonical
-// key sort); multiset compare unless ordered is true; cannot_answer
+// column names are ignored and values compare in result-column order;
+// multiset compare unless ordered is true; cannot_answer
 // outcomes grade on status plus reason, never rows.
 
 export type GradeRow = Record<string, unknown>;
@@ -33,6 +33,7 @@ const ISO_LIKE = /^\d{4}-\d{2}-\d{2}/;
 
 function coerceScalar(value: unknown): unknown {
   if (value === null || value === undefined) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? value : value.toISOString();
   if (typeof value === "number" || typeof value === "boolean") return value;
   if (typeof value === "string") {
     const trimmed = value.trim();
@@ -70,11 +71,9 @@ function valuesEqual(actual: unknown, expected: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** Canonical positional form: keys sorted, values coerced, names dropped. */
+/** Preserve the SQL result-column order while ignoring the aliases. */
 export function canonicalRow(row: GradeRow): unknown[] {
-  return Object.keys(row)
-    .sort()
-    .map((key) => coerceScalar(row[key]));
+  return Object.values(row).map(coerceScalar);
 }
 
 function compareRowLists(
@@ -130,6 +129,10 @@ function gradeCannotAnswer(
     mismatches.push("cannot_answer outcome carries no reason");
     return { pass: false, mismatches };
   }
+  if ((actual.rows ?? []).length > 0) {
+    mismatches.push("cannot_answer outcome must not contain result rows");
+    return { pass: false, mismatches };
+  }
   return { pass: true, mismatches };
 }
 
@@ -147,6 +150,17 @@ export function gradeExecution(
       mismatches.push(`status differs: actual ${actual.status}, gold needs_clarification`);
     }
     return { pass: mismatches.length === 0, mismatches };
+  }
+  if (expected.status === "no_data") {
+    if (actual.status !== "no_data") mismatches.push(`status differs: actual ${actual.status}, gold no_data`);
+    if ((actual.rows ?? []).length !== 0 || (expected.rows ?? []).length !== 0) {
+      mismatches.push("no_data requires empty actual and gold result sets");
+    }
+    return { pass: mismatches.length === 0, mismatches };
+  }
+  if (actual.status !== "ok") {
+    mismatches.push(`unexpected status for data result: ${actual.status}`);
+    return { pass: false, mismatches };
   }
   compareRowLists(
     actual.rows ?? [],

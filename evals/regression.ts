@@ -15,6 +15,8 @@ export interface EvalCaseResult {
   costUsd?: number;
   note?: string;
   rateLimited?: boolean;
+  classification?: "PASS" | "BLOCKED" | "REVIEW" | "FAIL_LOGIC";
+  runId?: string;
 }
 
 export interface EvalResultsFile {
@@ -31,6 +33,10 @@ export interface EvalResultsFile {
     avgCostUsd?: number;
     rateLimitedCount: number;
     rateLimitedRate: number;
+    blockedCount?: number;
+    reviewCount?: number;
+    scoredCount?: number;
+    scoredExRate?: number;
   };
 }
 
@@ -73,6 +79,8 @@ export function summarizeCases(
     .map((c) => c.costUsd)
     .filter((cost): cost is number => typeof cost === "number");
   const { rateLimitedCount, rateLimitedRate } = computeRateLimitMetrics(cases);
+  const classified = cases.some((c) => c.classification !== undefined);
+  const scored = cases.filter((c) => c.classification !== "BLOCKED");
   return {
     total: cases.length,
     passed,
@@ -82,6 +90,12 @@ export function summarizeCases(
     ...(costs.length > 0 ? { avgCostUsd: mean(costs) } : {}),
     rateLimitedCount,
     rateLimitedRate,
+    ...(classified ? {
+      blockedCount: cases.filter((c) => c.classification === "BLOCKED").length,
+      reviewCount: cases.filter((c) => c.classification === "REVIEW").length,
+      scoredCount: scored.length,
+      scoredExRate: scored.length === 0 ? 0 : scored.filter((c) => c.exPass).length / scored.length,
+    } : {}),
   };
 }
 

@@ -47,13 +47,25 @@ describe("gradeExecution", () => {
     ).toBe(false);
   });
 
-  it("ignores column names after canonical key sort", () => {
+  it("ignores column names while preserving result-column order", () => {
     expect(
       gradeExecution(
         { status: "ok", rows: rows([{ x: 1, y: 2 }]) },
         { rows: rows([{ a: 1, b: 2 }]) },
       ).pass,
     ).toBe(true);
+    expect(
+      gradeExecution(
+        { status: "ok", rows: rows([{ z_month: "Aug", a_value: 50 }]) },
+        { rows: rows([{ month: "Aug", value: 50 }]) },
+      ).pass,
+    ).toBe(true);
+    expect(
+      gradeExecution(
+        { status: "ok", rows: rows([{ a_value: 50, z_month: "Aug" }]) },
+        { rows: rows([{ month: "Aug", value: 50 }]) },
+      ).pass,
+    ).toBe(false);
   });
 
   it("treats NULL as equal only to NULL", () => {
@@ -72,6 +84,12 @@ describe("gradeExecution", () => {
         { rows: rows([{ d: "2026-09-01T00:00:00.000Z" }]) },
       ).pass,
     ).toBe(true);
+    expect(
+      gradeExecution(
+        { status: "ok", rows: rows([{ d: new Date("2026-09-01T00:00:00.000Z") }]) },
+        { rows: rows([{ d: "2026-09-01T00:00:00.000Z" }]) },
+      ).pass,
+    ).toBe(true);
   });
 
   it("flags row-count drift as a mismatch", () => {
@@ -81,6 +99,17 @@ describe("gradeExecution", () => {
     );
     expect(result.pass).toBe(false);
     expect(result.mismatches.join(" ")).toContain("row count");
+  });
+
+  it("does not accept failures or refusals as empty query results", () => {
+    for (const status of ["error", "restricted", "cannot_answer", "needs_clarification", "no_data"]) {
+      expect(gradeExecution({ status, rows: [] }, { rows: [] }).pass).toBe(false);
+    }
+    expect(gradeExecution({ status: "no_data", rows: [] }, { status: "no_data", rows: [] }).pass).toBe(true);
+    expect(gradeExecution({ status: "ok", rows: [] }, { status: "no_data", rows: [] }).pass).toBe(false);
+    expect(gradeExecution({ status: "no_data", rows: [{ n: 0 }] }, { status: "no_data", rows: [] }).pass).toBe(false);
+    expect(gradeExecution({ status: "no_data", rows: [{ n: 0 }] }, { rows: [{ n: 0 }] }).pass).toBe(false);
+    expect(gradeExecution({ status: "no_data", rows: [] }, { rows: [{ n: 0 }] }).pass).toBe(false);
   });
 
   it("grades cannot_answer on status plus reason, never rows", () => {
@@ -95,6 +124,9 @@ describe("gradeExecution", () => {
     ).toBe(false);
     expect(
       gradeExecution({ status: "cannot_answer", reason: "  " }, { status: "cannot_answer" }).pass,
+    ).toBe(false);
+    expect(
+      gradeExecution({ status: "cannot_answer", reason: "unavailable", rows: [{ n: 10 }] }, { status: "cannot_answer" }).pass,
     ).toBe(false);
   });
 });

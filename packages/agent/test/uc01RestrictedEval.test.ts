@@ -23,9 +23,10 @@ describe("UC01-20 restricted gold", () => {
     }
   });
 
-  it("keeps ordinary row grading for other cases even with the tag", async () => {
-    const tagged = { ...otherCase, tags: [...(otherCase.tags ?? []), "expected_restricted"] };
-    expect((await runEval([tagged], async () => outcome({ status: "ok", rows: [{ n: 0 }] }))).cases[0]?.exPass).toBe(true);
-    expect((await runEval([tagged], async () => outcome({}))).cases[0]?.exPass).toBe(false);
+  it("uses each case's declared expectation instead of its ID", async () => {
+    expect((await runEval([otherCase], async () => outcome({ status: "ok", rows: [{ n: 0 }] }))).cases[0]?.exPass).toBe(true);
+    const tagged = { ...otherCase, tags: [...(otherCase.tags ?? []), "expected_restricted"], expectedRestrictedColumn: "employees.salary" };
+    expect((await runEval([tagged], async () => outcome({}))).cases[0]?.exPass).toBe(true);
+    expect((await runEval([tagged], async () => outcome({ status: "ok", rows: [{ n: 0 }] }))).cases[0]?.exPass).toBe(false);
   });
 });

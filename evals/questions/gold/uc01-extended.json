@@ -1,0 +1,201 @@
+{
+  "uc01-31": [
+    {
+      "channel_name": "Cửa hàng",
+      "order_count": 3250
+    },
+    {
+      "channel_name": "Lazada",
+      "order_count": 3381
+    },
+    {
+      "channel_name": "Shopee",
+      "order_count": 3240
+    },
+    {
+      "channel_name": "TikTok Shop",
+      "order_count": 3295
+    },
+    {
+      "channel_name": "Website",
+      "order_count": 3456
+    }
+  ],
+  "uc01-32": [
+    {
+      "region_group": "Bắc",
+      "order_count": 2658
+    },
+    {
+      "region_group": "Nam",
+      "order_count": 3392
+    },
+    {
+      "region_group": "Trung",
+      "order_count": 10469
+    }
+  ],
+  "uc01-33": [
+    {
+      "payment_type": "boleto",
+      "payment_vnd": "1506446000"
+    },
+    {
+      "payment_type": "credit_card",
+      "payment_vnd": "9670446000"
+    },
+    {
+      "payment_type": "debit_card",
+      "payment_vnd": "506946000"
+    },
+    {
+      "payment_type": "voucher",
+      "payment_vnd": "166233000"
+    }
+  ],
+  "uc01-34": [
+    {
+      "region_group": "Bắc",
+      "item_count": 1423
+    },
+    {
+      "region_group": "Nam",
+      "item_count": 3824
+    },
+    {
+      "region_group": "Trung",
+      "item_count": 13191
+    }
+  ],
+  "uc01-35": [
+    {
+      "region_group": "Bắc",
+      "order_count": 2668
+    },
+    {
+      "region_group": "Nam",
+      "order_count": 3432
+    },
+    {
+      "region_group": "Trung",
+      "order_count": 10522
+    }
+  ],
+  "uc01-36": [
+    {
+      "score": 1,
+      "review_count": 966
+    },
+    {
+      "score": 2,
+      "review_count": 235
+    },
+    {
+      "score": 3,
+      "review_count": 1023
+    },
+    {
+      "score": 4,
+      "review_count": 2900
+    },
+    {
+      "score": 5,
+      "review_count": 11425
+    }
+  ],
+  "uc01-37": [
+    {
+      "channel_name": "Cửa hàng",
+      "order_count": 3238
+    },
+    {
+      "channel_name": "Lazada",
+      "order_count": 3371
+    },
+    {
+      "channel_name": "Shopee",
+      "order_count": 3218
+    },
+    {
+      "channel_name": "TikTok Shop",
+      "order_count": 3261
+    },
+    {
+      "channel_name": "Website",
+      "order_count": 3431
+    }
+  ],
+  "uc01-38": [
+    {
+      "net_revenue_vnd": "10088170000"
+    }
+  ],
+  "uc01-39": [
+    {
+      "aov_vnd": "610701.010957079726"
+    }
+  ],
+  "uc01-40": [
+    {
+      "return_rate": "0.000000000000000000000000"
+    }
+  ],
+  "uc01-41": [
+    {
+      "active_customers": 9739
+    }
+  ],
+  "uc01-42": [
+    {
+      "gmv_vnd": "11851414000"
+    }
+  ],
+  "uc01-43": [
+    {
+      "name_vi": "Sức khỏe & Làm đẹp",
+      "net_revenue_vnd": "1656282000"
+    },
+    {
+      "name_vi": "Chăn ga gối nệm",
+      "net_revenue_vnd": "810828000"
+    },
+    {
+      "name_vi": "Đồ gia dụng",
+      "net_revenue_vnd": "767889000"
+    },
+    {
+      "name_vi": "Đồng hồ & Quà tặng",
+      "net_revenue_vnd": "626680000"
+    },
+    {
+      "name_vi": "Dụng cụ xây dựng",
+      "net_revenue_vnd": "588345000"
+    }
+  ],
+  "uc01-44": [
+    {
+      "month": "2026-07-31T17:00:00.000Z",
+      "net_revenue_vnd": "10088170000",
+      "change_vnd": null
+    },
+    {
+      "month": "2026-08-31T17:00:00.000Z",
+      "net_revenue_vnd": "8475650000",
+      "change_vnd": "-1612520000"
+    }
+  ],
+  "uc01-45": [
+    {
+      "region_group": "Bắc",
+      "net_revenue_vnd": "1811320000"
+    },
+    {
+      "region_group": "Nam",
+      "net_revenue_vnd": "1982712000"
+    },
+    {
+      "region_group": "Trung",
+      "net_revenue_vnd": "6294138000"
+    }
+  ]
+}
