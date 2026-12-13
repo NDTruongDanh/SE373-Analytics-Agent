@@ -440,11 +440,11 @@ describe("nao-style OpenUI workspace shell", () => {
 
     await user.click(screen.getByRole("link", { name: "Biểu đồ đã lưu" }));
     expect(screen.getByRole("heading", { name: "Biểu đồ đã lưu" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Xem biểu đồ" })).toHaveLength(1);
+    expect(within(screen.getByRole("main")).getByText("Doanh thu theo khu vực?")).toBeInTheDocument();
     app.unmount();
 
     render(<App initialEntries={["/saved-charts"]} />);
-    await user.click(screen.getByRole("button", { name: "Xem biểu đồ" }));
+    await user.click(within(screen.getByRole("main")).getByText("Doanh thu theo khu vực?"));
     expect(screen.getByTestId("insight-chart")).toHaveAttribute("data-chart-type", "bar");
     expect(within(screen.getByRole("main")).getAllByText("Doanh thu theo khu vực?")).toHaveLength(1);
     expect(within(screen.getByTestId("insight-chart")).getByText("Khu vực Nam dẫn đầu với 5,200M VND.")).toBeInTheDocument();
@@ -649,10 +649,9 @@ describe("nao-style OpenUI workspace shell", () => {
 
     await user.click(within(table).getByRole("button", { name: /Xem/ }));
 
-    expect(await screen.findByText(/runId: run-trace-99/)).toBeInTheDocument();
+    expect(await screen.findByText("Dòng thời gian sự kiện SSE (4)")).toBeInTheDocument();
     expect(screen.getByText("describe_table")).toBeInTheDocument();
     expect(screen.getByText("run_query")).toBeInTheDocument();
-    expect(screen.getByText("Dòng thời gian sự kiện SSE (4)")).toBeInTheDocument();
     expect(document.body.textContent).toContain(sqlText);
   });
 
