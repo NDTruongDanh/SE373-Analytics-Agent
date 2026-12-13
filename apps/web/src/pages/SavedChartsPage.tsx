@@ -37,6 +37,7 @@ export function SavedChartsPage() {
   const [openIds, setOpenIds] = useState<Set<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "title">("newest");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteFailed, setDeleteFailed] = useState(false);
   const [lastDeleted, setLastDeleted] = useState<SavedChart | null>(null);
@@ -56,19 +57,24 @@ export function SavedChartsPage() {
   }, [charts]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
-  const filteredCharts = useMemo(
-    () =>
-      charts.filter((chart) => {
-        if (typeFilter !== "all" && chart.report.chartType !== typeFilter) {
-          return false;
-        }
-        if (normalizedQuery && !chart.title.toLowerCase().includes(normalizedQuery)) {
-          return false;
-        }
-        return true;
-      }),
-    [charts, normalizedQuery, typeFilter],
-  );
+  const filteredCharts = useMemo(() => {
+    const matched = charts.filter((chart) => {
+      if (typeFilter !== "all" && chart.report.chartType !== typeFilter) {
+        return false;
+      }
+      if (normalizedQuery && !chart.title.toLowerCase().includes(normalizedQuery)) {
+        return false;
+      }
+      return true;
+    });
+    if (sortOrder === "oldest") {
+      return [...matched].sort((a, b) => a.savedAt.localeCompare(b.savedAt));
+    }
+    if (sortOrder === "title") {
+      return [...matched].sort((a, b) => a.title.localeCompare(b.title, "vi"));
+    }
+    return matched;
+  }, [charts, normalizedQuery, sortOrder, typeFilter]);
 
   const allFilteredOpen =
     filteredCharts.length > 0 && filteredCharts.every((chart) => openIds.has(chart.id));
@@ -218,6 +224,21 @@ export function SavedChartsPage() {
                     {formatChartTypeLabel(type)}
                   </SelectItem>
                 ))}
+              </SelectContent>
+            </Select>
+          )}
+          {charts.length > 1 && (
+            <Select
+              value={sortOrder}
+              onValueChange={(value) => setSortOrder(value as "newest" | "oldest" | "title")}
+            >
+              <SelectTrigger aria-label="Sắp xếp biểu đồ" className="min-h-11 w-40">
+                <SelectValue placeholder="Sắp xếp" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="newest">Mới nhất</SelectItem>
+                <SelectItem value="oldest">Cũ nhất</SelectItem>
+                <SelectItem value="title">Tên A–Z</SelectItem>
               </SelectContent>
             </Select>
           )}
