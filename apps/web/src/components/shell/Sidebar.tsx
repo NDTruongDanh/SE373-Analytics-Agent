@@ -9,6 +9,7 @@ import {
   Loader2,
   PanelLeft,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
   X,
@@ -42,10 +43,13 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
     setMobileNavOpen,
     threads,
     activeThreadKey,
-    streamingThreadKey,
+    streamingThreadKeys,
     selectThread,
     startNewChat,
     deleteThread,
+    lastDeletedThread,
+    undoDeleteThread,
+    dismissDeletedThread,
     apiHealthy,
   } = useWorkspace();
 
@@ -58,6 +62,12 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
       searchInputRef.current?.focus();
     }
   }, [searchOpen, collapsed]);
+
+  useEffect(() => {
+    if (!lastDeletedThread) return;
+    const timer = window.setTimeout(() => dismissDeletedThread(), 8000);
+    return () => window.clearTimeout(timer);
+  }, [dismissDeletedThread, lastDeletedThread]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filteredThreads = normalizedQuery
@@ -267,7 +277,7 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
             ) : (
               filteredThreads.map((thread) => {
                 const isCurrent = pathname === "/" && thread.id === activeThreadKey;
-                const isLoading = thread.id === streamingThreadKey;
+                const isLoading = streamingThreadKeys.includes(thread.id);
                 return (
                   <div
                     key={thread.id}
@@ -310,6 +320,34 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
               })
             )}
           </div>
+          {lastDeletedThread && (
+            <div
+              role="status"
+              className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-sidebar-border bg-background/90 px-3 py-2 text-xs shadow-xs"
+            >
+              <span className="min-w-0 truncate text-sidebar-foreground">
+                Đã xóa “{lastDeletedThread.title}”
+              </span>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={undoDeleteThread}
+                  className="keyboard-focus inline-flex min-h-8 cursor-pointer items-center gap-1 rounded px-2 font-medium text-primary hover:bg-sidebar-accent"
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  Hoàn tác
+                </button>
+                <button
+                  type="button"
+                  onClick={dismissDeletedThread}
+                  aria-label="Đóng thông báo xóa hội thoại"
+                  className="keyboard-focus inline-flex size-7 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -376,7 +414,7 @@ export function Sidebar() {
         data-collapsed={sidebarCollapsed ? "true" : "false"}
         className={cn(
           "nao-sidebar-transition relative z-10 hidden shrink-0 flex-col border-r-2 border-sidebar-border bg-sidebar text-sidebar-foreground shadow-[4px_0_24px_-6px_rgba(0,0,0,0.08)] dark:shadow-[6px_0_28px_-6px_rgba(0,0,0,0.55)] md:flex",
-          sidebarCollapsed ? "w-13" : "w-72",
+          sidebarCollapsed ? "w-16" : "w-72",
         )}
       >
         <SidebarContent collapsed={sidebarCollapsed} />

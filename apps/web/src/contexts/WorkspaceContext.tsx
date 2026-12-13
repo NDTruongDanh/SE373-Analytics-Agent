@@ -23,6 +23,11 @@ import {
   upsertStoredThread,
   type StoredThreadRecord,
 } from "@/stores/threadStore";
+import {
+  loadStoredTraces,
+  MAX_SESSION_TRACES,
+  saveStoredTraces,
+} from "@/stores/traceStore";
 import type { InspectorExecution } from "@/rcaPresentation";
 
 export type InspectorTab = "sql" | "data" | "chart" | "sources" | "execution";
@@ -92,10 +97,15 @@ export interface WorkspaceContextValue {
   threads: SavedThreadSummary[];
   activeThreadKey: string;
   streamingThreadKey: string | null;
+  streamingThreadKeys: string[];
   setStreamingThreadKey: (key: string | null) => void;
+  setThreadStreaming: (key: string, streaming: boolean) => void;
   selectThread: (id: string) => void;
   startNewChat: () => void;
   deleteThread: (id: string) => void;
+  lastDeletedThread: SavedThreadSummary | null;
+  undoDeleteThread: () => void;
+  dismissDeletedThread: () => void;
   renameThread: (id: string, title: string) => void;
   syncActiveThread: (meta: {
     title?: string;
@@ -103,9 +113,19 @@ export interface WorkspaceContextValue {
     threadId?: string;
     history?: unknown[];
   }) => void;
+  syncThreadById: (
+    id: string,
+    meta: {
+      title?: string;
+      messageCount: number;
+      threadId?: string;
+      history?: unknown[];
+    },
+  ) => void;
   loadThreadHistory: (id: string) => unknown[] | null;
   sessionTraces: SessionTraceEntry[];
   upsertSessionTrace: (entry: SessionTraceEntry) => void;
+  clearSessionTraces: () => void;
   approvalMode: ApprovalMode;
   setApprovalMode: (mode: ApprovalMode) => void;
   activePromptDraft: string;
@@ -113,7 +133,6 @@ export interface WorkspaceContextValue {
   apiHealthy: boolean | null;
 }
 
-const MAX_SESSION_TRACES = 50;
 const APPROVAL_MODE_STORAGE_KEY = "se373.approvalMode";
 
 function loadPersistedApprovalMode(): ApprovalMode {
@@ -129,7 +148,7 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export interface WorkspaceProviderProps {
   onSelectThread?: (id: string, history: unknown[] | null) => void;
-  onStartNewChat?: () => void;
+  onStartNewChat?: (newThreadKey?: string) => void;
   children: ReactNode;
 }
 
@@ -156,8 +175,25 @@ export function WorkspaceProvider({
     }
     return createThreadId();
   });
-  const [streamingThreadKey, setStreamingThreadKey] = useState<string | null>(null);
-  const [sessionTraces, setSessionTraces] = useState<SessionTraceEntry[]>([]);
+  const [streamingThreadKeys, setStreamingThreadKeys] = useState<string[]>([]);
+  const setThreadStreaming = useCallback((key: string, streaming: boolean) => {
+    setStreamingThreadKeys((prev) => {
+      const exists = prev.includes(key);
+      if (streaming && !exists) return [...prev, key];
+      if (!streaming && exists) return prev.filter((item) => item !== key);
+      return prev;
+    });
+  }, []);
+  const setStreamingThreadKey = useCallback((key: string | null) => {
+    setStreamingThreadKeys(key ? [key] : []);
+  }, []);
+  const streamingThreadKey = streamingThreadKeys[0] ?? null;
+  const [lastDeletedThreadRecord, setLastDeletedThreadRecord] = useState<StoredThreadRecord | null>(
+    null,
+  );
+  const [sessionTraces, setSessionTraces] = useState<SessionTraceEntry[]>(() =>
+    loadStoredTraces(),
+  );
   const [approvalMode, setApprovalModeState] = useState<ApprovalMode>(() =>
     loadPersistedApprovalMode(),
   );
@@ -243,31 +279,56 @@ export function WorkspaceProvider({
   );
 
   const startNewChat = useCallback(() => {
-    setActiveThreadKey(createThreadId());
+    const nextId = createThreadId();
+    setActiveThreadKey(nextId);
     savePersistedActiveThreadId(null);
     setSidePanelOpen(false);
     setInspectorPayload(null);
     setMobileNavOpen(false);
-    onStartNewChat?.();
+    onStartNewChat?.(nextId);
   }, [onStartNewChat]);
 
   const deleteThread = useCallback(
     (id: string) => {
       setStoredThreads((prev) => {
+        const target = prev.find((item) => item.id === id) ?? null;
+        if (target) {
+          setLastDeletedThreadRecord(target);
+        }
         const next = removeStoredThread(prev, id);
         saveStoredThreads(next);
         return next;
       });
       if (id === activeThreadKey) {
-        setActiveThreadKey(createThreadId());
+        const nextId = createThreadId();
+        setActiveThreadKey(nextId);
         savePersistedActiveThreadId(null);
         setSidePanelOpen(false);
         setInspectorPayload(null);
-        onStartNewChat?.();
+        onStartNewChat?.(nextId);
       }
     },
     [activeThreadKey, onStartNewChat],
   );
+
+  const undoDeleteThread = useCallback(() => {
+    setLastDeletedThreadRecord((deleted) => {
+      if (!deleted) return null;
+      setStoredThreads((prev) => {
+        if (prev.some((item) => item.id === deleted.id)) return prev;
+        const next = [deleted, ...prev].sort((a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt),
+        );
+        saveStoredThreads(next);
+        return next;
+      });
+      return null;
+    });
+  }, []);
+
+  const dismissDeletedThread = useCallback(() => {
+    setLastDeletedThreadRecord(null);
+  }, []);
 
   const renameThread = useCallback((id: string, title: string) => {
     setStoredThreads((prev) => {
@@ -277,13 +338,18 @@ export function WorkspaceProvider({
     });
   }, []);
 
-  const syncActiveThread = useCallback(
-    (meta: { title?: string; messageCount: number; threadId?: string; history?: unknown[] }) => {
+  const syncThreadById = useCallback(
+    (
+      id: string,
+      meta: { title?: string; messageCount: number; threadId?: string; history?: unknown[] },
+    ) => {
       if (meta.messageCount <= 0) return;
-      savePersistedActiveThreadId(activeThreadKey);
+      if (id === activeThreadKey) {
+        savePersistedActiveThreadId(id);
+      }
       setStoredThreads((prev) => {
         const next = upsertStoredThread(prev, {
-          id: activeThreadKey,
+          id,
           ...meta,
         });
         saveStoredThreads(next);
@@ -293,16 +359,28 @@ export function WorkspaceProvider({
     [activeThreadKey],
   );
 
+  const syncActiveThread = useCallback(
+    (meta: { title?: string; messageCount: number; threadId?: string; history?: unknown[] }) => {
+      syncThreadById(activeThreadKey, meta);
+    },
+    [activeThreadKey, syncThreadById],
+  );
+
   const upsertSessionTrace = useCallback((entry: SessionTraceEntry) => {
     setSessionTraces((prev) => {
       const idx = prev.findIndex((item) => item.runId === entry.runId);
-      if (idx === -1) {
-        return [entry, ...prev].slice(0, MAX_SESSION_TRACES);
-      }
-      const copy = [...prev];
-      copy[idx] = entry;
-      return copy;
+      const next =
+        idx === -1
+          ? [entry, ...prev].slice(0, MAX_SESSION_TRACES)
+          : prev.map((item, i) => (i === idx ? entry : item));
+      saveStoredTraces(next);
+      return next;
     });
+  }, []);
+
+  const clearSessionTraces = useCallback(() => {
+    setSessionTraces([]);
+    saveStoredTraces([]);
   }, []);
 
   const threads = useMemo(
@@ -328,15 +406,32 @@ export function WorkspaceProvider({
       threads,
       activeThreadKey,
       streamingThreadKey,
+      streamingThreadKeys,
       setStreamingThreadKey,
+      setThreadStreaming,
       selectThread,
       startNewChat,
       deleteThread,
+      lastDeletedThread: lastDeletedThreadRecord
+        ? {
+            id: lastDeletedThreadRecord.id,
+            title: lastDeletedThreadRecord.title,
+            updatedAt: lastDeletedThreadRecord.updatedAt,
+            messageCount: lastDeletedThreadRecord.messageCount,
+            ...(lastDeletedThreadRecord.threadId
+              ? { threadId: lastDeletedThreadRecord.threadId }
+              : {}),
+          }
+        : null,
+      undoDeleteThread,
+      dismissDeletedThread,
       renameThread,
       syncActiveThread,
+      syncThreadById,
       loadThreadHistory,
       sessionTraces,
       upsertSessionTrace,
+      clearSessionTraces,
       approvalMode,
       setApprovalMode,
       activePromptDraft,
@@ -358,15 +453,22 @@ export function WorkspaceProvider({
       threads,
       activeThreadKey,
       streamingThreadKey,
+      streamingThreadKeys,
       setStreamingThreadKey,
+      setThreadStreaming,
       selectThread,
       startNewChat,
       deleteThread,
+      lastDeletedThreadRecord,
+      undoDeleteThread,
+      dismissDeletedThread,
       renameThread,
       syncActiveThread,
+      syncThreadById,
       loadThreadHistory,
       sessionTraces,
       upsertSessionTrace,
+      clearSessionTraces,
       approvalMode,
       setApprovalMode,
       activePromptDraft,
