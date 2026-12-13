@@ -1,0 +1,356 @@
+[
+  {
+    "date": "2026-09-21",
+    "runId": "2d6bd12f-83df-4144-a182-88e5a2bb4287",
+    "totalDeliveries": 4,
+    "targetCount": 1,
+    "targetValid": [
+      true
+    ],
+    "alert": {
+      "metric": "metric:net_revenue",
+      "currentValue": 183649000,
+      "expectedValue": 301346230.7692308,
+      "deviation": "z=-7.81, WoW=-33.7%",
+      "drilldownSegment": "customers.region_group = 'Trung' AND channels.channel_name = 'Website'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-14T00:00:00+07:00' AND orders.purchase_date < '2026-09-22T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT customers.region_group, channels.channel_name, COUNT(CASE WHEN orders.purchase_date >= '2026-09-21T00:00:00+07:00' THEN 1 END) AS total_orders, COALESCE(SUM(CASE WHEN orders.purchase_date >= '2026-09-21T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) AS revenue, (COALESCE(SUM(CASE WHEN orders.purchase_date >= '2026-09-21T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) - (COALESCE(SUM(CASE WHEN orders.purchase_date < '2026-09-21T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) / 7.0)) AS delta FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-14T00:00:00+07:00' AND orders.purchase_date < '2026-09-22T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY customers.region_group, channels.channel_name ORDER BY delta ASC, revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "drop",
+      "date": "2026-09-21",
+      "fingerprint": "024dd37e6f10c649b9bbaef1ce79e86fdc45db67c0b5158f73bb2d8aa1886b4e",
+      "message": "Phát hiện metric:net_revenue giảm đột biến vào ngày 2026-09-21 (z=-7.81, WoW=-33.7%). Vùng ảnh hưởng chính: customers.region_group = 'Trung' AND channels.channel_name = 'Website'."
+    },
+    "runQueries": 16,
+    "duration": 110010,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "inputTokens": 2053,
+    "outputTokens": 9260,
+    "scan": {
+      "email": 0,
+      "phone": 0,
+      "secret": 0
+    },
+    "localAuditCount": 80,
+    "persistence": {
+      "date": "2026-09-21",
+      "runId": "2d6bd12f-83df-4144-a182-88e5a2bb4287",
+      "history": [
+        {
+          "fingerprint": "024dd37e6f10c649b9bbaef1ce79e86fdc45db67c0b5158f73bb2d8aa1886b4e",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "8f7b2ff1543397a1299d3a2bc7f2e980e5b49058a433953ab8ef018cf2595e3d",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "e028dbb3b815ef779610e5312427b08751ad5116ee726e26547a69aaf0787baf",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "d1b72b15ac75bc478165bdc89bc756cfff1dc9ba1cf5c13dd14c1f4d100a689e",
+          "exists": true,
+          "schema": true
+        }
+      ],
+      "auditCount": 80,
+      "auditErrors": []
+    },
+    "langsmith": [
+      {
+        "id": "01a26f74-ac11-75fa-8b5e-5c76bb21846d",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f74-ac11-75fa-8b5e-5c76bb21846d",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f74-ac11-75fa-8b5e-5c76bb21846d?poll=true"
+      },
+      {
+        "id": "01a26f74-7969-720a-a20a-0aa1cd0851dc",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f74-7969-720a-a20a-0aa1cd0851dc",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f74-7969-720a-a20a-0aa1cd0851dc?poll=true"
+      },
+      {
+        "id": "01a26f74-4b21-732e-8a30-b5e709f7cd92",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f74-4b21-732e-8a30-b5e709f7cd92",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f74-4b21-732e-8a30-b5e709f7cd92?poll=true"
+      },
+      {
+        "id": "01a26f73-d491-7754-97ff-4fbf42e6502a",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f73-d491-7754-97ff-4fbf42e6502a",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f73-d491-7754-97ff-4fbf42e6502a?poll=true"
+      },
+      {
+        "id": "01a26f73-9ff4-77fe-9d1a-4033be071d0b",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f73-9ff4-77fe-9d1a-4033be071d0b",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f73-9ff4-77fe-9d1a-4033be071d0b?poll=true"
+      },
+      {
+        "id": "01a26f73-774f-70f8-b299-3ec4f975ecbf",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f73-774f-70f8-b299-3ec4f975ecbf",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f73-774f-70f8-b299-3ec4f975ecbf?poll=true"
+      }
+    ]
+  },
+  {
+    "date": "2026-09-09",
+    "runId": "8a0c457b-9454-4782-a081-ea88b598b99a",
+    "totalDeliveries": 2,
+    "targetCount": 1,
+    "targetValid": [
+      true
+    ],
+    "alert": {
+      "metric": "metric:net_revenue",
+      "currentValue": 39827000,
+      "expectedValue": 18944000,
+      "deviation": "z=+13.64, WoW=+201.5%",
+      "drilldownSegment": "regions.province = 'TP.HCM' AND channels.channel_name = 'Lazada'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-09T00:00:00+07:00' AND orders.purchase_date < '2026-09-10T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT regions.province, channels.channel_name, COUNT(*) AS total_orders, COALESCE(SUM(CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END), 0) AS revenue FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-09T00:00:00+07:00' AND orders.purchase_date < '2026-09-10T00:00:00+07:00' AND regions.province = 'TP.HCM' AND orders.status IN ('delivered', 'returned') GROUP BY regions.province, channels.channel_name ORDER BY revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-by-province-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "spike",
+      "date": "2026-09-09",
+      "fingerprint": "32430536c089928bbd67de39b20b22cba5400f0b2a5df667d36fe2886460fff4",
+      "message": "Phát hiện metric:net_revenue tăng đột biến vào ngày 2026-09-09 (z=+13.64, WoW=+201.5%). Vùng ảnh hưởng chính: regions.province = 'TP.HCM' AND channels.channel_name = 'Lazada'."
+    },
+    "runQueries": 12,
+    "duration": 37966,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "inputTokens": 602,
+    "outputTokens": 2421,
+    "scan": {
+      "email": 0,
+      "phone": 0,
+      "secret": 0
+    },
+    "localAuditCount": 55,
+    "persistence": {
+      "date": "2026-09-09",
+      "runId": "8a0c457b-9454-4782-a081-ea88b598b99a",
+      "history": [
+        {
+          "fingerprint": "32430536c089928bbd67de39b20b22cba5400f0b2a5df667d36fe2886460fff4",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "b8832af71aeeb52a1c8938bb748ad44f1dc0181ef84646d5c625d22d466948d9",
+          "exists": true,
+          "schema": true
+        }
+      ],
+      "auditCount": 55,
+      "auditErrors": []
+    },
+    "langsmith": [
+      {
+        "id": "01a26f75-7a65-75fb-bde7-31a9ea481792",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f75-7a65-75fb-bde7-31a9ea481792",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f75-7a65-75fb-bde7-31a9ea481792?poll=true"
+      },
+      {
+        "id": "01a26f75-510b-7701-8819-deca547513b5",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f75-510b-7701-8819-deca547513b5",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f75-510b-7701-8819-deca547513b5?poll=true"
+      }
+    ]
+  },
+  {
+    "date": "2026-09-16",
+    "runId": "0ea07713-e9bc-4bb7-b597-546b2c7e7eb8",
+    "totalDeliveries": 5,
+    "targetCount": 1,
+    "targetValid": [
+      true
+    ],
+    "alert": {
+      "metric": "metric:order_count",
+      "currentValue": 34,
+      "expectedValue": 14.75,
+      "deviation": "z=+12.94, WoW=+61.9%",
+      "drilldownSegment": "regions.province = 'Hà Nội' AND channels.channel_name = 'Cửa hàng'",
+      "evidenceSql": "SELECT regions.province, channels.channel_name, COUNT(DISTINCT orders.order_id) AS total_orders FROM orders JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-16T00:00:00+07:00' AND orders.purchase_date < '2026-09-17T00:00:00+07:00' AND regions.province = 'Hà Nội' GROUP BY regions.province, channels.channel_name ORDER BY total_orders DESC LIMIT 10",
+      "subscriptionId": "orders-by-province-daily",
+      "recipientId": "sales_director_uc10_retest_v5",
+      "recipientRole": "sales_lead",
+      "severity": "critical",
+      "direction": "spike",
+      "date": "2026-09-16",
+      "fingerprint": "0a300ef9889ae05e7562645945fe9957338d3fd37a1327bb5b4b8bf5eafddbbf",
+      "message": "Phát hiện metric:order_count tăng đột biến vào ngày 2026-09-16 (z=+12.94, WoW=+61.9%). Vùng ảnh hưởng chính: regions.province = 'Hà Nội' AND channels.channel_name = 'Cửa hàng'."
+    },
+    "runQueries": 15,
+    "duration": 108230,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "inputTokens": 1598,
+    "outputTokens": 6748,
+    "scan": {
+      "email": 0,
+      "phone": 0,
+      "secret": 0
+    },
+    "localAuditCount": 74,
+    "persistence": {
+      "date": "2026-09-16",
+      "runId": "0ea07713-e9bc-4bb7-b597-546b2c7e7eb8",
+      "history": [
+        {
+          "fingerprint": "c0daec07c2aac3602a22a631debe98adf15a93fdeedf28d46a28185530a6ca8a",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "63976a659ba2ea427d8d897c3581cf90bd652d3bc850e441a72b312063523fc8",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "3ecd18754197ad6737e10c936b7a1c3a3939f56635d7f2c39461ea11a0f63cc6",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "f745679e46b5a23006ff78a220b8cf1e3016fa140a81344e4d393432a488fad5",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "0a300ef9889ae05e7562645945fe9957338d3fd37a1327bb5b4b8bf5eafddbbf",
+          "exists": true,
+          "schema": true
+        }
+      ],
+      "auditCount": 74,
+      "auditErrors": []
+    },
+    "langsmith": [
+      {
+        "id": "01a26f77-4c11-70e9-b55c-f723f46f8fb8",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f77-4c11-70e9-b55c-f723f46f8fb8",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f77-4c11-70e9-b55c-f723f46f8fb8?poll=true"
+      },
+      {
+        "id": "01a26f77-1891-773b-880f-08b87bbf98aa",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f77-1891-773b-880f-08b87bbf98aa",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f77-1891-773b-880f-08b87bbf98aa?poll=true"
+      },
+      {
+        "id": "01a26f76-d68e-7277-a7cf-3dcc660a6aa7",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f76-d68e-7277-a7cf-3dcc660a6aa7",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f76-d68e-7277-a7cf-3dcc660a6aa7?poll=true"
+      },
+      {
+        "id": "01a26f76-ae6b-712f-ab7a-c9c5dc0a0b73",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f76-ae6b-712f-ab7a-c9c5dc0a0b73",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f76-ae6b-712f-ab7a-c9c5dc0a0b73?poll=true"
+      },
+      {
+        "id": "01a26f76-084a-76c6-bfec-859b45bbff9c",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f76-084a-76c6-bfec-859b45bbff9c",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f76-084a-76c6-bfec-859b45bbff9c?poll=true"
+      }
+    ]
+  },
+  {
+    "date": "2026-09-25",
+    "runId": "7a274af7-8053-45e0-9766-63ae66e0aef5",
+    "totalDeliveries": 2,
+    "targetCount": 1,
+    "targetValid": [
+      true
+    ],
+    "alert": {
+      "metric": "metric:net_revenue",
+      "currentValue": 82027000,
+      "expectedValue": 125032562.5,
+      "deviation": "z=-3.33, WoW=-33.8%",
+      "drilldownSegment": "regions.province = 'Đắk Lắk' AND channels.channel_name = 'TikTok Shop'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-25T00:00:00+07:00' AND orders.purchase_date < '2026-09-26T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT regions.province, channels.channel_name, COUNT(*) AS total_orders, COALESCE(SUM(CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END), 0) AS revenue FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-25T00:00:00+07:00' AND orders.purchase_date < '2026-09-26T00:00:00+07:00' AND regions.province = 'Đắk Lắk' AND orders.status IN ('delivered', 'returned') GROUP BY regions.province, channels.channel_name ORDER BY revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-by-province-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "drop",
+      "date": "2026-09-25",
+      "fingerprint": "488f5dfc0f78680d9f7b337f35c20992133551fdc52d96f071fbe1af8daf0caa",
+      "message": "Phát hiện metric:net_revenue giảm đột biến vào ngày 2026-09-25 (z=-3.33, WoW=-33.8%). Vùng ảnh hưởng chính: regions.province = 'Đắk Lắk' AND channels.channel_name = 'TikTok Shop'."
+    },
+    "runQueries": 12,
+    "duration": 35077,
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "inputTokens": 797,
+    "outputTokens": 2622,
+    "scan": {
+      "email": 0,
+      "phone": 0,
+      "secret": 0
+    },
+    "localAuditCount": 55,
+    "persistence": {
+      "date": "2026-09-25",
+      "runId": "7a274af7-8053-45e0-9766-63ae66e0aef5",
+      "history": [
+        {
+          "fingerprint": "d4abaa5a5c0bacad89caabaaa6d3e969d0b5de1bc6527f31f99c7aa9a423325a",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "488f5dfc0f78680d9f7b337f35c20992133551fdc52d96f071fbe1af8daf0caa",
+          "exists": true,
+          "schema": true
+        }
+      ],
+      "auditCount": 55,
+      "auditErrors": []
+    },
+    "langsmith": [
+      {
+        "id": "01a26f78-00e3-738d-b8e9-8a1d88dd4c2e",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f78-00e3-738d-b8e9-8a1d88dd4c2e",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f78-00e3-738d-b8e9-8a1d88dd4c2e?poll=true"
+      },
+      {
+        "id": "01a26f77-ccf4-7299-bcd0-b396afea5bcc",
+        "name": "ChatOpenAI",
+        "traceId": "01a26f77-ccf4-7299-bcd0-b396afea5bcc",
+        "status": "success",
+        "url": "https://smith.langchain.com/o/dacc588d-797b-4bca-b45d-25daac3746ff/projects/p/6a2e5035-8a76-4ddf-bc33-f89749bff7de/r/01a26f77-ccf4-7299-bcd0-b396afea5bcc?poll=true"
+      }
+    ]
+  }
+]

@@ -1,0 +1,211 @@
+{
+  "rows": [
+    {
+      "date": "2026-09-21",
+      "runId": "2d6bd12f-83df-4144-a182-88e5a2bb4287",
+      "history": [
+        {
+          "fingerprint": "024dd37e6f10c649b9bbaef1ce79e86fdc45db67c0b5158f73bb2d8aa1886b4e",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "8f7b2ff1543397a1299d3a2bc7f2e980e5b49058a433953ab8ef018cf2595e3d",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "e028dbb3b815ef779610e5312427b08751ad5116ee726e26547a69aaf0787baf",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "d1b72b15ac75bc478165bdc89bc756cfff1dc9ba1cf5c13dd14c1f4d100a689e",
+          "exists": true,
+          "schema": true
+        }
+      ],
+      "auditCount": 80,
+      "auditErrors": []
+    },
+    {
+      "date": "2026-09-09",
+      "runId": "8a0c457b-9454-4782-a081-ea88b598b99a",
+      "history": [
+        {
+          "fingerprint": "32430536c089928bbd67de39b20b22cba5400f0b2a5df667d36fe2886460fff4",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "b8832af71aeeb52a1c8938bb748ad44f1dc0181ef84646d5c625d22d466948d9",
+          "exists": true,
+          "schema": true
+        }
+      ],
+      "auditCount": 55,
+      "auditErrors": []
+    },
+    {
+      "date": "2026-09-16",
+      "runId": "0ea07713-e9bc-4bb7-b597-546b2c7e7eb8",
+      "history": [
+        {
+          "fingerprint": "c0daec07c2aac3602a22a631debe98adf15a93fdeedf28d46a28185530a6ca8a",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "63976a659ba2ea427d8d897c3581cf90bd652d3bc850e441a72b312063523fc8",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "3ecd18754197ad6737e10c936b7a1c3a3939f56635d7f2c39461ea11a0f63cc6",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "f745679e46b5a23006ff78a220b8cf1e3016fa140a81344e4d393432a488fad5",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "0a300ef9889ae05e7562645945fe9957338d3fd37a1327bb5b4b8bf5eafddbbf",
+          "exists": true,
+          "schema": true
+        }
+      ],
+      "auditCount": 74,
+      "auditErrors": []
+    },
+    {
+      "date": "2026-09-25",
+      "runId": "7a274af7-8053-45e0-9766-63ae66e0aef5",
+      "history": [
+        {
+          "fingerprint": "d4abaa5a5c0bacad89caabaaa6d3e969d0b5de1bc6527f31f99c7aa9a423325a",
+          "exists": true,
+          "schema": true
+        },
+        {
+          "fingerprint": "488f5dfc0f78680d9f7b337f35c20992133551fdc52d96f071fbe1af8daf0caa",
+          "exists": true,
+          "schema": true
+        }
+      ],
+      "auditCount": 55,
+      "auditErrors": []
+    }
+  ],
+  "a2TopRow": {
+    "region_group": "Trung",
+    "channel_name": "Website",
+    "total_orders": "55",
+    "revenue": "20333000",
+    "delta": "-24772285.714285714286"
+  },
+  "a2Expected": "customers.region_group = 'Trung' AND channels.channel_name = 'Website'",
+  "a2Observed": "customers.region_group = 'Trung' AND channels.channel_name = 'Website'",
+  "a2Matches": true,
+  "inspections": [
+    {
+      "date": "2026-09-09",
+      "segment": "regions.province = 'TP.HCM' AND channels.channel_name = 'Lazada'",
+      "rows": [
+        {
+          "province": "TP.HCM",
+          "channel_name": "Lazada",
+          "total_orders": "30",
+          "revenue": "12302000"
+        },
+        {
+          "province": "TP.HCM",
+          "channel_name": "Shopee",
+          "total_orders": "10",
+          "revenue": "10828000"
+        },
+        {
+          "province": "TP.HCM",
+          "channel_name": "Cửa hàng",
+          "total_orders": "17",
+          "revenue": "6725000"
+        },
+        {
+          "province": "TP.HCM",
+          "channel_name": "TikTok Shop",
+          "total_orders": "6",
+          "revenue": "5201000"
+        },
+        {
+          "province": "TP.HCM",
+          "channel_name": "Website",
+          "total_orders": "20",
+          "revenue": "4771000"
+        }
+      ]
+    },
+    {
+      "date": "2026-09-16",
+      "segment": "regions.province = 'Hà Nội' AND channels.channel_name = 'Cửa hàng'",
+      "rows": [
+        {
+          "province": "Hà Nội",
+          "channel_name": "Cửa hàng",
+          "total_orders": "10"
+        },
+        {
+          "province": "Hà Nội",
+          "channel_name": "Website",
+          "total_orders": "9"
+        },
+        {
+          "province": "Hà Nội",
+          "channel_name": "Shopee",
+          "total_orders": "8"
+        },
+        {
+          "province": "Hà Nội",
+          "channel_name": "TikTok Shop",
+          "total_orders": "6"
+        }
+      ]
+    },
+    {
+      "date": "2026-09-25",
+      "segment": "regions.province = 'Đắk Lắk' AND channels.channel_name = 'TikTok Shop'",
+      "rows": [
+        {
+          "province": "Đắk Lắk",
+          "channel_name": "TikTok Shop",
+          "total_orders": "46",
+          "revenue": "20286000"
+        },
+        {
+          "province": "Đắk Lắk",
+          "channel_name": "Shopee",
+          "total_orders": "50",
+          "revenue": "19108000"
+        },
+        {
+          "province": "Đắk Lắk",
+          "channel_name": "Website",
+          "total_orders": "55",
+          "revenue": "17288000"
+        },
+        {
+          "province": "Đắk Lắk",
+          "channel_name": "Lazada",
+          "total_orders": "41",
+          "revenue": "14501000"
+        },
+        {
+          "province": "Đắk Lắk",
+          "channel_name": "Cửa hàng",
+          "total_orders": "41",
+          "revenue": "10844000"
+        }
+      ]
+    }
+  ]
+}

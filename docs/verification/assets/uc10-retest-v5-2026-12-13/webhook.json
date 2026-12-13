@@ -1,0 +1,249 @@
+[
+  {
+    "date": "2026-09-21",
+    "body": {
+      "metric": "metric:net_revenue",
+      "currentValue": 183649000,
+      "expectedValue": 301346230.7692308,
+      "deviation": "z=-7.81, WoW=-33.7%",
+      "drilldownSegment": "customers.region_group = 'Trung' AND channels.channel_name = 'Website'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-14T00:00:00+07:00' AND orders.purchase_date < '2026-09-22T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT customers.region_group, channels.channel_name, COUNT(CASE WHEN orders.purchase_date >= '2026-09-21T00:00:00+07:00' THEN 1 END) AS total_orders, COALESCE(SUM(CASE WHEN orders.purchase_date >= '2026-09-21T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) AS revenue, (COALESCE(SUM(CASE WHEN orders.purchase_date >= '2026-09-21T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) - (COALESCE(SUM(CASE WHEN orders.purchase_date < '2026-09-21T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) / 7.0)) AS delta FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-14T00:00:00+07:00' AND orders.purchase_date < '2026-09-22T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY customers.region_group, channels.channel_name ORDER BY delta ASC, revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "drop",
+      "date": "2026-09-21",
+      "fingerprint": "024dd37e6f10c649b9bbaef1ce79e86fdc45db67c0b5158f73bb2d8aa1886b4e",
+      "message": "Phát hiện metric:net_revenue giảm đột biến vào ngày 2026-09-21 (z=-7.81, WoW=-33.7%). Vùng ảnh hưởng chính: customers.region_group = 'Trung' AND channels.channel_name = 'Website'."
+    }
+  },
+  {
+    "date": "2026-09-21",
+    "body": {
+      "metric": "metric:order_count",
+      "currentValue": 416,
+      "expectedValue": 528.8571428571429,
+      "deviation": "z=-4.27, WoW=-27.7%",
+      "drilldownSegment": "regions.province = 'Đắk Lắk' AND channels.channel_name = 'Shopee'",
+      "evidenceSql": "SELECT regions.province, channels.channel_name, COUNT(DISTINCT CASE WHEN orders.purchase_date >= '2026-09-21T00:00:00+07:00' THEN orders.order_id END) AS total_orders, (COUNT(DISTINCT CASE WHEN orders.purchase_date >= '2026-09-21T00:00:00+07:00' THEN orders.order_id END) - (COUNT(DISTINCT CASE WHEN orders.purchase_date < '2026-09-21T00:00:00+07:00' THEN orders.order_id END)::numeric / 7.0)) AS delta FROM orders JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-14T00:00:00+07:00' AND orders.purchase_date < '2026-09-22T00:00:00+07:00' GROUP BY regions.province, channels.channel_name ORDER BY delta ASC, total_orders DESC LIMIT 10",
+      "subscriptionId": "new-orders-daily",
+      "recipientId": "sales_director_uc10_retest_v5",
+      "recipientRole": "sales_lead",
+      "severity": "critical",
+      "direction": "drop",
+      "date": "2026-09-21",
+      "fingerprint": "8f7b2ff1543397a1299d3a2bc7f2e980e5b49058a433953ab8ef018cf2595e3d",
+      "message": "Phát hiện metric:order_count giảm đột biến vào ngày 2026-09-21 (z=-4.27, WoW=-27.7%). Vùng ảnh hưởng chính: regions.province = 'Đắk Lắk' AND channels.channel_name = 'Shopee'."
+    }
+  },
+  {
+    "date": "2026-09-21",
+    "body": {
+      "metric": "metric:net_revenue",
+      "currentValue": 75252000,
+      "expectedValue": 128541857.14285715,
+      "deviation": "z=-6.34, WoW=-38.7%",
+      "drilldownSegment": "regions.province = 'Đắk Lắk' AND channels.channel_name = 'Shopee'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-21T00:00:00+07:00' AND orders.purchase_date < '2026-09-22T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT regions.province, channels.channel_name, COUNT(*) AS total_orders, COALESCE(SUM(CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END), 0) AS revenue FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-21T00:00:00+07:00' AND orders.purchase_date < '2026-09-22T00:00:00+07:00' AND regions.province = 'Đắk Lắk' AND orders.status IN ('delivered', 'returned') GROUP BY regions.province, channels.channel_name ORDER BY revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-by-province-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "drop",
+      "date": "2026-09-21",
+      "fingerprint": "e028dbb3b815ef779610e5312427b08751ad5116ee726e26547a69aaf0787baf",
+      "message": "Phát hiện metric:net_revenue giảm đột biến vào ngày 2026-09-21 (z=-6.34, WoW=-38.7%). Vùng ảnh hưởng chính: regions.province = 'Đắk Lắk' AND channels.channel_name = 'Shopee'."
+    }
+  },
+  {
+    "date": "2026-09-21",
+    "body": {
+      "metric": "metric:net_revenue",
+      "currentValue": 14793000,
+      "expectedValue": 22275090.90909091,
+      "deviation": "z=-4.69, WoW=-43.9%",
+      "drilldownSegment": "regions.province = 'Phú Thọ' AND channels.channel_name = 'Website'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-21T00:00:00+07:00' AND orders.purchase_date < '2026-09-22T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT regions.province, channels.channel_name, COUNT(*) AS total_orders, COALESCE(SUM(CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END), 0) AS revenue FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-21T00:00:00+07:00' AND orders.purchase_date < '2026-09-22T00:00:00+07:00' AND regions.province = 'Phú Thọ' AND orders.status IN ('delivered', 'returned') GROUP BY regions.province, channels.channel_name ORDER BY revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-by-province-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "drop",
+      "date": "2026-09-21",
+      "fingerprint": "d1b72b15ac75bc478165bdc89bc756cfff1dc9ba1cf5c13dd14c1f4d100a689e",
+      "message": "Phát hiện metric:net_revenue giảm đột biến vào ngày 2026-09-21 (z=-4.69, WoW=-43.9%). Vùng ảnh hưởng chính: regions.province = 'Phú Thọ' AND channels.channel_name = 'Website'."
+    }
+  },
+  {
+    "date": "2026-09-09",
+    "body": {
+      "metric": "metric:net_revenue",
+      "currentValue": 39827000,
+      "expectedValue": 18944000,
+      "deviation": "z=+13.64, WoW=+201.5%",
+      "drilldownSegment": "regions.province = 'TP.HCM' AND channels.channel_name = 'Lazada'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-09T00:00:00+07:00' AND orders.purchase_date < '2026-09-10T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT regions.province, channels.channel_name, COUNT(*) AS total_orders, COALESCE(SUM(CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END), 0) AS revenue FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-09T00:00:00+07:00' AND orders.purchase_date < '2026-09-10T00:00:00+07:00' AND regions.province = 'TP.HCM' AND orders.status IN ('delivered', 'returned') GROUP BY regions.province, channels.channel_name ORDER BY revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-by-province-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "spike",
+      "date": "2026-09-09",
+      "fingerprint": "32430536c089928bbd67de39b20b22cba5400f0b2a5df667d36fe2886460fff4",
+      "message": "Phát hiện metric:net_revenue tăng đột biến vào ngày 2026-09-09 (z=+13.64, WoW=+201.5%). Vùng ảnh hưởng chính: regions.province = 'TP.HCM' AND channels.channel_name = 'Lazada'."
+    }
+  },
+  {
+    "date": "2026-09-09",
+    "body": {
+      "metric": "metric:order_count",
+      "currentValue": 83,
+      "expectedValue": 35,
+      "deviation": "z=+14.12, WoW=+159.4%",
+      "drilldownSegment": "regions.province = 'TP.HCM' AND channels.channel_name = 'Lazada'",
+      "evidenceSql": "SELECT regions.province, channels.channel_name, COUNT(DISTINCT orders.order_id) AS total_orders FROM orders JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-09T00:00:00+07:00' AND orders.purchase_date < '2026-09-10T00:00:00+07:00' AND regions.province = 'TP.HCM' GROUP BY regions.province, channels.channel_name ORDER BY total_orders DESC LIMIT 10",
+      "subscriptionId": "orders-by-province-daily",
+      "recipientId": "sales_director_uc10_retest_v5",
+      "recipientRole": "sales_lead",
+      "severity": "critical",
+      "direction": "spike",
+      "date": "2026-09-09",
+      "fingerprint": "b8832af71aeeb52a1c8938bb748ad44f1dc0181ef84646d5c625d22d466948d9",
+      "message": "Phát hiện metric:order_count tăng đột biến vào ngày 2026-09-09 (z=+14.12, WoW=+159.4%). Vùng ảnh hưởng chính: regions.province = 'TP.HCM' AND channels.channel_name = 'Lazada'."
+    }
+  },
+  {
+    "date": "2026-09-16",
+    "body": {
+      "metric": "metric:net_revenue",
+      "currentValue": 372998000,
+      "expectedValue": 295287333.3333333,
+      "deviation": "z=+5.26, WoW=+21.1%",
+      "drilldownSegment": "customers.region_group = 'Bắc' AND channels.channel_name = 'Shopee'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-09T00:00:00+07:00' AND orders.purchase_date < '2026-09-17T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT customers.region_group, channels.channel_name, COUNT(CASE WHEN orders.purchase_date >= '2026-09-16T00:00:00+07:00' THEN 1 END) AS total_orders, COALESCE(SUM(CASE WHEN orders.purchase_date >= '2026-09-16T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) AS revenue, (COALESCE(SUM(CASE WHEN orders.purchase_date >= '2026-09-16T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) - (COALESCE(SUM(CASE WHEN orders.purchase_date < '2026-09-16T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) / 7.0)) AS delta FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-09T00:00:00+07:00' AND orders.purchase_date < '2026-09-17T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY customers.region_group, channels.channel_name ORDER BY delta DESC, revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "spike",
+      "date": "2026-09-16",
+      "fingerprint": "c0daec07c2aac3602a22a631debe98adf15a93fdeedf28d46a28185530a6ca8a",
+      "message": "Kỳ bất thường báo cáo ngày 2026-09-16 cho chỉ số net_revenue có z-score cực cao (+5.26) và tăng WoW 21.1%, chủ yếu do khu vực Bắc trên kênh Shopee tạo ra delta ~53 triệu VND doanh thu 66.7 triệu VND."
+    }
+  },
+  {
+    "date": "2026-09-16",
+    "body": {
+      "metric": "metric:net_revenue",
+      "currentValue": 30553000,
+      "expectedValue": 22038333.333333332,
+      "deviation": "z=+3.58, WoW=+43.1%",
+      "drilldownSegment": "regions.province = 'Phú Thọ' AND channels.channel_name = 'Website'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-16T00:00:00+07:00' AND orders.purchase_date < '2026-09-17T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT regions.province, channels.channel_name, COUNT(*) AS total_orders, COALESCE(SUM(CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END), 0) AS revenue FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-16T00:00:00+07:00' AND orders.purchase_date < '2026-09-17T00:00:00+07:00' AND regions.province = 'Phú Thọ' AND orders.status IN ('delivered', 'returned') GROUP BY regions.province, channels.channel_name ORDER BY revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-by-province-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "spike",
+      "date": "2026-09-16",
+      "fingerprint": "63976a659ba2ea427d8d897c3581cf90bd652d3bc850e441a72b312063523fc8",
+      "message": "Phát hiện metric:net_revenue tăng đột biến vào ngày 2026-09-16 (z=+3.58, WoW=+43.1%). Vùng ảnh hưởng chính: regions.province = 'Phú Thọ' AND channels.channel_name = 'Website'."
+    }
+  },
+  {
+    "date": "2026-09-16",
+    "body": {
+      "metric": "metric:net_revenue",
+      "currentValue": 69700000,
+      "expectedValue": 12131777.777777778,
+      "deviation": "z=+11.08, WoW=+505.1%",
+      "drilldownSegment": "regions.province = 'Hà Nội' AND channels.channel_name = 'Shopee'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-16T00:00:00+07:00' AND orders.purchase_date < '2026-09-17T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT regions.province, channels.channel_name, COUNT(*) AS total_orders, COALESCE(SUM(CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END), 0) AS revenue FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-16T00:00:00+07:00' AND orders.purchase_date < '2026-09-17T00:00:00+07:00' AND regions.province = 'Hà Nội' AND orders.status IN ('delivered', 'returned') GROUP BY regions.province, channels.channel_name ORDER BY revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-by-province-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "spike",
+      "date": "2026-09-16",
+      "fingerprint": "3ecd18754197ad6737e10c936b7a1c3a3939f56635d7f2c39461ea11a0f63cc6",
+      "message": "Phát hiện metric:net_revenue tăng đột biến vào ngày 2026-09-16 (z=+11.08, WoW=+505.1%). Vùng ảnh hưởng chính: regions.province = 'Hà Nội' AND channels.channel_name = 'Shopee'."
+    }
+  },
+  {
+    "date": "2026-09-16",
+    "body": {
+      "metric": "metric:order_count",
+      "currentValue": 49,
+      "expectedValue": 37.333333333333336,
+      "deviation": "z=+3.56, WoW=+28.9%",
+      "drilldownSegment": "regions.province = 'Phú Thọ' AND channels.channel_name = 'Website'",
+      "evidenceSql": "SELECT regions.province, channels.channel_name, COUNT(DISTINCT orders.order_id) AS total_orders FROM orders JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-16T00:00:00+07:00' AND orders.purchase_date < '2026-09-17T00:00:00+07:00' AND regions.province = 'Phú Thọ' GROUP BY regions.province, channels.channel_name ORDER BY total_orders DESC LIMIT 10",
+      "subscriptionId": "orders-by-province-daily",
+      "recipientId": "sales_director_uc10_retest_v5",
+      "recipientRole": "sales_lead",
+      "severity": "critical",
+      "direction": "spike",
+      "date": "2026-09-16",
+      "fingerprint": "f745679e46b5a23006ff78a220b8cf1e3016fa140a81344e4d393432a488fad5",
+      "message": "Phát hiện metric:order_count tăng đột biến vào ngày 2026-09-16 (z=+3.56, WoW=+28.9%). Vùng ảnh hưởng chính: regions.province = 'Phú Thọ' AND channels.channel_name = 'Website'."
+    }
+  },
+  {
+    "date": "2026-09-16",
+    "body": {
+      "metric": "metric:order_count",
+      "currentValue": 34,
+      "expectedValue": 14.75,
+      "deviation": "z=+12.94, WoW=+61.9%",
+      "drilldownSegment": "regions.province = 'Hà Nội' AND channels.channel_name = 'Cửa hàng'",
+      "evidenceSql": "SELECT regions.province, channels.channel_name, COUNT(DISTINCT orders.order_id) AS total_orders FROM orders JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-16T00:00:00+07:00' AND orders.purchase_date < '2026-09-17T00:00:00+07:00' AND regions.province = 'Hà Nội' GROUP BY regions.province, channels.channel_name ORDER BY total_orders DESC LIMIT 10",
+      "subscriptionId": "orders-by-province-daily",
+      "recipientId": "sales_director_uc10_retest_v5",
+      "recipientRole": "sales_lead",
+      "severity": "critical",
+      "direction": "spike",
+      "date": "2026-09-16",
+      "fingerprint": "0a300ef9889ae05e7562645945fe9957338d3fd37a1327bb5b4b8bf5eafddbbf",
+      "message": "Phát hiện metric:order_count tăng đột biến vào ngày 2026-09-16 (z=+12.94, WoW=+61.9%). Vùng ảnh hưởng chính: regions.province = 'Hà Nội' AND channels.channel_name = 'Cửa hàng'."
+    }
+  },
+  {
+    "date": "2026-09-25",
+    "body": {
+      "metric": "metric:net_revenue",
+      "currentValue": 212601000,
+      "expectedValue": 297789875,
+      "deviation": "z=-3.99, WoW=-29.9%",
+      "drilldownSegment": "customers.region_group = 'Trung' AND channels.channel_name = 'Lazada'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-18T00:00:00+07:00' AND orders.purchase_date < '2026-09-26T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT customers.region_group, channels.channel_name, COUNT(CASE WHEN orders.purchase_date >= '2026-09-25T00:00:00+07:00' THEN 1 END) AS total_orders, COALESCE(SUM(CASE WHEN orders.purchase_date >= '2026-09-25T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) AS revenue, (COALESCE(SUM(CASE WHEN orders.purchase_date >= '2026-09-25T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) - (COALESCE(SUM(CASE WHEN orders.purchase_date < '2026-09-25T00:00:00+07:00' THEN (CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END) ELSE 0 END), 0) / 7.0)) AS delta FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-18T00:00:00+07:00' AND orders.purchase_date < '2026-09-26T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY customers.region_group, channels.channel_name ORDER BY delta ASC, revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "drop",
+      "date": "2026-09-25",
+      "fingerprint": "d4abaa5a5c0bacad89caabaaa6d3e969d0b5de1bc6527f31f99c7aa9a423325a",
+      "message": "Doanh thu ròng trên ngày 2026-09-25 giảm 29.9% tuần qua (WoW), với chỉ số z=-3.99, cho thấy có bất thường đáng kể cần phân tích nguyên nhân sâu."
+    }
+  },
+  {
+    "date": "2026-09-25",
+    "body": {
+      "metric": "metric:net_revenue",
+      "currentValue": 82027000,
+      "expectedValue": 125032562.5,
+      "deviation": "z=-3.33, WoW=-33.8%",
+      "drilldownSegment": "regions.province = 'Đắk Lắk' AND channels.channel_name = 'TikTok Shop'",
+      "evidenceSql": "WITH oi_agg AS (SELECT order_items.order_id, SUM(order_items.price_vnd) AS items_price_vnd FROM order_items JOIN orders ON order_items.order_id = orders.order_id WHERE orders.purchase_date >= '2026-09-25T00:00:00+07:00' AND orders.purchase_date < '2026-09-26T00:00:00+07:00' AND orders.status IN ('delivered', 'returned') GROUP BY order_items.order_id) SELECT regions.province, channels.channel_name, COUNT(*) AS total_orders, COALESCE(SUM(CASE WHEN orders.status = 'delivered' THEN oi_agg.items_price_vnd WHEN orders.status = 'returned' THEN -oi_agg.items_price_vnd ELSE 0 END), 0) AS revenue FROM orders JOIN oi_agg ON orders.order_id = oi_agg.order_id JOIN customers ON orders.customer_id = customers.customer_id JOIN regions ON customers.province = regions.province JOIN channels ON orders.channel_id = channels.channel_id WHERE orders.purchase_date >= '2026-09-25T00:00:00+07:00' AND orders.purchase_date < '2026-09-26T00:00:00+07:00' AND regions.province = 'Đắk Lắk' AND orders.status IN ('delivered', 'returned') GROUP BY regions.province, channels.channel_name ORDER BY revenue DESC LIMIT 10",
+      "subscriptionId": "net-revenue-by-province-daily",
+      "recipientId": "finance_lead_uc10_retest_v5",
+      "recipientRole": "finance",
+      "severity": "critical",
+      "direction": "drop",
+      "date": "2026-09-25",
+      "fingerprint": "488f5dfc0f78680d9f7b337f35c20992133551fdc52d96f071fbe1af8daf0caa",
+      "message": "Phát hiện metric:net_revenue giảm đột biến vào ngày 2026-09-25 (z=-3.33, WoW=-33.8%). Vùng ảnh hưởng chính: regions.province = 'Đắk Lắk' AND channels.channel_name = 'TikTok Shop'."
+    }
+  }
+]
