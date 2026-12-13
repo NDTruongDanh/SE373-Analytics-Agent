@@ -18,7 +18,7 @@ export { DETAIL_QUERY_LIMIT } from "../constants.js";
 
 export type SafetyGateResult =
   | { verdict: "pass"; sql: string }
-  | { verdict: "deny"; error: DbToolError }
+  | { verdict: "deny"; error: DbToolError; groupedJoinRejected?: true }
   | { verdict: "needs_clarification"; reason: string; table: string };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -606,9 +606,16 @@ export function localQuerySafetyGate(
 ): SafetyGateResult {
   const badJoin = unconditionedJoin(guard.ast, sql);
   if (badJoin) {
+    const groupedCte = findNodes(guard.ast, "CommonTableExpr").some((cte) =>
+      findNodes(cte, "SelectStmt").some((node) => {
+        const group = asRecord(node)?.["groupClause"];
+        return Array.isArray(group) && group.length > 0;
+      }),
+    );
     return {
       verdict: "deny",
       error: dbToolError("FORBIDDEN_STATEMENT", badJoin),
+      ...(groupedCte ? { groupedJoinRejected: true } : {}),
     };
   }
   let sensitive: ReturnType<typeof sensitiveRef>;
