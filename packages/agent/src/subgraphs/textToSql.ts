@@ -13,7 +13,9 @@ import {
   estimateCostUsd,
   invokeJsonWithUsage,
   invokeWithUsage,
+  promptText,
   unaccountedUsage,
+  type ModelInput,
   type PlainJsonModelLike,
 } from "../telemetry/usage.js";
 import {
@@ -37,7 +39,7 @@ import {
   type ExecutorRunInput,
   type McpToolCaller,
 } from "../queryExecutor/executor.js";
-import { buildGovernedQueryFromIntent } from "../queryExecutor/index.js";
+import { buildGovernedQueryFromIntent, normalizeMetricName } from "../queryExecutor/index.js";
 import { setTransientQueryBuffer } from "../queryExecutor/transientBuffer.js";
 import {
   callMcpTool,
@@ -67,6 +69,7 @@ import {
   findRestrictedColumnMention,
   isFabricatedEstimateRequest,
   loadSemanticCatalogIds,
+  loadSemanticChunkAliases,
   loadSemanticJoinEdges,
 } from "../semantic/catalog.js";
 import { isVietnamese } from "../answer/grounding.js";
@@ -79,7 +82,7 @@ import {
   type SemanticSearchFn,
 } from "../semantic/retrieveSemantic.js";
 import {
-  buildIntentPrompt,
+  buildIntentPromptMessages,
   entityCoverage,
   foldAscii,
   matchEntityInCatalog,
@@ -122,7 +125,7 @@ export interface IntentModelLike {
     schema: typeof IntentProposalSchema,
     opts?: { name?: string; includeRaw?: boolean },
   ): {
-    invoke(input: string, config?: { callbacks?: Callbacks }): Promise<z.input<typeof IntentProposalSchema>>;
+    invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<z.input<typeof IntentProposalSchema>>;
   };
 }
 
@@ -578,6 +581,131 @@ function selectedRangeCountIntent(state: AgentState): AgentState["intent"] {
   return { ...state.intent, metric: "order_item_count" };
 }
 
+const SUPPLEMENTAL_METRIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  order_count: ["so don"],
+  net_revenue: ["doanh so"],
+};
+
+function tokenizeMetricPhrase(phrase: string): string[] {
+  const folded = foldAscii(phrase);
+  return folded ? folded.split(/\s+/).filter(Boolean) : [];
+}
+
+function metricPhrasesForOption(
+  option: string,
+  chunkAliases: ReadonlyMap<string, readonly string[]>,
+): string[][] {
+  const seen = new Set<string>();
+  const phrases: string[][] = [];
+  const addPhrase = (raw: string) => {
+    const tokens = tokenizeMetricPhrase(raw);
+    if (tokens.length === 0) return;
+    const key = tokens.join(" ");
+    if (seen.has(key)) return;
+    seen.add(key);
+    phrases.push(tokens);
+  };
+
+  addPhrase(option);
+  addPhrase(option.replace(/^metric:/, "").replaceAll("_", " "));
+  const canonical = normalizeMetricName(option);
+  if (canonical) {
+    addPhrase(canonical);
+    addPhrase(canonical.replaceAll("_", " "));
+    for (const alias of chunkAliases.get(`metric:${canonical}`) ?? []) {
+      addPhrase(alias);
+    }
+    for (const alias of SUPPLEMENTAL_METRIC_ALIASES[canonical] ?? []) {
+      addPhrase(alias);
+    }
+  }
+  return phrases;
+}
+
+interface TokenSpan {
+  start: number;
+  end: number;
+}
+
+function maximalTokenSpans(
+  qTokens: readonly string[],
+  phrases: readonly (readonly string[])[],
+): TokenSpan[] {
+  const found: TokenSpan[] = [];
+  const seen = new Set<string>();
+  for (const phrase of phrases) {
+    const len = phrase.length;
+    if (len === 0 || len > qTokens.length) continue;
+    for (let start = 0; start <= qTokens.length - len; start += 1) {
+      let matched = true;
+      for (let j = 0; j < len; j += 1) {
+        if (qTokens[start + j] !== phrase[j]) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) continue;
+      const end = start + len;
+      const key = `${start}:${end}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        found.push({ start, end });
+      }
+    }
+  }
+  return found.filter(
+    (span) =>
+      !found.some(
+        (other) =>
+          other.start <= span.start &&
+          other.end >= span.end &&
+          (other.start < span.start || other.end > span.end),
+      ),
+  );
+}
+
+const DISJUNCTION_GAP_TOKENS = new Set(["hoac", "hay", "or"]);
+
+function areMetricsExplicitlyCoRequested(
+  question: string,
+  options: readonly string[],
+): boolean {
+  if (options.length < 2) return false;
+  const qTokens = tokenizeMetricPhrase(question);
+  if (qTokens.length === 0) return false;
+  const chunkAliases = loadSemanticChunkAliases();
+  const spansByOption = options.map((opt) =>
+    maximalTokenSpans(qTokens, metricPhrasesForOption(opt, chunkAliases)),
+  );
+  if (spansByOption.some((spans) => spans.length === 0)) return false;
+
+  const chosen: TokenSpan[] = [];
+  const backtrack = (idx: number): boolean => {
+    if (idx === spansByOption.length) {
+      const sorted = [...chosen].sort((a, b) => a.start - b.start);
+      for (let i = 1; i < sorted.length; i += 1) {
+        const prev = sorted[i - 1]!;
+        const next = sorted[i]!;
+        const gap = qTokens.slice(prev.end, next.start);
+        if (gap.length === 1 && DISJUNCTION_GAP_TOKENS.has(gap[0]!)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    for (const candidate of spansByOption[idx]!) {
+      if (chosen.some((c) => c.start < candidate.end && candidate.start < c.end)) {
+        continue;
+      }
+      chosen.push(candidate);
+      if (backtrack(idx + 1)) return true;
+      chosen.pop();
+    }
+    return false;
+  };
+  return backtrack(0);
+}
+
 function clarificationForAmbiguousMetric(
   state: AgentState,
 ): PendingClarification | "exhausted" | null {
@@ -585,6 +713,7 @@ function clarificationForAmbiguousMetric(
   const options = [...new Set(state.intent.requestedMetrics.map((metric) => metric.trim()))]
     .filter((metric) => metric.length > 0);
   if (options.length < 2 || options.length > 4) return null;
+  if (areMetricsExplicitlyCoRequested(state.question, options)) return null;
   if (state.clarificationAttempts >= 2) {
     return "exhausted";
   }
@@ -1092,7 +1221,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       return buildRepeatDenialRefusal(state, [], {}, rt);
     }
 
-    const skill = loadSkill("text-to-sql", { emit: rt.emit });
+    loadSkill("text-to-sql", { emit: rt.emit });
     const { transport } = readRunContext(rt);
     const understandTools: string[] = [];
 
@@ -1160,9 +1289,8 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       }
     }
 
-    const prompt = buildIntentPrompt({
+    const prompt = buildIntentPromptMessages({
       question: state.question,
-      skillContract: skill.contract,
       catalogTables,
       semanticChunks: preStateChunks,
       analysisState: state.analysisState,
@@ -1360,7 +1488,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           budget.tokensUsed - startTokens +
           (realTokens > 0
             ? realTokens
-            : estimateTokens(prompt, JSON.stringify(intent))),
+            : estimateTokens(promptText(prompt), JSON.stringify(intent))),
       },
     };
   };
@@ -1972,6 +2100,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       clarificationUpdate = { ...clarificationUpdate, intent };
     }
     const reconciliationRange = reconciliationMonthRange(activeState.question);
+    const textToSqlSkillContract = loadSkill("text-to-sql").contract;
     const runQuery = (initialSql?: string) => {
       const { intent } = activeState;
       const governedIntent = reconciliationRange && intent.timeRange === reconciliationRange
@@ -1995,6 +2124,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         intent,
         analysisContext: {
           metric: intent.metric,
+          ...(intent.requestedMetrics.length > 0
+            ? { requestedMetrics: intent.requestedMetrics }
+            : {}),
           dimensions: intent.dimensions,
           filters: intent.filters,
           timeRange: intent.timeRange,
@@ -2003,6 +2135,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         candidateTables: includeOrders ? [...tables, "orders"] : tables,
         catalogTables: effectiveCatalogTables,
         references,
+        skillContracts: [textToSqlSkillContract],
         principal: identity,
         budget,
         callbacks: rt.config.callbacks,
