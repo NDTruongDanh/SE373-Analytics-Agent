@@ -17,5 +17,6 @@ describe("UC10 global anomaly segment oracle", () => {
     expect(meetsMinimumWowDrop(-51.1, 50)).toBe(true);
     expect(meetsMinimumWowDrop(-33.7, 50)).toBe(false);
     expect(meetsMinimumWowDrop(undefined, 50)).toBe(false);
+    expect(meetsMinimumWowDrop(null, 50)).toBe(false);
   });
 });
