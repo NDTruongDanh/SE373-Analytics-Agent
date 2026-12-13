@@ -29,7 +29,9 @@ export interface DescribedTable {
 export interface SqlPromptInput {
   question: string;
   timeRange?: string | null;
-  analysisContext?: Pick<AnalysisState, "metric" | "dimensions" | "filters" | "timeRange">;
+  analysisContext?: Pick<AnalysisState, "metric" | "dimensions" | "filters" | "timeRange"> & {
+    requestedMetrics?: readonly string[];
+  };
   recentTurns?: readonly Pick<TurnSummary, "question" | "summary" | "status">[];
   described: DescribedTable[];
   references?: string[];
@@ -138,6 +140,9 @@ export function buildSqlProposalPromptMessages(input: SqlPromptInput): PromptMes
     userParts.push("", "<merged-analysis-intent>",
       redactPII(serializeUntrusted({
         metric: input.analysisContext.metric,
+        ...(input.analysisContext.requestedMetrics?.length
+          ? { requestedMetrics: input.analysisContext.requestedMetrics.slice(0, 10) }
+          : {}),
         dimensions: input.analysisContext.dimensions.slice(0, 10),
         filters: input.analysisContext.filters.slice(0, 16),
         timeRange: input.analysisContext.timeRange,
