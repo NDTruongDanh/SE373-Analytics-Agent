@@ -569,7 +569,7 @@ export function DictionaryPage() {
               </TabsContent>
 
               <TabsContent value="schema" className="space-y-3 pt-3">
-                <div>
+                <div className="overflow-hidden rounded-lg border border-border bg-card">
                   <Table>
                     <TableHeader>
                       <TableRow>

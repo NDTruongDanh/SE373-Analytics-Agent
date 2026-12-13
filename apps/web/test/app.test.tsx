@@ -5,7 +5,7 @@ import type { SQLAnswer } from "@shared/contracts";
 import { App } from "../src/app.js";
 import { ResultDrawer } from "../src/drawer.js";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); window.localStorage.clear(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 function sse(event: string, data: unknown): Response {
   const envelope = { event, runId: "run-1", threadId: "chat:thread-1", data };
@@ -42,9 +42,8 @@ describe("chat interface", () => {
     fireEvent.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
     const event = { event: "sql_generated", runId: "run-1", threadId: "thread-1", data: { phase: "display", sql: "SELECT status FROM orders" } };
     streamController.enqueue(new TextEncoder().encode(`event: sql_generated\ndata: ${JSON.stringify(event)}\n\n`));
-    expect(screen.queryByRole("button", { name: /SQL & nguồn tham chiếu/ })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Chi tiết" }));
-    expect(screen.getByTestId("workspace-side-panel")).toHaveTextContent("SELECT status FROM orders");
+    fireEvent.click(await screen.findByRole("button", { name: /SQL & nguồn tham chiếu/ }));
+    expect(screen.getByText("SELECT status FROM orders")).toBeTruthy();
     expect(screen.queryByText("Đã hoàn tất câu trả lời.")).toBeNull();
     const completed = { ...event, event: "completed", data: { answerText: "Xong" } };
     streamController.enqueue(new TextEncoder().encode(`event: completed\ndata: ${JSON.stringify(completed)}\n\n`));
@@ -216,7 +215,11 @@ describe("chat interface", () => {
     const previewTable = screen.getByTestId("insight-preview-table");
     expect(previewTable.querySelectorAll('tr[data-highlighted-row="true"]')).toHaveLength(1);
     expect(previewTable.querySelectorAll('td[data-highlighted-cell="true"]')).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /SQL & nguồn tham chiếu/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /SQL & nguồn tham chiếu/ }));
+    const drawerDetails = document.getElementById("result-details")!;
+    expect(drawerDetails.querySelectorAll('tr[data-highlighted-row="true"]')).toHaveLength(1);
+    expect(drawerDetails.querySelectorAll('td[data-highlighted-cell="true"]')).toHaveLength(1);
   });
 
   it("shows Phase 1 text, lets user stop Phase 2 visualization, and renders a raw data table fallback", async () => {

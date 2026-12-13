@@ -54,7 +54,7 @@ function PreviewRows({
         </h3>
       </div>
       {rows.length > 0 ? (
-        <div className="table-wrap">
+        <div className="table-wrap overflow-hidden rounded-lg border border-border bg-card">
           <Table>
             <TableHeader>
               <TableRow>
