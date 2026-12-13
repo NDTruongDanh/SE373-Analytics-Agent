@@ -15,7 +15,7 @@ import {
   Tag,
 } from "@openuidev/react-ui";
 import { BarChart3, Code2, Database, FileSearch, ListChecks, X } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { useLocation } from "react-router";
 import { InsightChart } from "@/charts";
 import { RcaExecutionView } from "@/components/shell/RcaExecutionView";
@@ -41,7 +41,8 @@ export function SidePanel() {
 
   const location = useLocation();
   const prevPathnameRef = useRef(location.pathname);
-  const draggingRef = useRef(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const dragStart = useRef<{ x: number; width: number } | null>(null);
 
   useEffect(() => {
     if (prevPathnameRef.current !== location.pathname) {
@@ -65,12 +66,12 @@ export function SidePanel() {
 
   useEffect(() => {
     function onMouseMove(event: MouseEvent) {
-      if (!draggingRef.current) return;
-      const desired = window.innerWidth - event.clientX;
+      if (!dragStart.current) return;
+      const desired = dragStart.current.width + dragStart.current.x - event.clientX;
       setSidePanelWidth(clampSidePanelWidth(desired, window.innerWidth));
     }
     function onMouseUp() {
-      draggingRef.current = false;
+      dragStart.current = null;
     }
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
@@ -90,7 +91,7 @@ export function SidePanel() {
   return (
     <div
       data-testid="workspace-side-panel"
-      className="fixed inset-0 z-40 flex bg-background/80 backdrop-blur-[1px] md:static md:inset-auto md:z-auto md:bg-transparent md:backdrop-blur-none"
+      className="fixed inset-0 z-40 flex bg-background/80 backdrop-blur-[1px] lg:static lg:max-w-[calc(100%-20rem)] lg:shrink-0 lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none"
     >
       <div
         role="separator"
@@ -98,27 +99,29 @@ export function SidePanel() {
         aria-label="Thay đổi độ rộng bảng chi tiết"
         onMouseDown={(event) => {
           event.preventDefault();
-          draggingRef.current = true;
+          const width = panelRef.current?.getBoundingClientRect().width;
+          if (width) dragStart.current = { x: event.clientX, width };
         }}
-        className="hidden w-1.5 shrink-0 cursor-ew-resize items-center justify-center transition-colors hover:bg-primary/20 md:flex"
+        className="hidden w-2 shrink-0 cursor-ew-resize items-center justify-center transition-colors hover:bg-primary/20 lg:flex"
       >
         <span className="h-10 w-0.5 rounded-full bg-border" aria-hidden="true" />
       </div>
 
       <aside
-        style={{ width: undefined }}
-        className="flex h-full w-full flex-col overflow-hidden bg-panel md:my-2 md:mr-2 md:h-auto md:rounded-l-3xl md:rounded-r-2xl md:border md:border-border md:shadow-lg"
+        ref={panelRef}
+        aria-label="Bảng chi tiết"
+        style={{ "--inspector-width": sidePanelWidth + "px" } as CSSProperties}
+        className="flex h-full w-full flex-col overflow-hidden bg-panel lg:my-2 lg:me-2 lg:h-auto lg:w-(--inspector-width) lg:rounded-l-3xl lg:rounded-r-2xl lg:border lg:border-border lg:shadow-lg"
       >
         <div
-          className="flex h-full flex-col"
-          style={{ width: typeof window !== "undefined" && window.innerWidth >= 768 ? sidePanelWidth : undefined }}
+          className="flex h-full min-w-0 flex-col"
         >
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-5 py-3.5">
-            <div className="min-w-0">
-              <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-3">
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="text-xs font-medium text-muted-foreground">
                 Inspector
               </div>
-              <h2 className="truncate font-display text-sm font-semibold text-foreground">
+              <h2 className="wrap-anywhere font-display text-base font-semibold text-foreground">
                 {inspectorPayload.title}
               </h2>
             </div>
@@ -132,13 +135,13 @@ export function SidePanel() {
             />
           </div>
 
-          <div className="flex min-h-0 flex-1 flex-col px-5 py-3">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col px-4 py-3">
             <Tabs
               value={inspectorTab}
               onValueChange={(value) => setInspectorTab(value as InspectorTab)}
-              className="flex min-h-0 flex-1 flex-col"
+              className="flex min-h-0 min-w-0 flex-1 flex-col"
             >
-              <TabsList variant="iconTitle" className="shrink-0 flex-wrap">
+              <TabsList variant="iconTitle" className="shrink-0 flex-nowrap">
                 <TabsTrigger
                   value="sql"
                   text="SQL"
@@ -169,7 +172,7 @@ export function SidePanel() {
               </TabsList>
 
               {inspectorPayload.execution && (
-                <TabsContent value="execution" className="nao-scrollbar mt-3 min-h-0 flex-1 overflow-y-auto">
+                <TabsContent value="execution" className="nao-scrollbar min-h-0 flex-1 overflow-y-auto">
                   <RcaExecutionView
                     key={inspectorPayload.turnId}
                     execution={inspectorPayload.execution}
@@ -178,7 +181,7 @@ export function SidePanel() {
                 </TabsContent>
               )}
 
-              <TabsContent value="sql" className="nao-scrollbar mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto">
+              <TabsContent value="sql" className="nao-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto">
                 {inspectorPayload.sqlWithheld ? (
                   <Callout
                     variant="warning"
@@ -203,7 +206,7 @@ export function SidePanel() {
                 )}
               </TabsContent>
 
-              <TabsContent value="data" className="nao-scrollbar mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto">
+              <TabsContent value="data" className="nao-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto">
                 {inspectorPayload.previewWithheld ? (
                   <Callout
                     variant="warning"
@@ -212,7 +215,7 @@ export function SidePanel() {
                   />
                 ) : rows.length > 0 ? (
                   <>
-                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                       <span>Xem trước dữ liệu ({rows.length}/50 dòng)</span>
                       {inspectorPayload.resultTruncated && (
                         <Tag text="Đã cắt bớt" size="sm" variant="warning" />
@@ -251,7 +254,7 @@ export function SidePanel() {
                 )}
               </TabsContent>
 
-              <TabsContent value="chart" className="nao-scrollbar mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto">
+              <TabsContent value="chart" className="nao-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto">
                 {inspectorPayload.viz ? (
                   <>
                     <InsightChart
@@ -259,6 +262,7 @@ export function SidePanel() {
                       report={inspectorPayload.viz.report}
                       lang={inspectorPayload.viz.openuiLang}
                       streaming={false}
+                      saveable={!inspectorPayload.viz.streaming}
                     />
                     {inspectorPayload.viz.report.chartReason && (
                       <Callout
@@ -275,17 +279,17 @@ export function SidePanel() {
                 )}
               </TabsContent>
 
-              <TabsContent value="sources" className="nao-scrollbar mt-3 min-h-0 flex-1 space-y-4 overflow-y-auto">
+              <TabsContent value="sources" className="nao-scrollbar min-h-0 flex-1 space-y-4 overflow-y-auto">
                 {(inspectorPayload.runId || inspectorPayload.threadId) && (
-                  <div className="space-y-1 rounded-xl border border-border bg-card p-3 text-xs">
+                  <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card p-3 text-sm wrap-anywhere">
                     <div className="font-medium text-foreground">Định danh phiên</div>
                     {inspectorPayload.runId && (
-                      <div className="font-mono text-[11px] text-muted-foreground">
+                      <div className="font-mono text-xs wrap-anywhere text-muted-foreground">
                         runId: {inspectorPayload.runId}
                       </div>
                     )}
                     {inspectorPayload.threadId && (
-                      <div className="font-mono text-[11px] text-muted-foreground">
+                      <div className="font-mono text-xs wrap-anywhere text-muted-foreground">
                         threadId: {inspectorPayload.threadId}
                       </div>
                     )}
@@ -295,7 +299,7 @@ export function SidePanel() {
                 <div className="space-y-2">
                   <div className="text-xs font-medium text-foreground">Bảng đã sử dụng</div>
                   {inspectorPayload.tablesUsed.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {inspectorPayload.tablesUsed.map((table) => (
                         <Tag key={table} text={table} size="sm" variant="neutral" />
                       ))}
@@ -308,7 +312,7 @@ export function SidePanel() {
                 {inspectorPayload.toolsCalled && inspectorPayload.toolsCalled.length > 0 && (
                   <div className="space-y-2">
                     <div className="text-xs font-medium text-foreground">Công cụ MCP đã gọi</div>
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-2">
                       {inspectorPayload.toolsCalled.map((tool, index) => (
                         <Tag key={`${tool}-${index}`} text={tool} size="sm" variant="info" />
                       ))}
@@ -323,18 +327,18 @@ export function SidePanel() {
                       {inspectorPayload.citations.map((citation, index) => (
                         <li
                           key={`${citation.source}-${index}`}
-                          className="rounded-xl border border-border bg-card p-3 text-xs"
+                          className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card p-3 text-sm wrap-anywhere"
                         >
                           <div className="font-mono font-medium text-foreground">
                             {citation.title ?? citation.source}
                           </div>
                           {citation.title && (
-                            <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                            <div className="font-mono text-xs wrap-anywhere text-muted-foreground">
                               {citation.source}
                             </div>
                           )}
                           {citation.snippet && (
-                            <p className="mt-1.5 text-muted-foreground">{citation.snippet}</p>
+                            <p className="text-muted-foreground">{citation.snippet}</p>
                           )}
                         </li>
                       ))}

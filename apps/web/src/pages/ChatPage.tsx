@@ -1,5 +1,5 @@
 import type { EvidencePointer } from "@shared/contracts";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { describeSseEvent, extractAnswerArtifacts } from "@/chat";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { EmptyChatHome } from "@/components/chat/EmptyChatHome";
@@ -52,6 +52,11 @@ export function ChatPage({ session }: ChatPageProps) {
     handleRetryLast,
   } = session;
 
+  const promptHistory = useMemo(
+    () => history.flatMap((message) => message.role === "user" ? [message.text] : []),
+    [history],
+  );
+
   const activePromptDraft = workspace?.activePromptDraft ?? "";
   const setActivePromptDraft = workspace?.setActivePromptDraft;
   const prepareInspector = workspace?.prepareInspector;
@@ -77,6 +82,7 @@ export function ChatPage({ session }: ChatPageProps) {
       answerDetail,
       rootCause,
       viz,
+      streaming,
       resultPreview,
       runId,
       threadId,
@@ -160,6 +166,7 @@ export function ChatPage({ session }: ChatPageProps) {
                 openuiLang: viz.openuiLang,
                 resultPreview: viz.resultPreview ?? preview ?? [],
                 resultTruncated: viz.truncated,
+                ...(streaming ? { streaming: true } : {}),
                 ...(viz.narrativeDowngraded !== undefined
                   ? { narrativeDowngraded: viz.narrativeDowngraded }
                   : {}),
@@ -190,6 +197,7 @@ export function ChatPage({ session }: ChatPageProps) {
         answerDetail: state.answerDetail,
         rootCause: state.rootCause,
         viz: state.viz,
+        streaming: true,
         runId: state.runId,
         threadId: state.threadId,
       });
@@ -270,7 +278,7 @@ export function ChatPage({ session }: ChatPageProps) {
   return (
     <section
       aria-label="Cuộc trò chuyện"
-      className="chat-canvas flex h-full min-h-0 flex-1 flex-col"
+      className="@container flex h-full min-h-0 flex-1 flex-col"
     >
       {isEmpty ? (
         <EmptyChatHome
@@ -312,6 +320,7 @@ export function ChatPage({ session }: ChatPageProps) {
             approvalMode={approvalMode}
             onApprovalModeChange={setApprovalMode}
             threadId={activeThreadId}
+            promptHistory={promptHistory}
             busy={busy}
             waiting={waiting}
             docked

@@ -49,6 +49,7 @@ export interface InspectorPayload {
     resultPreview: Record<string, unknown>[];
     resultTruncated: boolean;
     narrativeDowngraded?: boolean;
+    streaming?: boolean;
   };
 }
 

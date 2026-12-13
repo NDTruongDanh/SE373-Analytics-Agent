@@ -2,13 +2,13 @@ import type { SavedThreadSummary } from "@/contexts/WorkspaceContext";
 
 const THREADS_STORAGE_KEY = "se373:workspace:threads:v1";
 const ACTIVE_THREAD_STORAGE_KEY = "se373:workspace:active-thread:v1";
-const PANEL_WIDTH_STORAGE_KEY = "se373:workspace:side-panel-width:v1";
+const PANEL_WIDTH_STORAGE_KEY = "se373:workspace:side-panel-width:v2";
 const MAX_THREADS = 40;
 const MAX_MESSAGES_PER_THREAD = 50;
 
 export const SIDE_PANEL_MIN_WIDTH = 288;
 export const CHAT_MIN_WIDTH = 320;
-export const SIDE_PANEL_DEFAULT_WIDTH = 520;
+export const SIDE_PANEL_DEFAULT_WIDTH = 640;
 
 export interface StoredThreadRecord extends SavedThreadSummary {
   history: unknown[];

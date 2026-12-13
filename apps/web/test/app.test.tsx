@@ -206,11 +206,16 @@ describe("chat interface", () => {
     const chartEl = await screen.findByTestId("insight-chart");
     expect(chartEl.getAttribute("data-streaming")).toBe("false");
     expect(screen.getByTestId("insight-panel")).toBeInTheDocument();
-    expect(screen.getByTestId("insight-chart-reason").textContent).toContain("biểu đồ cột");
+    expect(screen.queryByTestId("insight-chart-reason")).not.toBeInTheDocument();
     const caveats = screen.getByTestId("insight-caveats");
     expect(within(caveats).getByText(/6 ngày/)).toBeInTheDocument();
     expect(within(caveats).getByText(/đã bị cắt bớt/i)).toBeInTheDocument();
 
+    expect(screen.queryByTestId("insight-preview-table")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Bảng số liệu" }));
+    expect(screen.getByTestId("insight-preview-table")).toBeInTheDocument();
+    expect(screen.queryByTestId("insight-chart")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Biểu đồ" }));
     const badge = screen.getByTestId("evidence-badge");
     fireEvent.click(badge);
     const previewTable = screen.getByTestId("insight-preview-table");

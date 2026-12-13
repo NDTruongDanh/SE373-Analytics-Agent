@@ -259,6 +259,44 @@ describe("nao-style OpenUI workspace shell", () => {
     expect(titles()).toEqual([...initialOrder].reverse());
   });
 
+  it("recalls sent prompts in the current thread and restores the draft at the end", async () => {
+    window.localStorage.setItem("se373:workspace:threads:v1", JSON.stringify([{
+      id: "thread-history",
+      title: "Lịch sử câu hỏi",
+      updatedAt: "2026-12-12T12:00:00.000Z",
+      messageCount: 3,
+      history: [
+        { role: "user", text: "Câu hỏi đầu" },
+        { role: "assistant", text: "Câu trả lời" },
+        { role: "user", text: "Câu hỏi mới\nCó hai dòng" },
+      ],
+    }]));
+    const user = userEvent.setup();
+    render(<App initialEntries={["/"]} />);
+
+    await user.click(screen.getByRole("button", { name: "Lịch sử câu hỏi" }));
+    const composer = screen.getByLabelText<HTMLTextAreaElement>("Câu hỏi");
+    await user.type(composer, "Bản nháp");
+    await user.keyboard("{ArrowUp}");
+    expect(composer).toHaveValue("Câu hỏi mới\nCó hai dòng");
+    await user.keyboard("{ArrowUp}{ArrowUp}");
+    expect(composer).toHaveValue("Câu hỏi đầu");
+    await user.keyboard("{ArrowDown}");
+    expect(composer).toHaveValue("Câu hỏi mới\nCó hai dòng");
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(composer).toHaveValue("Bản nháp");
+
+    fireEvent.change(composer, { target: { value: "Dòng một\nDòng hai" } });
+    composer.setSelectionRange(composer.value.length, composer.value.length);
+    expect(fireEvent.keyDown(composer, { key: "ArrowUp" })).toBe(true);
+    expect(composer).toHaveValue("Dòng một\nDòng hai");
+
+    await user.click(screen.getByRole("button", { name: "Cuộc hội thoại mới" }));
+    const emptyComposer = screen.getByLabelText("Câu hỏi");
+    fireEvent.keyDown(emptyComposer, { key: "ArrowUp" });
+    expect(emptyComposer).toHaveValue("");
+  });
+
   it("persists chat threads in sidebar, resets on new chat, and restores saved threads", async () => {
     const user = userEvent.setup();
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
@@ -361,11 +399,13 @@ describe("nao-style OpenUI workspace shell", () => {
       ]),
     );
 
-    render(<App initialEntries={["/"]} />);
+    const app = render(<App initialEntries={["/"]} />);
 
     await user.type(screen.getByLabelText("Câu hỏi"), "Doanh thu theo khu vực?");
     await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
     expect(await screen.findByTestId("insight-panel")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Lưu biểu đồ" }));
+    expect(await screen.findByRole("button", { name: "Đã lưu biểu đồ" })).toHaveAttribute("aria-disabled", "true");
 
     expect(screen.queryByRole("button", { name: "Mở bảng chi tiết" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Chi tiết" }));
@@ -381,6 +421,7 @@ describe("nao-style OpenUI workspace shell", () => {
 
     await user.click(within(sidePanel).getByRole("tab", { name: "Biểu đồ" }));
     expect(within(sidePanel).getByTestId("insight-chart")).toBeInTheDocument();
+    expect(within(sidePanel).getByRole("button", { name: "Đã lưu biểu đồ" })).toHaveAttribute("aria-disabled", "true");
     expect(
       within(sidePanel).getByText("So sánh doanh thu theo khu vực bằng biểu đồ cột."),
     ).toBeInTheDocument();
@@ -396,6 +437,19 @@ describe("nao-style OpenUI workspace shell", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("workspace-side-panel")).not.toBeInTheDocument();
     });
+
+    await user.click(screen.getByRole("link", { name: "Biểu đồ đã lưu" }));
+    expect(screen.getByRole("heading", { name: "Biểu đồ đã lưu" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Xem biểu đồ" })).toHaveLength(1);
+    app.unmount();
+
+    render(<App initialEntries={["/saved-charts"]} />);
+    await user.click(screen.getByRole("button", { name: "Xem biểu đồ" }));
+    expect(screen.getByTestId("insight-chart")).toHaveAttribute("data-chart-type", "bar");
+    expect(within(screen.getByRole("main")).getAllByText("Doanh thu theo khu vực?")).toHaveLength(1);
+    expect(within(screen.getByTestId("insight-chart")).getByText("Khu vực Nam dẫn đầu với 5,200M VND.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Xóa biểu đồ Doanh thu theo khu vực?" }));
+    expect(await screen.findByText(/Chưa có biểu đồ nào được lưu/)).toBeInTheDocument();
   });
 
   it("navigates Context Hub items and OpenUI tabs and triggers semantic reindex", async () => {

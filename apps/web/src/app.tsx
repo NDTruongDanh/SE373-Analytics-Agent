@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, type MutableRefObject } from "react";
-import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router";
+import { BrowserRouter, MemoryRouter, Route, Routes, useMatch } from "react-router";
 import { MobileNavigation, Sidebar } from "@/components/shell/Sidebar";
 import { SidePanel } from "@/components/shell/SidePanel";
 import { TopHeader } from "@/components/shell/TopHeader";
@@ -8,11 +8,12 @@ import { AppThemeProvider } from "@/contexts/ThemeContext";
 import { WorkspaceProvider } from "@/contexts/WorkspaceContext";
 import { useChatSession } from "@/hooks/useChatSession";
 import { createQueryClient } from "@/lib/queryClient";
+import { cn } from "@/lib/utils";
 import { AlertsPage } from "@/pages/AlertsPage";
 import { ChatPage } from "@/pages/ChatPage";
 import { EvalTracesPage } from "@/pages/EvalTracesPage";
+import { SavedChartsPage } from "@/pages/SavedChartsPage";
 import "@/styles.css";
-import "@/progress.css";
 
 export interface AppProps {
   initialEntries?: string[];
@@ -29,6 +30,7 @@ function WorkspaceContent({
   threadActionsRef: MutableRefObject<ThreadActions | null>;
 }) {
   const chat = useChatSession();
+  const isChat = useMatch("/") !== null;
   threadActionsRef.current = {
     onSelectThread: chat.handleSelectThread,
     onStartNewChat: chat.handleStartNewChat,
@@ -38,13 +40,14 @@ function WorkspaceContent({
     <MobileNavigation>
       <div className="flex h-full overflow-clip bg-background text-foreground">
         <Sidebar />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <TopHeader />
+        <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", isChat && "chat-canvas")}>
+          <TopHeader overChat={isChat} />
           <div className="flex min-h-0 flex-1 overflow-clip">
             <main className="nao-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto">
               <Routes>
                 <Route path="/" element={<ChatPage session={chat} />} />
                 <Route path="/alerts" element={<AlertsPage />} />
+                <Route path="/saved-charts" element={<SavedChartsPage />} />
                 <Route path="/evals" element={<EvalTracesPage />} />
               </Routes>
             </main>
