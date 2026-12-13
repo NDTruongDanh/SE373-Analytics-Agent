@@ -298,7 +298,7 @@ describe("K7-safe answer streaming", () => {
     const update = await synth(makeState(), makeRuntime(events));
 
     expect(call).toBe(2);
-    expect(update.answerText).toBe("Khu vực Nam ghi nhận 5200. Khu vực Bac ghi nhận 2800.");
+    expect(update.answerText).toBe("Khu vực Nam ghi nhận 5200.\n\nKhu vực Bac ghi nhận 2800.");
     let rendered = "";
     for (const event of events) {
       if (event.type !== "answer_delta") continue;
