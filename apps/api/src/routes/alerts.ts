@@ -2,14 +2,17 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { Router, type Request, type Response } from "express";
-import { callMcpTool } from "@shared/agent";
 import {
   AlertDateSchema,
   InMemoryAlertHistoryStore,
   JsonlDigestQueue,
   runAnomalyRunner,
 } from "@shared/agent/alerts";
-import { ValidatedQueryExecutor, type McpToolCaller } from "@shared/agent/queryExecutor";
+import {
+  callMcpTool,
+  ValidatedQueryExecutor,
+  type McpToolCaller,
+} from "@shared/agent/queryExecutor";
 import { dbToolError } from "@shared/contracts";
 import { resolveDefaultClient } from "../principals.js";
 import type { AlertRunResult, AppContext } from "../types.js";
