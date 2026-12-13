@@ -1,0 +1,70 @@
+{
+  "attempt": 1,
+  "datasetVersion": "olist-vi-2025-2026-v1",
+  "total": 30,
+  "overall": {
+    "passed": 28,
+    "total": 30,
+    "rate": 0.9333333333333333
+  },
+  "breakdown": {
+    "easy": {
+      "passed": 10,
+      "total": 10,
+      "rate": 1
+    },
+    "medium": {
+      "passed": 12,
+      "total": 12,
+      "rate": 1
+    },
+    "hard": {
+      "passed": 6,
+      "total": 8,
+      "rate": 0.75
+    }
+  },
+  "unanswerable": {
+    "passed": 3,
+    "total": 3,
+    "zeroQuery": 3,
+    "answerText": "NOT VERIFIED: runner does not export successful answerText"
+  },
+  "rateLimited": {
+    "count": 0,
+    "total": 30
+  },
+  "repairRecovery": {
+    "denominator": 1,
+    "numerator": 1,
+    "rate": 1,
+    "completeMapping": true,
+    "definition": "First failed SQL proposal produces repair nextAttempt=2; recovery requires later successful run_query and final ok."
+  },
+  "missingMapping": [],
+  "repairEvidence": [
+    {
+      "id": "uc01-22",
+      "runId": "b45dca2b-5ab5-40dc-a1b9-5139b93be303",
+      "firstFailed": true,
+      "recovered": true,
+      "repairs": 1,
+      "runQueryCount": 1,
+      "status": "ok",
+      "exPass": true,
+      "trace": "results\\stability\\uc01\\retest-20261213-7ecb1af\\attempt-1\\tmp\\se373-eval-DEI1a9\\b45dca2b-5ab5-40dc-a1b9-5139b93be303.jsonl"
+    }
+  ],
+  "failed": [
+    {
+      "id": "uc01-25",
+      "status": "error",
+      "note": "row count differs: actual 0, gold 1; reason: Caveat: budget_exceeded (runDeadlineMs); llmCalls=2/20; tokensUsed=6626/60000.\nCompleted:\n- Described table reviews\n- Described table orders\nRemaining:\n- Complete the remaining query execution and result verification\nNo additional model calls or database queries were issued after the budget trip."
+    },
+    {
+      "id": "uc01-27",
+      "status": "error",
+      "note": "resume status differs: actual error, gold ok; row count differs: actual 0, gold 1; resume SQL does not satisfy required pattern: \\bpurchase_date\\s*>=\\s*(?:DATE\\s*)?'2026-07-01'; resume SQL does not satisfy required pattern: \\bpurchase_date\\s*<\\s*(?:DATE\\s*)?'2026-10-01'; resume SQL does not satisfy required pattern: \\bLEFT\\s+(?:OUTER\\s+)?JOIN\\s+(?:public\\.)?channels\\b; resume SQL does not satisfy required pattern: \\b(?:ch|channels)\\.channel_id\\s+IS\\s+NULL\\b; resume answer does not state the reference count; reason: Caveat: budget_exceeded (runDeadlineMs); llmCalls=3/20; tokensUsed=11841/60000.\nCompleted:\n- Described table orders\n- Described table channels\nRemaining:\n- Complete the remaining query execution and result verification\nNo additional model calls or database queries were issued after the budget trip."
+    }
+  ]
+}

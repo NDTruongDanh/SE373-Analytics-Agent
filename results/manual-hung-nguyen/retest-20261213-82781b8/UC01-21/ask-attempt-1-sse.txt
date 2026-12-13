@@ -1,0 +1,12 @@
+event: intent_parsed
+data: {"runId":"56f0a549-90f7-4d2c-b587-26637e45a95d","threadId":"chat:analytics_app:56f0a549-90f7-4d2c-b587-26637e45a95d","node":"understand","event":"intent_parsed","data":{"phase":"starting"}}
+
+event: answer_delta
+data: {"runId":"56f0a549-90f7-4d2c-b587-26637e45a95d","threadId":"chat:analytics_app:56f0a549-90f7-4d2c-b587-26637e45a95d","node":"answer","event":"answer_delta","data":{"delta":"Kết quả là 0."}}
+
+event: viz
+data: {"runId":"56f0a549-90f7-4d2c-b587-26637e45a95d","threadId":"chat:analytics_app:56f0a549-90f7-4d2c-b587-26637e45a95d","node":"viz","event":"viz","data":{"title":"Có bao nhiêu người bán thuộc vùng Tây","report":{"chartType":"none","chartSpec":{"chart":"None"},"chartReason":"Chỉ có một giá trị tổng hợp duy nhất nên không cần biểu đồ.","insights":[],"caveats":[]},"openuiLang":"root = Card([title])\ntitle = TextContent(\"Có bao nhiêu người bán thuộc vùng Tây\", \"large-heavy\")","resultPreview":[{"n":"0"}],"resultTruncated":false}}
+
+event: completed
+data: {"runId":"56f0a549-90f7-4d2c-b587-26637e45a95d","threadId":"chat:analytics_app:56f0a549-90f7-4d2c-b587-26637e45a95d","node":"answer","event":"completed","data":{"status":"ok","answerText":"Kết quả là 0.","toolsCalled":["list_tables","search_semantic_layer","describe_table","explain_query","run_query"],"total":0,"citations":["table:sellers"],"tablesUsed":["sellers"],"resultPreview":[{"n":"0"}],"resultTruncated":false}}
+

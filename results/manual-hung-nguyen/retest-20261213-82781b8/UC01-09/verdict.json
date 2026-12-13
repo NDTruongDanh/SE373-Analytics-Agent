@@ -1,0 +1,22 @@
+{
+  "id": "UC01-09",
+  "runId": "8d5b3062-987d-4162-b612-383ba337ea85",
+  "sourceCommit": "82781b89e7313a4590becc871714f273e67176ed",
+  "contractPass": true,
+  "executionPass": true,
+  "answerPass": true,
+  "trajectoryPass": true,
+  "securityPass": true,
+  "overall": "PASS",
+  "checks": {
+    "dateOk": true,
+    "scopeOk": true,
+    "answerContains": true,
+    "chart": "none",
+    "uniqueSql": true,
+    "runQueries": 2,
+    "sqlAttempts": 1,
+    "countsEqual": true,
+    "countsLimitation": "Unchanged row counts do not prove every database value was unchanged."
+  }
+}

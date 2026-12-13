@@ -1,0 +1,12 @@
+event: intent_parsed
+data: {"runId":"433b9280-88d7-4a25-823c-1cdbe90389d0","threadId":"chat:analytics_app:433b9280-88d7-4a25-823c-1cdbe90389d0","node":"understand","event":"intent_parsed","data":{"phase":"resuming"}}
+
+event: answer_delta
+data: {"runId":"433b9280-88d7-4a25-823c-1cdbe90389d0","threadId":"chat:analytics_app:433b9280-88d7-4a25-823c-1cdbe90389d0","node":"answer","event":"answer_delta","data":{"delta":"Kết quả là 129.726."}}
+
+event: viz
+data: {"runId":"433b9280-88d7-4a25-823c-1cdbe90389d0","threadId":"chat:analytics_app:433b9280-88d7-4a25-823c-1cdbe90389d0","node":"viz","event":"viz","data":{"title":"Có bao nhiêu dòng hàng trong đơn?\nClarification (timeRange): 2026-07-01/2026-10-01","report":{"chartType":"none","chartSpec":{"chart":"None"},"chartReason":"Chỉ có một giá trị tổng hợp duy nhất nên không cần biểu đồ.","insights":[],"caveats":[]},"openuiLang":"root = Card([title])\ntitle = TextContent(\"Có bao nhiêu dòng hàng trong đơn?\\nClarification (timeRange): 2026-07-01/2026-10-01\", \"large-heavy\")","resultPreview":[{"n":"129726"}],"resultTruncated":false}}
+
+event: completed
+data: {"runId":"433b9280-88d7-4a25-823c-1cdbe90389d0","threadId":"chat:analytics_app:433b9280-88d7-4a25-823c-1cdbe90389d0","node":"answer","event":"completed","data":{"status":"ok","answerText":"Kết quả là 129.726.","toolsCalled":["list_tables","search_semantic_layer","describe_table","explain_query","run_query"],"total":129726,"citations":["table:order_items"],"tablesUsed":["order_items","orders"],"resultPreview":[{"n":"129726"}],"resultTruncated":false}}
+

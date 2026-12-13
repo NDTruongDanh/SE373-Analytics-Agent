@@ -43,6 +43,7 @@ const COLUMN_LABEL_MAP: Record<string, string> = {
   payment_value: "Giá trị thanh toán (VNĐ)",
   total_payment: "Giá trị thanh toán (VNĐ)",
   discount_pct: "Mức giảm giá (%)",
+  mom_pct: "Tăng trưởng so với tháng trước (%)",
   score: "Điểm đánh giá",
   avg_score: "Điểm đánh giá",
   rating: "Điểm đánh giá",
@@ -321,7 +322,8 @@ export function displayCellLabel(value: unknown, column?: string): string {
         isoMatch[5] === "00" &&
         (isoMatch[6] === undefined || isoMatch[6] === "00"));
     const isMonthCol = typeof column === "string" && /(month|thang|tháng)/i.test(column);
-    if (isMonthCol || (dayNum === 1 && isoMatch[4] !== undefined && isMidnight)) {
+    const isDayCol = typeof column === "string" && /(day|date|ngay|ngày)/i.test(column);
+    if (isMonthCol || (!isDayCol && dayNum === 1 && isoMatch[4] !== undefined && isMidnight)) {
       return `Tháng ${monthNum}/${year}`;
     }
     return `${dayPadded}/${monthPadded}/${year}`;

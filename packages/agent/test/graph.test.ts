@@ -511,6 +511,7 @@ describe("root graph seam", () => {
 
   it("resumes a line-item count with the selected range and the orders join", async () => {
     const runs: ExecutorRunInput[] = [];
+    let optionCalls = 0;
     const graph = buildRootGraph({
       retrieve: async () => ({}),
       textToSql: {
@@ -520,7 +521,7 @@ describe("root graph seam", () => {
           schemaEntities: ["order_items"], queryMode: "standard_query" as const,
         }) }) },
         executor: {
-          timeRangeOptions: async () => ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"],
+          timeRangeOptions: async () => { optionCalls += 1; return ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"]; },
           run: async (input) => {
             runs.push(input);
             if (!input.timeRange) return { status: "needs_clarification" as const, reason: "time required", table: "order_items", sql: null, attempts: 1 };
@@ -534,6 +535,7 @@ describe("root graph seam", () => {
     expect(pendingFromInterrupt(paused)?.field).toBe("timeRange");
     const out = await graph.invoke(resumeDecision("2026-07-01/2026-10-01"), config);
     expect(out.status).toBe("ok");
+    expect(optionCalls).toBe(1);
     const resumed = runs.find((run) => run.timeRange === "2026-07-01/2026-10-01");
     expect(resumed?.candidateTables).toEqual(expect.arrayContaining(["orders", "order_items"]));
     expect(resumed?.governedQuery?.metrics).toContain("order_item_count");
@@ -546,7 +548,7 @@ describe("root graph seam", () => {
       textToSql: {
         listTables: async () => [{ name: "orders", schema: "public" }, { name: "channels", schema: "public" }],
         intentModel: { withStructuredOutput: () => ({ invoke: async () => ({
-          metric: null, dimensions: [], filters: [{ field: "channel_id", operator: "not_in", value: ["web"] }],
+          metric: null, dimensions: ["channel"], filters: [{ field: "channel_id", operator: "not_in", value: ["web"] }],
           timeRange: null, requestedMetrics: [], schemaEntities: ["channels"], queryMode: "standard_query" as const,
         }) }) },
         executor: {
@@ -568,9 +570,34 @@ describe("root graph seam", () => {
       expect(run.candidateTables).toEqual(expect.arrayContaining(["orders", "channels"]));
       expect(run.governedQuery?.metrics).toContain("orphan_channel_order_count");
       expect(run.governedQuery?.filters).toEqual([]);
+      expect(run.governedQuery?.dimensions).toEqual([]);
     }
   });
 
+  it("keeps a user-requested channel breakdown instead of replacing it with a scalar count", async () => {
+    const runs: ExecutorRunInput[] = [];
+    const graph = buildRootGraph({
+      retrieve: async () => ({}),
+      textToSql: {
+        listTables: async () => [{ name: "orders", schema: "public" }, { name: "channels", schema: "public" }],
+        intentModel: { withStructuredOutput: () => ({ invoke: async () => ({
+          metric: null, dimensions: [], filters: [], timeRange: null, requestedMetrics: [],
+          schemaEntities: ["orders", "channels"], queryMode: "standard_query" as const,
+        }) }) },
+        executor: {
+          run: async (input) => {
+            runs.push(input);
+            return { status: "ok" as const, sql: "SELECT 0 AS n", tablesUsed: ["orders", "channels"], columns: ["n"], rows: [{ n: 0 }], maskedColumns: [], attempts: 1 };
+          },
+        },
+      },
+    });
+    await graph.invoke({ question: "Có bao nhiêu đơn có kênh bán hàng không tồn tại theo từng kênh?" },
+      { configurable: { thread_id: "thread-orphans-grouped", runId: "run-orphans-grouped", userId: "u" } });
+    expect(runs).toHaveLength(1);
+    expect(runs[0]?.question).toContain("theo từng kênh");
+    expect(runs[0]?.governedQuery).toBeUndefined();
+  });
   it("pauses before the executor when intent has multiple KPI candidates", async () => {
     let executorCalled = false;
     const graph = buildRootGraph({
@@ -743,6 +770,248 @@ describe("root graph seam", () => {
     expect(stopped.status).toBe("needs_clarification");
     expect(stopped.pendingClarification).toBeNull();
     expect(stopped.answerText).toContain("two responses");
+  });
+
+  it("does not ask for metric clarification when distinct metrics are explicitly co-requested", async () => {
+    let capturedInput: ExecutorRunInput | null = null;
+    const graph = buildRootGraph({
+      retrieve: async () => ({
+        semanticChunks: [
+          { chunkId: "table:orders", docType: "table", table: "orders", tables: ["orders"], text: "Orders", aliasMatched: true },
+          { chunkId: "table:order_items", docType: "table", table: "order_items", tables: ["order_items"], text: "Order items", aliasMatched: true },
+          { chunkId: "table:channels", docType: "table", table: "channels", tables: ["channels"], text: "Channels", aliasMatched: true },
+          { chunkId: "metric:net_revenue", docType: "metric", table: "order_items", tables: ["orders", "order_items"], text: "net_revenue metric", aliasMatched: true },
+          { chunkId: "metric:order_count", docType: "metric", table: "orders", tables: ["orders"], text: "order_count metric", aliasMatched: true },
+        ],
+      }),
+      textToSql: {
+        listTables: async () => [
+          { name: "orders", schema: "public" },
+          { name: "order_items", schema: "public" },
+          { name: "channels", schema: "public" },
+        ],
+        intentModel: {
+          withStructuredOutput: () => ({
+            invoke: async () => ({
+              metric: null,
+              dimensions: ["channel_name"],
+              filters: [],
+              timeRange: "2026-09-01/2026-10-01",
+              requestedMetrics: ["net_revenue", "order_count"],
+              schemaEntities: ["orders", "order_items", "channels"],
+              queryMode: "standard_query" as const,
+            }),
+          }),
+        },
+        executor: {
+          run: async (input) => {
+            capturedInput = input;
+            return {
+              status: "ok" as const,
+              sql: "SELECT ch.channel_name, COUNT(DISTINCT o.order_id) AS order_count FROM public.orders o JOIN public.channels ch USING (channel_id) GROUP BY ch.channel_name",
+              tablesUsed: ["orders", "order_items", "channels"],
+              columns: ["channel_name", "order_count"],
+              rows: [{ channel_name: "Shopee", order_count: 10 }],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          },
+        },
+      },
+    });
+
+    const out = await graph.invoke(
+      { question: "So sánh doanh thu và số đơn hàng theo kênh bán hàng trong tháng gần nhất?" },
+      {
+        configurable: {
+          thread_id: "thread-co-requested-rev-orders",
+          runId: "run-co-requested-rev-orders",
+          userId: "user-co-requested",
+        },
+      },
+    );
+
+    expect((out as { __interrupt__?: unknown[] }).__interrupt__).toBeUndefined();
+    expect(out.status).toBe("ok");
+    expect(capturedInput).not.toBeNull();
+    expect(capturedInput?.analysisContext?.requestedMetrics).toEqual([
+      "net_revenue",
+      "order_count",
+    ]);
+  });
+
+  it("does not ask for metric clarification when doanh thu thuần and GMV are explicitly co-requested", async () => {
+    let executorCalled = false;
+    const graph = buildRootGraph({
+      retrieve: async () => ({
+        semanticChunks: [
+          { chunkId: "table:orders", docType: "table", table: "orders", tables: ["orders"], text: "Orders", aliasMatched: true },
+          { chunkId: "table:order_items", docType: "table", table: "order_items", tables: ["order_items"], text: "Order items", aliasMatched: true },
+          { chunkId: "table:channels", docType: "table", table: "channels", tables: ["channels"], text: "Channels", aliasMatched: true },
+          { chunkId: "metric:net_revenue", docType: "metric", table: "order_items", tables: ["orders", "order_items"], text: "net_revenue metric", aliasMatched: true },
+          { chunkId: "metric:gross_merchandise_value", docType: "metric", table: "order_items", tables: ["orders", "order_items"], text: "GMV metric", aliasMatched: true },
+        ],
+      }),
+      textToSql: {
+        listTables: async () => [
+          { name: "orders", schema: "public" },
+          { name: "order_items", schema: "public" },
+          { name: "channels", schema: "public" },
+        ],
+        intentModel: {
+          withStructuredOutput: () => ({
+            invoke: async () => ({
+              metric: null,
+              dimensions: ["channel_name"],
+              filters: [],
+              timeRange: "2026-09-01/2026-10-01",
+              requestedMetrics: ["net_revenue", "gross_merchandise_value"],
+              schemaEntities: ["orders", "order_items", "channels"],
+              queryMode: "standard_query" as const,
+            }),
+          }),
+        },
+        executor: {
+          run: async () => {
+            executorCalled = true;
+            return {
+              status: "ok" as const,
+              sql: "SELECT ch.channel_name FROM public.orders o JOIN public.channels ch USING (channel_id)",
+              tablesUsed: ["orders", "order_items", "channels"],
+              columns: ["channel_name"],
+              rows: [{ channel_name: "Shopee" }],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          },
+        },
+      },
+    });
+
+    const out = await graph.invoke(
+      { question: "So sánh doanh thu thuần và GMV theo kênh" },
+      {
+        configurable: {
+          thread_id: "thread-co-requested-rev-gmv",
+          runId: "run-co-requested-rev-gmv",
+          userId: "user-co-requested",
+        },
+      },
+    );
+
+    expect((out as { __interrupt__?: unknown[] }).__interrupt__).toBeUndefined();
+    expect(executorCalled).toBe(true);
+    expect(out.status).toBe("ok");
+  });
+
+  it("still interrupts for metric clarification on overlapping single-concept phrases like doanh thu gộp", async () => {
+    let executorCalled = false;
+    const graph = buildRootGraph({
+      retrieve: async () => ({
+        semanticChunks: [
+          { chunkId: "metric:net_revenue", docType: "metric", table: "order_items", tables: ["orders", "order_items"], text: "net_revenue metric", aliasMatched: true },
+          { chunkId: "metric:gross_merchandise_value", docType: "metric", table: "order_items", tables: ["orders", "order_items"], text: "GMV metric", aliasMatched: true },
+        ],
+      }),
+      textToSql: {
+        listTables: async () => [
+          { name: "orders", schema: "public" },
+          { name: "order_items", schema: "public" },
+        ],
+        intentModel: {
+          withStructuredOutput: () => ({
+            invoke: async () => ({
+              metric: null,
+              dimensions: [],
+              filters: [],
+              timeRange: null,
+              requestedMetrics: ["net_revenue", "gross_merchandise_value"],
+              schemaEntities: ["orders"],
+              queryMode: "standard_query" as const,
+            }),
+          }),
+        },
+        executor: {
+          run: async () => {
+            executorCalled = true;
+            throw new Error("executor must not run before disambiguation");
+          },
+        },
+      },
+    });
+
+    const paused = await graph.invoke(
+      { question: "Cho xem doanh thu gộp" },
+      {
+        configurable: {
+          thread_id: "thread-overlap-gmv",
+          runId: "run-overlap-gmv",
+          userId: "user-overlap-gmv",
+        },
+      },
+    );
+
+    expect(executorCalled).toBe(false);
+    expect(pendingFromInterrupt(paused)).toMatchObject({
+      field: "metric",
+      options: ["net_revenue", "gross_merchandise_value"],
+    });
+    expect((paused as { __interrupt__?: unknown[] }).__interrupt__).toHaveLength(1);
+  });
+
+  it("still interrupts for metric clarification on disjunctive prompts like doanh thu thuần hay GMV", async () => {
+    let executorCalled = false;
+    const graph = buildRootGraph({
+      retrieve: async () => ({
+        semanticChunks: [
+          { chunkId: "metric:net_revenue", docType: "metric", table: "order_items", tables: ["orders", "order_items"], text: "net_revenue metric", aliasMatched: true },
+          { chunkId: "metric:gross_merchandise_value", docType: "metric", table: "order_items", tables: ["orders", "order_items"], text: "GMV metric", aliasMatched: true },
+        ],
+      }),
+      textToSql: {
+        listTables: async () => [
+          { name: "orders", schema: "public" },
+          { name: "order_items", schema: "public" },
+        ],
+        intentModel: {
+          withStructuredOutput: () => ({
+            invoke: async () => ({
+              metric: null,
+              dimensions: [],
+              filters: [],
+              timeRange: null,
+              requestedMetrics: ["net_revenue", "gross_merchandise_value"],
+              schemaEntities: ["orders"],
+              queryMode: "standard_query" as const,
+            }),
+          }),
+        },
+        executor: {
+          run: async () => {
+            executorCalled = true;
+            throw new Error("executor must not run before disambiguation");
+          },
+        },
+      },
+    });
+
+    const paused = await graph.invoke(
+      { question: "Cho xem doanh thu thuần hay GMV?" },
+      {
+        configurable: {
+          thread_id: "thread-disjunction-gmv",
+          runId: "run-disjunction-gmv",
+          userId: "user-disjunction-gmv",
+        },
+      },
+    );
+
+    expect(executorCalled).toBe(false);
+    expect(pendingFromInterrupt(paused)).toMatchObject({
+      field: "metric",
+      options: ["net_revenue", "gross_merchandise_value"],
+    });
+    expect((paused as { __interrupt__?: unknown[] }).__interrupt__).toHaveLength(1);
   });
 
   it("stops an exhausted text-to-SQL budget before the model or executor", async () => {

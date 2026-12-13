@@ -23,14 +23,16 @@ import {
   type BudgetState,
   type BudgetTripReason,
 } from "./budgets.js";
-import { buildSqlProposalPrompt, type DescribedTable, type SqlPromptInput } from "./prompt.js";
+import { buildSqlProposalPromptMessages, type DescribedTable, type SqlPromptInput } from "./prompt.js";
 import {
   estimateCostUsd,
   extractFencedSqlProposal,
   invokeJsonWithUsage,
   invokeWithUsage,
+  promptText,
   unaccountedUsage,
   type LlmUsage,
+  type ModelInput,
 } from "../telemetry/usage.js";
 import {
   isRateLimitFailure,
@@ -53,6 +55,7 @@ import {
 } from "./costPolicy.js";
 import { escapeUntrustedText, serializeUntrusted } from "../untrusted.js";
 import { DETAIL_QUERY_LIMIT, MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
+import { hasUnexpectedYearUpperBound } from "./timeScope.js";
 import { findRestrictedColumnMention, loadSqlIdentifierAliases } from "../semantic/catalog.js";
 import {
   escapedIlikePattern,
@@ -65,6 +68,7 @@ import {
   isGovernedQuery,
   type GovernedQuery,
 } from "./semanticCompiler.js";
+import { loadSkill } from "../skills/loader.js";
 
 export { MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
 
@@ -89,16 +93,16 @@ export const SqlProposalSchema = z
 export type SqlProposal = z.infer<typeof SqlProposalSchema>;
 
 export interface ChatModelLike {
-  invoke(input: string, config?: { callbacks?: Callbacks }): Promise<unknown>;
+  invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<unknown>;
   stream(
-    input: string,
+    input: ModelInput,
     config?: { callbacks?: Callbacks; signal?: AbortSignal; runName?: string },
   ): AsyncIterable<unknown> | Promise<AsyncIterable<unknown>>;
   withStructuredOutput(
     schema: typeof SqlProposalSchema,
     opts?: { name?: string; includeRaw?: boolean },
   ): {
-    invoke(input: string, config?: { callbacks?: Callbacks }): Promise<SqlProposal>;
+    invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<SqlProposal>;
   };
 }
 
@@ -152,6 +156,7 @@ export interface ExecutorRunInput {
   catalogTables?: readonly { name: string; schema: string }[];
   /** Trusted semantic-layer snippets (metric definitions, join rules, enum anchors); never row data. */
   references?: string[];
+  skillContracts?: readonly string[];
   principal: ExecutorPrincipal;
   /** LangSmith callbacks from the enclosing run; omitted in untraced unit/eval runs. */
   callbacks?: Callbacks;
@@ -236,6 +241,7 @@ export interface ExecutorDeps {
   model: ChatModelLike;
   mcp: McpToolCaller;
   emitSpan?: SpanSink;
+  loadSkill?: typeof loadSkill;
   maxAttempts?: number;
   costPolicy?: QueryCostPolicy;
   onThoughtSummary?: (data: SseThoughtSummaryData) => void;
@@ -306,6 +312,19 @@ function asDbToolError(tool: string, thrown: unknown): DbToolError {
 
 function isRepairable(code: ErrorCode): boolean {
   return (REPAIRABLE_CODES as readonly string[]).includes(code);
+}
+
+function isEmptyProposalRejection(error: unknown): boolean {
+  if (!(error instanceof z.ZodError)) return false;
+  return error.issues.some((issue) => {
+    if (issue.code === "custom" && issue.path.length === 0) return true;
+    return (
+      issue.code === "invalid_type" &&
+      issue.path.length === 1 &&
+      issue.path[0] === "sql" &&
+      /received (null|undefined)/.test(issue.message)
+    );
+  });
 }
 
 /** Single-rewrite TIMEOUT simplification; result re-passes sqlGuard and safety gate so bad strips fail closed. */
@@ -549,6 +568,20 @@ function normalizeDiagnosticValue(value: string): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
+function regionFilterMismatch(question: string, filters: readonly FilterLiteral[]): string | undefined {
+  const matches = [...question.normalize("NFC").matchAll(/(?:vùng|miền)\s+(bắc|trung|nam|tây|đông)(?![\p{L}\p{N}_])/giu)];
+  if (matches.length !== 1) return undefined;
+  const requested = matches[0]![1]!.toLocaleLowerCase("vi-VN");
+  const sameValue = filters.filter((filter) => normalizeDiagnosticValue(filter.literal) === normalizeDiagnosticValue(requested));
+  if (sameValue.some((filter) => filter.column.toLowerCase() === "province") &&
+      !sameValue.some((filter) => filter.column.toLowerCase() === "region_group")) {
+    return "The question specifies a region; use the appropriate region_group column, not province.";
+  }
+  const regions = sameValue.filter((filter) => filter.column.toLowerCase() === "region_group");
+  if (regions.length !== 1) return undefined;
+  const literal = regions[0]!.literal.normalize("NFC").toLocaleLowerCase("vi-VN");
+  return literal !== requested ? `Preserve the diacritics of the explicit region in the question: ${requested}.` : undefined;
+}
 function canonicalTableSet(tables: readonly string[]): string {
   const unique = new Set(tables.map((t) => t.toLowerCase()));
   return JSON.stringify([...unique].sort());
@@ -641,10 +674,26 @@ function diagnosticMismatch(
   return undefined;
 }
 
+function needsPiiSafeSkill(
+  described: readonly DescribedTable[],
+  question: string,
+  repairFeedback: string | null,
+): boolean {
+  if (described.some((t) => t.columns.some((c) => c.sensitive))) return true;
+  if (described.some((t) => /^(?:customers|employees)$/i.test(t.table))) return true;
+  if (repairFeedback && /\b(?:SENSITIVE_COLUMN_DENIED|SCOPE_DENIED)\b/.test(repairFeedback)) {
+    return true;
+  }
+  return /\b(?:pii|customer|customers|employee|employees|staff|salary|salaries|pay|payroll|phone|email|address|contact)\b|khách hàng|nhân viên|lương|số điện thoại|điện thoại|địa chỉ|liên hệ/i.test(
+    question,
+  );
+}
+
 export class ValidatedQueryExecutor {
   private readonly model: ChatModelLike;
   private readonly mcp: McpToolCaller;
   private readonly emitSpan: SpanSink;
+  private readonly loadSkillFn: typeof loadSkill;
   private readonly maxAttempts: number;
   private readonly costPolicy: QueryCostPolicy | undefined;
   private readonly defaultOnThoughtSummary: ((data: SseThoughtSummaryData) => void) | undefined;
@@ -653,6 +702,7 @@ export class ValidatedQueryExecutor {
     this.model = deps.model;
     this.mcp = deps.mcp;
     this.emitSpan = deps.emitSpan ?? noopSpanSink;
+    this.loadSkillFn = deps.loadSkill ?? loadSkill;
     this.maxAttempts = deps.maxAttempts ?? MAX_ATTEMPTS;
     this.costPolicy = deps.costPolicy;
     this.defaultOnThoughtSummary = deps.onThoughtSummary;
@@ -865,6 +915,8 @@ export class ValidatedQueryExecutor {
     const compiler = new GovernedQueryCompiler();
     let isGoverned = false;
     const caveats: string[] = [];
+    let resolvedSkillContracts: string[] | null = null;
+    let piiSkillLoaded = false;
 
     if (input.governedQuery && isGovernedQuery(input.governedQuery, catalog)) {
       try {
@@ -889,20 +941,55 @@ export class ValidatedQueryExecutor {
         sql = forcedSql;
         forcedSql = null;
         partials.lastSql = sql;
+        this.span({
+          node: "propose",
+          type: "node_done",
+          attempt,
+          durationMs: 0,
+          payload: { sql, strategy: isGoverned ? "governed_compiler" : "initial_sql" },
+        });
       } else {
         const check = checkBudget(budget);
         if (check.tripped) return budgetTrip(check.reason, attempt);
+        const emitSkillSpan = (event: {
+          node: string;
+          type: string;
+          durationMs: number;
+          payload?: unknown;
+        }) =>
+          this.span({
+            node: event.node,
+            type: event.type,
+            attempt,
+            durationMs: event.durationMs,
+            payload: event.payload,
+          });
+        if (resolvedSkillContracts === null) {
+          resolvedSkillContracts =
+            input.skillContracts !== undefined
+              ? [...input.skillContracts]
+              : [this.loadSkillFn("text-to-sql", { emit: emitSkillSpan }).contract];
+        }
+        if (!piiSkillLoaded && needsPiiSafeSkill(described, input.question, repairFeedback)) {
+          piiSkillLoaded = true;
+          if (!resolvedSkillContracts.some((c) => /^#\s*pii-safe-query\b/m.test(c))) {
+            resolvedSkillContracts.push(
+              this.loadSkillFn("pii-safe-query", { emit: emitSkillSpan }).contract,
+            );
+          }
+        }
         const proposalStarted = Date.now();
         let proposal: SqlProposal;
         let usage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
         let usageModel: string | undefined;
-        const prompt = buildSqlProposalPrompt({
+        const prompt = buildSqlProposalPromptMessages({
           question: input.question,
           timeRange: input.timeRange,
           analysisContext: input.analysisContext,
           recentTurns: input.recentTurns,
           described,
           references: input.references,
+          skillContracts: resolvedSkillContracts,
           repair:
             repairFeedback === null
               ? null
@@ -974,6 +1061,17 @@ export class ValidatedQueryExecutor {
               attempts: attempt,
             };
           }
+          if (isEmptyProposalRejection(thrown)) {
+            return {
+              status: "restricted",
+              error: dbToolError(
+                "FORBIDDEN_STATEMENT",
+                "Mô hình không đề xuất được câu truy vấn an toàn cho yêu cầu này nên không có gì để thực thi. Vui lòng diễn đạt lại với một chỉ số tổng hợp hoặc khoảng thời gian cụ thể.",
+              ),
+              sql: partials.lastSql,
+              attempts: attempt,
+            };
+          }
           const message =
             thrown instanceof Error ? thrown.message : String(thrown);
           return {
@@ -992,7 +1090,7 @@ export class ValidatedQueryExecutor {
           budget,
           realTokens > 0
             ? realTokens
-            : estimateTokens(prompt, JSON.stringify(proposal)),
+            : estimateTokens(promptText(prompt), JSON.stringify(proposal)),
         );
         const proposalDurationMs = Date.now() - proposalStarted;
         const { estimatedCostUsd, pricingKnown } = estimateCostUsd(
@@ -1134,9 +1232,52 @@ export class ValidatedQueryExecutor {
           };
         }
       }
-      const gate = localQuerySafetyGate(sql, guard, catalog);
+      const mismatchedRegion = regionFilterMismatch(
+        input.question, stringFilterPredicates(guard.ast, catalog, guard.tables),
+      );
+      if (mismatchedRegion) {
+        lastError = dbToolError("INVALID_SQL", mismatchedRegion);
+        if (attempt < effectiveMaxAttempts) {
+          repairFeedback = feedbackFor(lastError);
+          this.span({ node: "repair", type: "node_done", attempt,
+            payload: { code: lastError.code, strategy: "region_filter", nextAttempt: attempt + 1 } });
+          continue;
+        }
+        return executorFailure(lastError, sql, attempt);
+      }
+      if (hasUnexpectedYearUpperBound(input.question, sql)) {
+        lastError = dbToolError("INVALID_SQL", "The question asks for data from a year onward; do not add an end date.");
+        if (attempt < effectiveMaxAttempts) {
+          repairFeedback = feedbackFor(lastError);
+          this.span({ node: "repair", type: "node_done", attempt,
+            payload: { code: lastError.code, strategy: "open_ended_time_scope", nextAttempt: attempt + 1 } });
+          continue;
+        }
+        return executorFailure(lastError, sql, attempt);
+      }
+      const gate = localQuerySafetyGate(
+        sql,
+        guard,
+        catalog,
+        undefined,
+        input.initialSql === undefined ? { userTimeRange: input.timeRange ?? null } : undefined,
+      );
       if (gate.verdict === "deny") {
         lastError = gate.error;
+        // A row dump is only refused outright when the user gave no period; with one, the model can bound the scan itself.
+        if (gate.kind === "large_table_row_dump" && input.timeRange?.trim() && attempt < effectiveMaxAttempts) {
+          repairFeedback = [
+            "The user already supplied a time range, but the SQL did not include a valid conjunctive orders.purchase_date range predicate.",
+            "Use the selected range exactly as a [start, end) bound and preserve the requested columns.",
+          ].join(" ");
+          this.span({
+            node: "repair",
+            type: "node_done",
+            attempt,
+            payload: { strategy: "selected_time_range", nextAttempt: attempt + 1 },
+          });
+          continue;
+        }
         const retryJoinShape = gate.groupedJoinRejected && !joinShapeRetried && !input.initialSql && !isGoverned;
         if (attempt < effectiveMaxAttempts && (retryJoinShape || isRepairable(gate.error.code))) {
           repairFeedback = feedbackFor(lastError);
@@ -1158,7 +1299,18 @@ export class ValidatedQueryExecutor {
         }
         return { status: "restricted", error: gate.error, sql, attempts: attempt };
       }
-      if (gate.verdict === "needs_clarification") {
+      // Compiled semantic metrics are trusted aggregates; an all-time question proceeds to the EXPLAIN cost ceiling instead of a time-range prompt.
+      const governedAllTime =
+        gate.verdict === "needs_clarification" && isGoverned && !input.timeRange?.trim();
+      if (governedAllTime) {
+        this.span({
+          node: "explain",
+          type: "node_done",
+          attempt,
+          payload: { strategy: "governed_all_time" },
+        });
+      }
+      if (gate.verdict === "needs_clarification" && !governedAllTime) {
         if (input.timeRange?.trim() && attempt < effectiveMaxAttempts) {
           repairFeedback = [
             "The user already supplied a time range, but the SQL did not include a valid conjunctive orders.purchase_date range predicate.",
@@ -1180,7 +1332,7 @@ export class ValidatedQueryExecutor {
           attempts: attempt,
         };
       }
-      const finalSql = gate.sql;
+      const finalSql = gate.verdict === "pass" ? gate.sql : sql;
       lastTablesUsed = guard.tables;
 
       {

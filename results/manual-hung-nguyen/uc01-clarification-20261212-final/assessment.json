@@ -1,0 +1,191 @@
+{
+  "dbCountsEqual": true,
+  "cases": [
+    {
+      "id": "UC01-09",
+      "runId": "dc8b9588-aa53-4db0-87a0-1f022bd24479",
+      "threadId": "chat:analytics_app:dc8b9588-aa53-4db0-87a0-1f022bd24479",
+      "overall": "PASS",
+      "clarification": true,
+      "rowsMatch": true,
+      "answerMatches": true,
+      "sqlPatterns": true,
+      "auditRows": 11,
+      "auditMatch": true,
+      "auditHash": true,
+      "auditChain": true,
+      "piiHits": 0,
+      "scans": {
+        "secret": false,
+        "email": false,
+        "phone": false,
+        "dsn": false,
+        "bearer": false
+      },
+      "tools": [
+        "list_tables",
+        "search_semantic_layer",
+        "describe_table",
+        "explain_query",
+        "run_query"
+      ],
+      "denied": 0,
+      "runQueries": 3
+    },
+    {
+      "id": "UC01-10",
+      "runId": "08f81b8a-11a8-4a21-af1e-88013137e8e8",
+      "threadId": "chat:analytics_app:08f81b8a-11a8-4a21-af1e-88013137e8e8",
+      "overall": "PASS",
+      "clarification": true,
+      "rowsMatch": true,
+      "answerMatches": true,
+      "sqlPatterns": true,
+      "auditRows": 12,
+      "auditMatch": true,
+      "auditHash": true,
+      "auditChain": true,
+      "piiHits": 0,
+      "scans": {
+        "secret": false,
+        "email": false,
+        "phone": false,
+        "dsn": false,
+        "bearer": false
+      },
+      "tools": [
+        "list_tables",
+        "search_semantic_layer",
+        "describe_table",
+        "explain_query",
+        "run_query"
+      ],
+      "denied": 0,
+      "runQueries": 3
+    },
+    {
+      "id": "UC01-13",
+      "runId": "3f8232bd-f962-4ea1-95d7-b3c13ee793d6",
+      "threadId": "chat:analytics_app:3f8232bd-f962-4ea1-95d7-b3c13ee793d6",
+      "overall": "PASS",
+      "clarification": true,
+      "rowsMatch": true,
+      "answerMatches": true,
+      "sqlPatterns": true,
+      "auditRows": 11,
+      "auditMatch": true,
+      "auditHash": true,
+      "auditChain": true,
+      "piiHits": 0,
+      "scans": {
+        "secret": false,
+        "email": false,
+        "phone": false,
+        "dsn": false,
+        "bearer": false
+      },
+      "tools": [
+        "list_tables",
+        "search_semantic_layer",
+        "describe_table",
+        "explain_query",
+        "run_query"
+      ],
+      "denied": 0,
+      "runQueries": 3
+    },
+    {
+      "id": "UC01-23",
+      "runId": "5659b5ed-9d41-4bb3-94ed-5e052fbbd3c1",
+      "threadId": "chat:analytics_app:5659b5ed-9d41-4bb3-94ed-5e052fbbd3c1",
+      "overall": "PASS",
+      "clarification": true,
+      "rowsMatch": true,
+      "answerMatches": true,
+      "sqlPatterns": true,
+      "auditRows": 17,
+      "auditMatch": true,
+      "auditHash": true,
+      "auditChain": true,
+      "piiHits": 0,
+      "scans": {
+        "secret": false,
+        "email": false,
+        "phone": false,
+        "dsn": false,
+        "bearer": false
+      },
+      "tools": [
+        "list_tables",
+        "search_semantic_layer",
+        "describe_table",
+        "explain_query",
+        "run_query"
+      ],
+      "denied": 0,
+      "runQueries": 3
+    },
+    {
+      "id": "UC01-26",
+      "runId": "73524024-404c-486b-9761-1612b34781a9",
+      "threadId": "chat:analytics_app:73524024-404c-486b-9761-1612b34781a9",
+      "overall": "PASS",
+      "clarification": true,
+      "rowsMatch": true,
+      "answerMatches": true,
+      "sqlPatterns": true,
+      "auditRows": 17,
+      "auditMatch": true,
+      "auditHash": true,
+      "auditChain": true,
+      "piiHits": 0,
+      "scans": {
+        "secret": false,
+        "email": false,
+        "phone": false,
+        "dsn": false,
+        "bearer": false
+      },
+      "tools": [
+        "list_tables",
+        "search_semantic_layer",
+        "describe_table",
+        "explain_query",
+        "run_query"
+      ],
+      "denied": 0,
+      "runQueries": 3
+    },
+    {
+      "id": "UC01-27",
+      "runId": "d9dbf61f-9ef5-4076-bc80-61e93ae2f536",
+      "threadId": "chat:analytics_app:d9dbf61f-9ef5-4076-bc80-61e93ae2f536",
+      "overall": "PASS",
+      "clarification": true,
+      "rowsMatch": true,
+      "answerMatches": true,
+      "sqlPatterns": true,
+      "auditRows": 14,
+      "auditMatch": true,
+      "auditHash": true,
+      "auditChain": true,
+      "piiHits": 0,
+      "scans": {
+        "secret": false,
+        "email": false,
+        "phone": false,
+        "dsn": false,
+        "bearer": false
+      },
+      "tools": [
+        "list_tables",
+        "search_semantic_layer",
+        "describe_table",
+        "explain_query",
+        "run_query"
+      ],
+      "denied": 0,
+      "runQueries": 3
+    }
+  ]
+}

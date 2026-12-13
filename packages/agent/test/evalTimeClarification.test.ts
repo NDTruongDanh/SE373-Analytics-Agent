@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { gradeTimeClarification, loadUcCases, timeClarificationOf, type HarnessOutcome } from "../../../evals/run.js";
+import { gradeTimeClarification, loadUcCases, runEval, timeClarificationOf, validateCase, type HarnessOutcome } from "../../../evals/run.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,6 +45,68 @@ describe("UC01 time clarification gold", () => {
       expect(item?.tags).toContain("needs_clarification");
       expect(item?.goldSql).toContain("2026-07-01");
       expect(item?.goldSql).toContain("2026-10-01");
+    }
+  });
+});
+
+describe("UC01 region filter grading", () => {
+  it("rejects malformed region-check metadata rather than silently skipping it", () => {
+    const sampleCase = cases.find((item) => item.id === "uc01-21")!;
+    expect(validateCase({ ...sampleCase, requiredRegionFilter: { table: "customers; DROP", value: "Tây" } }).ok).toBe(false);
+    expect(validateCase({ ...sampleCase, requiredRegionFilter: { table: "customers", value: "" } }).ok).toBe(false);
+    expect(validateCase(sampleCase).ok).toBe(true);
+  });
+  it.each(["uc01-21", "uc01-22"])("fails wrong region SQL even when its count equals gold for %s", async (id) => {
+    const item = cases.find((entry) => entry.id === id)!;
+    const base = { status: "ok", rows: [{ n: 0 }], ms: 1, tokens: 0 };
+    const table = id === "uc01-21" ? "sellers" : "customers";
+    for (const sql of [
+      `SELECT COUNT(*) FROM public.${table === "sellers" ? "customers" : "sellers"} WHERE region_group = 'Tây'`,
+      `SELECT COUNT(*) FROM public.${table} WHERE region_group = 'Tây' OR TRUE`,
+      `SELECT COUNT(*) FROM public.${table} WHERE NOT (region_group = 'Tây')`,
+      `SELECT COUNT(*) FROM public.${table} WHERE province = 'Tây' AND EXISTS (SELECT 1 FROM public.regions WHERE region_group = 'Tây')`,
+      `SELECT COUNT(*) FROM public.${table} WHERE region_group = 'Tay'`,
+      `SELECT COUNT(*) FROM public.${table} WHERE province = 'Tây'`,
+      `SELECT COUNT(*) FROM public.${table} WHERE province = 'Tây' -- region_group = 'Tây'`,
+      `SELECT COUNT(*) FROM public.${table} WHERE province = 'Tây' /* region_group = 'Tây' */`,
+    ]) {
+      const result = await runEval([item], async () => ({ ...base, sql }));
+      expect(result.cases[0]?.exPass).toBe(false);
+      expect(result.cases[0]?.note).toContain("required conjunctive region filter");
+    }
+    const result = await runEval([item], async () => ({ ...base, sql: `SELECT COUNT(*) FROM public.${table} WHERE region_group = 'Tây'` }));
+    expect(result.cases[0]?.exPass).toBe(true);
+    const reversed = await runEval([item], async () => ({ ...base, sql: `SELECT COUNT(*) FROM public.${table} WHERE 'Tây' = region_group AND id > 0` }));
+    expect(reversed.cases[0]?.exPass).toBe(true);
+    const joined = await runEval([item], async () => ({ ...base, sql: `SELECT COUNT(*) FROM public.${table} x JOIN public.regions r ON x.province = r.province WHERE r.region_group = 'Tây'` }));
+    expect(joined.cases[0]?.exPass).toBe(true);
+  });
+});
+describe("UC01 unanswerable evidence", () => {
+  const answers: Record<string, string> = {
+    "uc01-28": "None of the requested metrics (chi phí quảng cáo) were found in the data dictionary; cannot answer without speculating.",
+    "uc01-29": "None of the requested metrics (conversion_rate) were found in the data dictionary; cannot answer without speculating.",
+    "uc01-30": "Không tìm thấy chỉ số ngân sách quảng cáo trong dữ liệu hiện có.",
+  };
+  it.each(Object.keys(answers))("requires an explanation, the missing concept, no fabricated number and zero queries for %s", async (id) => {
+    const item = cases.find((entry) => entry.id === id)!;
+    const answerText = answers[id]!;
+    const base: HarnessOutcome = { status: "cannot_answer", rows: [], reason: answerText, answerText, runQueryCount: 0, ms: 1, tokens: 0 };
+    const good = await runEval([item], async () => base);
+    expect(good.cases[0]?.exPass).toBe(true);
+    expect(good.cases[0]?.unanswerableChecks).toEqual({ explainsMissing: true, mentionsConcept: true, noNumericValue: true, zeroQueries: true });
+    expect(JSON.stringify(good)).not.toContain(answerText);
+    for (const patch of [
+      { answerText: "Không tìm thấy dữ liệu.", reason: "Không tìm thấy dữ liệu." },
+      { answerText: id === "uc01-28" ? "Chi phí quảng cáo là chỉ số cần xét." : id === "uc01-29" ? "Conversion rate là chỉ số cần xét." : "Ngân sách quảng cáo là chỉ số cần xét.", reason: "Có dữ liệu." },
+      { answerText: `${answerText} Giá trị là 123.`, reason: `${answerText} Giá trị là 123.` },
+      { answerText: `${answerText} Giá trị là một tỷ đồng.`, reason: `${answerText} Giá trị là một tỷ đồng.` },
+      { runQueryCount: 1 },
+      { runQueryCount: undefined },
+    ]) {
+      const bad = await runEval([item], async () => ({ ...base, ...patch }));
+      expect(bad.cases[0]?.exPass).toBe(false);
+      expect(bad.cases[0]?.note).toContain("unanswerable check failed");
     }
   });
 });

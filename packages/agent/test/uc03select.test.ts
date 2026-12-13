@@ -7,6 +7,8 @@ import {
   isTimeValue,
   selectChartType,
 } from "../src/validators/chartSelector.js";
+import { validateChart } from "../src/validators/renderChart.js";
+import { buildSpecForChart } from "../src/subgraphs/uc03/specBuilders.js";
 
 const MONTHS = [
   "2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06",
@@ -188,7 +190,7 @@ describe("UC-03 chart selector ISO timestamps", () => {
     expect(out.chartType).toBe("line");
   });
 
-  it("picks line for region x month long format with ISO timestamps", () => {
+  it("picks bar for a 2-period region x month comparison (grouped, not a trend)", () => {
     const months = [
       new Date(Date.UTC(2026, 7, 1)).toISOString(),
       new Date(Date.UTC(2026, 8, 1)).toISOString(),
@@ -202,7 +204,36 @@ describe("UC-03 chart selector ISO timestamps", () => {
       { columns: ["region_group", "month", "net_revenue_vnd"], rows },
       "ok",
     );
+    expect(out.chartType).toBe("bar");
+  });
+
+  it("keeps line for a single 2-point time series without categories", () => {
+    const out = selectChartType(
+      {
+        columns: ["month", "revenue"],
+        rows: [
+          { month: "2026-08", revenue: 5000 },
+          { month: "2026-09", revenue: 4100 },
+        ],
+      },
+      "ok",
+    );
     expect(out.chartType).toBe("line");
+  });
+
+  it("picks bar for wide-format categorical rows with several numeric columns", () => {
+    const out = selectChartType(
+      {
+        columns: ["region", "aug", "sep"],
+        rows: [
+          { region: "Nam", aug: 4800, sep: 5200 },
+          { region: "Trung", aug: 3000, sep: 3100 },
+          { region: "Bac", aug: 2700, sep: 2800 },
+        ],
+      },
+      "ok",
+    );
+    expect(out.chartType).toBe("bar");
   });
 
   it("recognises +07:00 offset and space-separated forms", () => {
@@ -247,6 +278,27 @@ describe("UC-03 chart selector ISO timestamps", () => {
     expect(isTimeValue("2026-08-15")).toBe(true);
     expect(isTimeValue("Q1 2026")).toBe(true);
     expect(isTimeValue("January 2026")).toBe(true);
+  });
+
+  it("builds a grounded grouped-bar spec for 2 periods x categories", () => {
+    const buffer = {
+      columns: ["region_group", "month", "net_revenue_vnd"],
+      rows: (["2026-08", "2026-09"] as string[]).flatMap((month) => [
+        { region_group: "Nam", month, net_revenue_vnd: 5200 },
+        { region_group: "Trung", month, net_revenue_vnd: 3100 },
+        { region_group: "Bac", month, net_revenue_vnd: 2800 },
+      ]),
+    };
+    const spec = buildSpecForChart("bar", buffer);
+    expect(spec?.chart).toBe("BarChart");
+    if (spec?.chart === "BarChart") {
+      expect(spec.labels).toHaveLength(3);
+      expect(spec.series).toHaveLength(2);
+      for (const series of spec.series) {
+        expect(series.values).toHaveLength(3);
+      }
+    }
+    expect(validateChart("bar", spec, buffer).ok).toBe(true);
   });
 
   it("ignores redundant *_id columns paired 1:1 with display names and writes Vietnamese reasons", () => {

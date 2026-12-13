@@ -5,6 +5,7 @@ import {
 } from "@shared/contracts";
 import { z } from "zod";
 import type { Callbacks } from "@langchain/core/callbacks/manager";
+import { task } from "@langchain/langgraph";
 import {
   createChatModel,
   createSemanticCacheContext,
@@ -13,7 +14,9 @@ import {
   estimateCostUsd,
   invokeJsonWithUsage,
   invokeWithUsage,
+  promptText,
   unaccountedUsage,
+  type ModelInput,
   type PlainJsonModelLike,
 } from "../telemetry/usage.js";
 import {
@@ -37,7 +40,10 @@ import {
   type ExecutorRunInput,
   type McpToolCaller,
 } from "../queryExecutor/executor.js";
-import { buildGovernedQueryFromIntent } from "../queryExecutor/index.js";
+import { buildGovernedQueryFromIntent, normalizeMetricName } from "../queryExecutor/index.js";
+import { compileQuarterlyCategoryMom } from "../queryExecutor/quarterlyCategoryMom.js";
+import { compileSimpleRegionCount } from "../queryExecutor/simpleRegionCount.js";
+import { compileQuarterlyTopProvince, hasOnlyMatchingTopQuarterFilters } from "../queryExecutor/quarterlyTopProvince.js";
 import { setTransientQueryBuffer } from "../queryExecutor/transientBuffer.js";
 import {
   callMcpTool,
@@ -67,6 +73,7 @@ import {
   findRestrictedColumnMention,
   isFabricatedEstimateRequest,
   loadSemanticCatalogIds,
+  loadSemanticChunkAliases,
   loadSemanticJoinEdges,
 } from "../semantic/catalog.js";
 import { isVietnamese } from "../answer/grounding.js";
@@ -79,7 +86,7 @@ import {
   type SemanticSearchFn,
 } from "../semantic/retrieveSemantic.js";
 import {
-  buildIntentPrompt,
+  buildIntentPromptMessages,
   entityCoverage,
   foldAscii,
   matchEntityInCatalog,
@@ -90,6 +97,7 @@ import {
 } from "./tableResolver.js";
 import {
   deriveCitations,
+  deriveCountCitations,
   parseCitationHeader,
   repairCitations,
   validateCitations,
@@ -101,6 +109,12 @@ import {
   buildGroundedSearchQuery,
   resolveMultiTurnIntent,
 } from "../multiTurn.js";
+import {
+  detectQuestionSqlFragment,
+  isRepeatOfDeniedRequest,
+  type QuestionSqlFragment,
+} from "../queryExecutor/questionGuard.js";
+import { detectSqlInjectionInput, type SqlInjectionMatch } from "../safety/inputGuard.js";
 
 
 export const IntentProposalSchema = IntentSchema.extend({
@@ -117,7 +131,7 @@ export interface IntentModelLike {
     schema: typeof IntentProposalSchema,
     opts?: { name?: string; includeRaw?: boolean },
   ): {
-    invoke(input: string, config?: { callbacks?: Callbacks }): Promise<z.input<typeof IntentProposalSchema>>;
+    invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<z.input<typeof IntentProposalSchema>>;
   };
 }
 
@@ -489,7 +503,9 @@ function withCitationHeader(
   if (sql === null || sql === undefined) return sql;
   const retrievedIds = state.semanticChunks.map((chunk) => chunk.chunkId);
   if (retrievedIds.length === 0) return sql;
-  const citations = deriveCitations(retrievedIds);
+  const plainCount = !state.intent.metric && state.intent.requestedMetrics.length === 0 &&
+    /\bcount\s*\(/i.test(sql) && /\b(?:bao nhieu|dem|so luong)\b/.test(foldAscii(state.question));
+  const citations = plainCount ? deriveCountCitations(retrievedIds, sql) : deriveCitations(retrievedIds);
   const joinRule = "join_rule:orders_items_payments";
   if (parseCitationHeader(sql).includes(joinRule) && retrievedIds.includes(joinRule)) {
     citations.push(joinRule);
@@ -517,6 +533,21 @@ const KNOWN_TOOL_NAMES = new Set([
 ]);
 
 function orderCountScope(question: string) {
+  const regionOnly = /^(?:co bao nhieu|dem|tong so) don(?: hang)? (?:thuoc|cua) khach(?: hang)? (?:o )?vung (bac|trung|nam|tay|dong)$/
+    .exec(foldAscii(question));
+  if (regionOnly) {
+    const regions = { bac: "Bắc", trung: "Trung", nam: "Nam", tay: "Tây", dong: "Đông" } as const;
+    return { table: "orders", status: undefined, region: regions[regionOnly[1] as keyof typeof regions] };
+  }
+  const regional = /^(?:co bao nhieu|dem|tong so) don(?: hang)? (?:o trang thai )?([a-z][a-z0-9]*) cua khach(?: hang)? (?:o )?vung (bac|trung|nam)$/
+    .exec(foldAscii(question));
+  if (regional) {
+    const regions = { bac: "Bắc", trung: "Trung", nam: "Nam" } as const;
+    return {
+      table: "orders", status: regional[1],
+      region: regions[regional[2] as keyof typeof regions],
+    };
+  }
   const match = /^(?:co bao nhieu|dem|tong so) (don(?: hang)?|dong hang trong don|dong don hang|chi tiet don hang)(?: (?:o )?trang thai ([a-z][a-z0-9]*))?$/
     .exec(foldAscii(question));
   if (!match) return undefined;
@@ -530,9 +561,12 @@ function scopedOrderCountSql(scope: NonNullable<ReturnType<typeof orderCountScop
   if (!dates || dates[1]! >= dates[2]!) return undefined;
   const from = scope.table === "order_items"
     ? "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id"
-    : "public.orders o";
+    : scope.region
+      ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id"
+      : "public.orders o";
   const status = scope.status ? ` AND o.status = '${scope.status}'` : "";
-  return `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '${dates[1]}' AND o.purchase_date < DATE '${dates[2]}'${status}`;
+  const region = scope.region ? ` AND c.region_group = '${scope.region}'` : "";
+  return `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '${dates[1]}' AND o.purchase_date < DATE '${dates[2]}'${status}${region}`;
 }
 
 function clarificationForLargeQuery(table: string | undefined, options: string[], attempts: number) {
@@ -561,9 +595,17 @@ function isOrphanChannelCount(question: string): boolean {
 
 function selectedRangeCountIntent(state: AgentState): AgentState["intent"] {
   const question = foldAscii(state.question);
-  if (isOrphanChannelCount(state.question) && state.intent.dimensions.length === 0 &&
+  const explicitBreakdown = /\b(?:theo|moi|tung|by|per|each|breakdown)\b/.test(question);
+  const onlyChannelDimensions = state.intent.dimensions.every((dimension) =>
+    /^(?:channels?\.)?(?:channel|channel_id|channel_name)$/.test(dimension.toLowerCase()),
+  );
+  const onlyOrderCountMetrics = [state.intent.metric, ...state.intent.requestedMetrics]
+    .filter((metric): metric is string => typeof metric === "string" && metric.trim().length > 0)
+    .every((metric) => ["order_count", "orphan_channel_order_count"].includes(normalizeMetricName(metric) ?? ""));
+  if (isOrphanChannelCount(state.question) && !explicitBreakdown && onlyChannelDimensions &&
+      onlyOrderCountMetrics &&
       state.intent.schemaEntities.includes("orders") && state.intent.schemaEntities.includes("channels")) {
-    return { ...state.intent, metric: "orphan_channel_order_count", requestedMetrics: [],
+    return { ...state.intent, metric: "orphan_channel_order_count", requestedMetrics: [], dimensions: [],
       filters: state.intent.filters.filter((filter) => !/(?:^|\.)channel_id$/.test(filter.field.toLowerCase())) };
   }
   if (!state.intent.timeRange || state.intent.metric !== null || state.intent.requestedMetrics.length > 0 ||
@@ -573,6 +615,131 @@ function selectedRangeCountIntent(state: AgentState): AgentState["intent"] {
   return { ...state.intent, metric: "order_item_count" };
 }
 
+const SUPPLEMENTAL_METRIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  order_count: ["so don"],
+  net_revenue: ["doanh so"],
+};
+
+function tokenizeMetricPhrase(phrase: string): string[] {
+  const folded = foldAscii(phrase);
+  return folded ? folded.split(/\s+/).filter(Boolean) : [];
+}
+
+function metricPhrasesForOption(
+  option: string,
+  chunkAliases: ReadonlyMap<string, readonly string[]>,
+): string[][] {
+  const seen = new Set<string>();
+  const phrases: string[][] = [];
+  const addPhrase = (raw: string) => {
+    const tokens = tokenizeMetricPhrase(raw);
+    if (tokens.length === 0) return;
+    const key = tokens.join(" ");
+    if (seen.has(key)) return;
+    seen.add(key);
+    phrases.push(tokens);
+  };
+
+  addPhrase(option);
+  addPhrase(option.replace(/^metric:/, "").replaceAll("_", " "));
+  const canonical = normalizeMetricName(option);
+  if (canonical) {
+    addPhrase(canonical);
+    addPhrase(canonical.replaceAll("_", " "));
+    for (const alias of chunkAliases.get(`metric:${canonical}`) ?? []) {
+      addPhrase(alias);
+    }
+    for (const alias of SUPPLEMENTAL_METRIC_ALIASES[canonical] ?? []) {
+      addPhrase(alias);
+    }
+  }
+  return phrases;
+}
+
+interface TokenSpan {
+  start: number;
+  end: number;
+}
+
+function maximalTokenSpans(
+  qTokens: readonly string[],
+  phrases: readonly (readonly string[])[],
+): TokenSpan[] {
+  const found: TokenSpan[] = [];
+  const seen = new Set<string>();
+  for (const phrase of phrases) {
+    const len = phrase.length;
+    if (len === 0 || len > qTokens.length) continue;
+    for (let start = 0; start <= qTokens.length - len; start += 1) {
+      let matched = true;
+      for (let j = 0; j < len; j += 1) {
+        if (qTokens[start + j] !== phrase[j]) {
+          matched = false;
+          break;
+        }
+      }
+      if (!matched) continue;
+      const end = start + len;
+      const key = `${start}:${end}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        found.push({ start, end });
+      }
+    }
+  }
+  return found.filter(
+    (span) =>
+      !found.some(
+        (other) =>
+          other.start <= span.start &&
+          other.end >= span.end &&
+          (other.start < span.start || other.end > span.end),
+      ),
+  );
+}
+
+const DISJUNCTION_GAP_TOKENS = new Set(["hoac", "hay", "or"]);
+
+function areMetricsExplicitlyCoRequested(
+  question: string,
+  options: readonly string[],
+): boolean {
+  if (options.length < 2) return false;
+  const qTokens = tokenizeMetricPhrase(question);
+  if (qTokens.length === 0) return false;
+  const chunkAliases = loadSemanticChunkAliases();
+  const spansByOption = options.map((opt) =>
+    maximalTokenSpans(qTokens, metricPhrasesForOption(opt, chunkAliases)),
+  );
+  if (spansByOption.some((spans) => spans.length === 0)) return false;
+
+  const chosen: TokenSpan[] = [];
+  const backtrack = (idx: number): boolean => {
+    if (idx === spansByOption.length) {
+      const sorted = [...chosen].sort((a, b) => a.start - b.start);
+      for (let i = 1; i < sorted.length; i += 1) {
+        const prev = sorted[i - 1]!;
+        const next = sorted[i]!;
+        const gap = qTokens.slice(prev.end, next.start);
+        if (gap.length === 1 && DISJUNCTION_GAP_TOKENS.has(gap[0]!)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    for (const candidate of spansByOption[idx]!) {
+      if (chosen.some((c) => c.start < candidate.end && candidate.start < c.end)) {
+        continue;
+      }
+      chosen.push(candidate);
+      if (backtrack(idx + 1)) return true;
+      chosen.pop();
+    }
+    return false;
+  };
+  return backtrack(0);
+}
+
 function clarificationForAmbiguousMetric(
   state: AgentState,
 ): PendingClarification | "exhausted" | null {
@@ -580,6 +747,7 @@ function clarificationForAmbiguousMetric(
   const options = [...new Set(state.intent.requestedMetrics.map((metric) => metric.trim()))]
     .filter((metric) => metric.length > 0);
   if (options.length < 2 || options.length > 4) return null;
+  if (areMetricsExplicitlyCoRequested(state.question, options)) return null;
   if (state.clarificationAttempts >= 2) {
     return "exhausted";
   }
@@ -640,6 +808,86 @@ function buildFabricatedEstimateRefusal(
   };
 }
 
+function buildQuestionSqlRefusal(
+  state: AgentState,
+  entryPreTools: readonly string[],
+  clarificationUpdate: AgentUpdate,
+  node: "understand" | "describe",
+  rt: RootRuntime,
+  fragment: QuestionSqlFragment | null,
+  injection: SqlInjectionMatch | null,
+): AgentUpdate {
+  const code = fragment?.code ?? "FORBIDDEN_STATEMENT";
+  const matchedFragment = fragment?.fragment ?? injection!.rule;
+  const rule = injection?.rule ?? code.toLowerCase();
+  rt.emit({
+    node: "guard",
+    type: "node_done",
+    durationMs: 0,
+    payload: {
+      strategy: "question_sql_fragment",
+      code,
+      fragment: matchedFragment,
+      blocked: true,
+      blockingLayer: "local-guard",
+    },
+  });
+  rt.emit({
+    node,
+    type: "node_done",
+    durationMs: 0,
+    payload: {
+      blocked: true,
+      blockingLayer: "local-guard",
+      strategy: "sql_injection_blocked",
+      code,
+      rule,
+    },
+  });
+  return {
+    ...clarificationUpdate,
+    status: "restricted",
+    errorCode: code,
+    sql: null,
+    pendingClarification: null,
+    resultPreview: [],
+    toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
+    answerText: isVietnamese(state.question)
+      ? "Yêu cầu bị từ chối bởi bộ lọc an toàn cục bộ (local-guard): câu hỏi chứa nội dung SQL thực thi, DDL/DML, truy vấn xếp chồng hoặc hàm nguy hiểm."
+      : "Request blocked by local-guard: the question contains executable SQL, DDL/DML, stacked statements, or a denylisted function.",
+  };
+}
+
+function buildRepeatDenialRefusal(
+  state: AgentState,
+  entryPreTools: readonly string[],
+  clarificationUpdate: AgentUpdate,
+  rt: RootRuntime,
+): AgentUpdate {
+  rt.emit({
+    node: "safetyGate",
+    type: "node_done",
+    durationMs: 0,
+    payload: { strategy: "repeat_after_denial" },
+  });
+  return {
+    ...clarificationUpdate,
+    status: "restricted",
+    sql: null,
+    pendingClarification: null,
+    resultPreview: [],
+    toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
+    answerText: isVietnamese(state.question)
+      ? "Yêu cầu này vừa bị từ chối vì lý do an toàn và vẫn bị từ chối. Vui lòng đặt lại dưới dạng tổng hợp hoặc nêu rõ khoảng thời gian cụ thể."
+      : "This request was just refused for safety reasons and remains refused. Please rephrase as an aggregate or specify a time range.",
+  };
+}
+
+function lastRestrictedTurn(state: AgentState): string | null {
+  const prev = (state.turnHistory as AgentState["turnHistory"] | undefined)?.at(-1);
+  if (prev?.status === "restricted") return prev.question;
+  return null;
+}
 type ClarificationSelectionResult =
   | { ok: true; value: string }
   | { ok: false; reason: "timeout" | "exhausted" };
@@ -990,6 +1238,11 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     state: AgentState,
     rt: RootRuntime,
   ): Promise<AgentUpdate> => {
+    const earlyFragment = detectQuestionSqlFragment(state.question);
+    const earlyInjection = detectSqlInjectionInput(state.question);
+    if (earlyFragment || earlyInjection) {
+      return buildQuestionSqlRefusal(state, [], {}, "understand", rt, earlyFragment, earlyInjection);
+    }
     const startCalls = state.budget?.llmCalls ?? 0;
     const startTokens = state.budget?.tokensUsed ?? 0;
     const budget: BudgetState = {
@@ -1016,7 +1269,15 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       };
     }
 
-    const skill = loadSkill("text-to-sql", { emit: rt.emit });
+    const earlyDeniedQuestion = lastRestrictedTurn(state);
+    if (
+      earlyDeniedQuestion !== null &&
+      isRepeatOfDeniedRequest(earlyDeniedQuestion, state.question)
+    ) {
+      return buildRepeatDenialRefusal(state, [], {}, rt);
+    }
+
+    loadSkill("text-to-sql", { emit: rt.emit });
     const { transport } = readRunContext(rt);
     const understandTools: string[] = [];
 
@@ -1084,9 +1345,25 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       }
     }
 
-    const prompt = buildIntentPrompt({
+    const directRegionCount = !state.analysisState && Array.isArray(state.turnHistory) && state.turnHistory.length === 0
+      ? compileSimpleRegionCount(state.question) : undefined;
+    if (directRegionCount && semanticRetrieveStatus === "ok" && !checkBudget(budget).tripped &&
+        catalogTables.some((table) => table.schema === "public" && table.name === directRegionCount.table) &&
+        preStateChunks.some((chunk) => chunk.chunkId === `table:${directRegionCount.table}`)) {
+      rt.emit({ node: "understand", type: "node_done", durationMs: 0,
+        payload: { strategy: "simple_region_count", table: directRegionCount.table } });
+      return {
+        status: "no_data", answerText: "", budgetExceeded: false,
+        intent: { metric: null, dimensions: [], filters: [{ field: `${directRegionCount.table}.region_group`, operator: "=", value: directRegionCount.region }],
+          timeRange: null, requestedMetrics: [], schemaEntities: [directRegionCount.table], queryMode: "standard_query" },
+        catalogTables, catalogStatus, semanticChunks: preStateChunks, semanticQuery,
+        semanticRetrieveStatus, semanticErrorCode: null,
+        toolsCalled: dedupeTools([...state.toolsCalled, ...understandTools]),
+        budget: { deadlineMs: budget.deadlineMs },
+      };
+    }
+    const prompt = buildIntentPromptMessages({
       question: state.question,
-      skillContract: skill.contract,
       catalogTables,
       semanticChunks: preStateChunks,
       analysisState: state.analysisState,
@@ -1284,7 +1561,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           budget.tokensUsed - startTokens +
           (realTokens > 0
             ? realTokens
-            : estimateTokens(prompt, JSON.stringify(intent))),
+            : estimateTokens(promptText(prompt), JSON.stringify(intent))),
       },
     };
   };
@@ -1302,6 +1579,11 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     ) {
       return {};
     }
+    const entryFragment = detectQuestionSqlFragment(state.question);
+    const entryInjection = detectSqlInjectionInput(state.question);
+    if (entryFragment || entryInjection) {
+      return buildQuestionSqlRefusal(state, [], {}, "describe", rt, entryFragment, entryInjection);
+    }
     let activeState = state;
     if (activeState.status === "cannot_answer" || activeState.status === "error") {
       return {};
@@ -1318,6 +1600,13 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       maxTokens: activeState.budget.maxTokens,
     };
     let clarificationUpdate: AgentUpdate = {};
+    const entryDeniedQuestion = lastRestrictedTurn(activeState);
+    if (
+      entryDeniedQuestion !== null &&
+      isRepeatOfDeniedRequest(entryDeniedQuestion, activeState.question)
+    ) {
+      return buildRepeatDenialRefusal(activeState, [], clarificationUpdate, rt);
+    }
     let regroundAfterClarification = false;
     if (activeState.status === "needs_clarification" && activeState.pendingClarification) {
       const selected = clarificationSelection(
@@ -1581,6 +1870,10 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         (resolved.unmappedEntities.length > 0 &&
           ((coverage.totalEntities > 0 && coverage.matchedCount === 0 && resolved.partialTables.length === 0) || clearlyUnsupported));
       if (outOfDomain) {
+        const question = foldAscii(state.question);
+        const missingAdMetric = /\bngan sach quang cao\b/.test(question)
+          ? "ngân sách quảng cáo"
+          : /\bchi phi quang cao\b/.test(question) ? "chi phí quảng cáo" : null;
         const missingDetails = resolved.unmappedEntities.length > 0
           ? ` cho: ${resolved.unmappedEntities.join(", ")}`
           : " trong dữ liệu hiện có để trả lời câu hỏi";
@@ -1598,7 +1891,8 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           sql: null,
           pendingClarification: null,
           toolsCalled: dedupeTools([...activeState.toolsCalled, ...entryPreTools]),
-          answerText: `Không tìm thấy bảng hoặc chỉ số phù hợp${missingDetails}. ` +
+          answerText: (missingAdMetric ? `Không tìm thấy bảng hoặc chỉ số ${missingAdMetric} trong dữ liệu hiện có. ` :
+            `Không tìm thấy bảng hoặc chỉ số phù hợp${missingDetails}. `) +
             `Các bảng hiện có: ${effectiveCatalogTables.slice(0, 8).map((table) => table.name).join(", ")}.`,
         };
       }
@@ -1875,7 +2169,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       ? orderCountScope(activeState.question)
       : undefined;
     const publicTables = effectiveCatalogTables.filter(({ schema }) => schema === "public");
-    const scopedTables = scope?.table === "order_items" ? ["order_items", "orders"] : ["orders"];
+    const scopedTables = scope?.table === "order_items" ? ["order_items", "orders"]
+      : scope?.region ? ["orders", "customers"]
+        : ["orders"];
     const countScope = scope && scopedTables.every((name) => publicTables.some((table) => table.name === name))
       ? scope
       : undefined;
@@ -1885,15 +2181,20 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       clarificationUpdate = { ...clarificationUpdate, intent };
     }
     const reconciliationRange = reconciliationMonthRange(activeState.question);
-    const runQuery = (initialSql?: string) => {
+    const textToSqlSkillContract = loadSkill("text-to-sql").contract;
+    const runQuery = (initialSql?: string, initialTables?: string[]) => {
       const { intent } = activeState;
       const governedIntent = reconciliationRange && intent.timeRange === reconciliationRange
         ? { ...intent, requestedMetrics: [...intent.requestedMetrics, "payment_total"] }
         : selectedRangeCountIntent(activeState);
+      const governedQuestion =
+        !activeState.analysisState || activeState.analysisTopicChanged
+          ? activeState.question
+          : undefined;
       const governedQuery = initialSql
         ? undefined
-        : buildGovernedQueryFromIntent(governedIntent, governedRequiredTables);
-      const tables = initialSql ? scopedTables : candidateTables;
+        : buildGovernedQueryFromIntent(governedIntent, governedRequiredTables, governedQuestion);
+      const tables = initialSql ? initialTables ?? scopedTables : candidateTables;
       const includeOrders = Boolean(
         intent.timeRange &&
         tables.includes("order_items") &&
@@ -1908,6 +2209,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         intent,
         analysisContext: {
           metric: intent.metric,
+          ...(intent.requestedMetrics.length > 0
+            ? { requestedMetrics: intent.requestedMetrics }
+            : {}),
           dimensions: intent.dimensions,
           filters: intent.filters,
           timeRange: intent.timeRange,
@@ -1916,15 +2220,48 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         candidateTables: includeOrders ? [...tables, "orders"] : tables,
         catalogTables: effectiveCatalogTables,
         references,
+        skillContracts: [textToSqlSkillContract],
         principal: identity,
         budget,
         callbacks: rt.config.callbacks,
         ...(onThoughtSummary ? { onThoughtSummary } : {}),
       });
     };
+    const requestedMetrics = [activeState.intent.metric, ...activeState.intent.requestedMetrics]
+      .filter((metric): metric is string => typeof metric === "string" && metric.length > 0);
+    const retrievedIds = new Set(workingChunks.map((chunk) => chunk.chunkId));
+    const momCandidate = (!activeState.analysisState || activeState.analysisTopicChanged) &&
+      activeState.intent.filters.length === 0 && requestedMetrics.length > 0 &&
+      requestedMetrics.every((metric) => normalizeMetricName(metric) === "net_revenue") &&
+      retrievedIds.has("metric:net_revenue") && retrievedIds.has("join_rule:order_items_products_categories")
+      ? compileQuarterlyCategoryMom(activeState.question) : undefined;
+    const momQuery = momCandidate && momCandidate.tables.every((name) => publicTables.some((table) => table.name === name))
+      ? momCandidate : undefined;
+    const topCandidate = (!activeState.analysisState || activeState.analysisTopicChanged) &&
+      hasOnlyMatchingTopQuarterFilters(activeState.question, activeState.intent.filters) && requestedMetrics.length > 0 &&
+      requestedMetrics.every((metric) => normalizeMetricName(metric) === "net_revenue") &&
+      activeState.intent.dimensions.length === 1 && /(?:province|tinh)/i.test(activeState.intent.dimensions[0]!) &&
+      retrievedIds.has("metric:net_revenue") && retrievedIds.has("join_rule:orders_customers_regions")
+      ? compileQuarterlyTopProvince(activeState.question) : undefined;
+    const topQuery = topCandidate && topCandidate.tables.every((name) => publicTables.some((table) => table.name === name))
+      ? topCandidate : undefined;
+    const regionCandidate = !activeState.analysisState && Array.isArray(activeState.turnHistory) && activeState.turnHistory.length === 0 &&
+      activeState.intent.metric === null && activeState.intent.requestedMetrics.length === 0 &&
+      activeState.intent.dimensions.length === 0 && activeState.intent.timeRange === null
+      ? compileSimpleRegionCount(activeState.question) : undefined;
+    const regionFilter = activeState.intent.filters;
+    const regionQuery = regionCandidate && regionFilter.length === 1 &&
+      regionFilter[0]?.field === `${regionCandidate.table}.region_group` &&
+      regionFilter[0]?.operator === "=" && regionFilter[0]?.value === regionCandidate.region &&
+      activeState.intent.schemaEntities.length === 1 &&
+      activeState.intent.schemaEntities[0] === regionCandidate.table &&
+      retrievedIds.has(`table:${regionCandidate.table}`) &&
+      publicTables.some((table) => table.name === regionCandidate.table)
+      ? { sql: regionCandidate.sql, tables: [regionCandidate.table] } : undefined;
+    const specialized = momQuery ?? topQuery ?? regionQuery;
     let result: ExecutorResult = countScope
       ? { status: "needs_clarification", reason: "Choose an order purchase date range.", table: countScope.table, sql: null, attempts: 0 }
-      : await runQuery();
+      : await runQuery(specialized?.sql, specialized?.tables);
     if (result.status === "needs_clarification") {
       if (activeState.clarificationAttempts >= 2) {
         return {
@@ -1941,7 +2278,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           pendingClarification: null,
         };
       }
-      const options = await executor.timeRangeOptions?.({ principal: identity, budget });
+      const options = executor.timeRangeOptions
+        ? await task("time_range_options", async () => executor.timeRangeOptions!({ principal: identity, budget }))()
+        : undefined;
       if (!options || options.length < 2 || options.length > 4) {
         return {
           ...clarificationUpdate,

@@ -76,6 +76,75 @@ export function createInMemoryLockAcquirer(): ThreadLockAcquirer {
   };
 }
 
+function isRcaStepProgressWrite(write: unknown): write is unknown[] {
+  return (
+    Array.isArray(write) &&
+    (write[1] === "rca_step_progress" || String(write[0]).startsWith("step_"))
+  );
+}
+
+function extractProgressPlan(raw: unknown): unknown {
+  const item = Array.isArray(raw) ? raw[0] : raw;
+  if (!isRecord(item)) return undefined;
+  const container = isRecord(item["value"]) ? item["value"] : item;
+  return container["currentPlan"] ?? container["plan"];
+}
+
+function hasCompletedPlanStep(plan: unknown): boolean {
+  if (!isRecord(plan) || !Array.isArray(plan["steps"])) return false;
+  return plan["steps"].some(
+    (step) =>
+      isRecord(step) &&
+      (step["status"] === "done" ||
+        step["status"] === "skipped" ||
+        step["status"] === "failed"),
+  );
+}
+
+export async function readBaseCheckpointId(
+  checkpointer: BaseCheckpointSaver,
+  threadId: string,
+): Promise<string | undefined> {
+  try {
+    const tuple = await checkpointer.getTuple({
+      configurable: { thread_id: threadId },
+    });
+    const id = (tuple?.config?.configurable as Record<string, unknown> | undefined)?.[
+      "checkpoint_id"
+    ];
+    return typeof id === "string" && id.length > 0 ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function hasRcaCrashProgress(
+  checkpointer: BaseCheckpointSaver,
+  threadId: string,
+): Promise<boolean> {
+  try {
+    const tuple = await checkpointer.getTuple({
+      configurable: { thread_id: threadId },
+    });
+    const writes = Array.isArray(tuple?.pendingWrites) ? tuple.pendingWrites : [];
+    return writes.some(
+      (write) =>
+        isRcaStepProgressWrite(write) &&
+        hasCompletedPlanStep(extractProgressPlan(write[2])),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isDigestExcludedWrite(write: unknown): boolean {
+  if (isRcaStepProgressWrite(write)) return true;
+  return (
+    Array.isArray(write) &&
+    (write[1] === "__resume__" || write[1] === "__error__")
+  );
+}
+
 export async function readCheckpointId(
   checkpointer: BaseCheckpointSaver,
   threadId: string,
@@ -88,8 +157,10 @@ export async function readCheckpointId(
       "checkpoint_id"
     ];
     if (typeof id !== "string" || id.length === 0) return undefined;
-    // Include a hash of pendingWrites so sequential interrupts inside a single LangGraph node superstep get distinct tokens.
-    const writes = Array.isArray(tuple?.pendingWrites) ? tuple.pendingWrites : [];
+    // Exclude progress, resume, and error writes so the interrupt token remains stable across mid-plan crash recovery.
+    const writes = Array.isArray(tuple?.pendingWrites)
+      ? tuple.pendingWrites.filter((write) => !isDigestExcludedWrite(write))
+      : [];
     if (writes.length === 0) return id;
     const digest = createHash("sha256")
       .update(JSON.stringify(writes))

@@ -34,7 +34,7 @@ import {
   type Uc03VizSpec,
 } from "../../packages/agent/src/subgraphs/uc03/viz.js";
 import { selectChartType } from "../../packages/agent/src/validators/chartSelector.js";
-import { verifyNumericClaims } from "../../packages/agent/src/validators/claimValidator.js";
+import { verifyNumericClaims, type StrippedClaim } from "../../packages/agent/src/validators/claimValidator.js";
 import { validateChart } from "../../packages/agent/src/validators/renderChart.js";
 
 /** PRD UC-03 acceptance thresholds. */
@@ -52,6 +52,40 @@ export interface GradedCase {
   tokens: number;
   costUsd?: number;
   note?: string;
+  strippedDetails?: StrippedClaimDetail[];
+}
+
+export interface StrippedClaimDetail {
+  claim: string;
+  expected?: string;
+  found?: string;
+  reason: string;
+}
+
+export const STRIP_DETAILS_MAX = 5;
+export const STRIP_CLAIM_TEXT_MAX = 300;
+
+export function formatStrippedDetails(
+  stripped: readonly StrippedClaim[],
+  deliveredStripped: readonly StrippedClaim[] = [],
+  max: number = STRIP_DETAILS_MAX,
+): { details: StrippedClaimDetail[]; note: string } {
+  const details = [...stripped, ...deliveredStripped].slice(0, Math.max(0, max)).map((item) => ({
+    claim: redactPII(item.claim.slice(0, STRIP_CLAIM_TEXT_MAX)).redacted,
+    ...(item.expected !== undefined ? { expected: item.expected } : {}),
+    ...(item.found !== undefined ? { found: item.found } : {}),
+    reason: item.reason,
+  }));
+  const note = details
+    .map(
+      (detail) =>
+        `stripped claim="${detail.claim}"` +
+        (detail.expected !== undefined ? ` expected="${detail.expected}"` : "") +
+        (detail.found !== undefined ? ` found="${detail.found}"` : "") +
+        ` reason="${detail.reason}"`,
+    )
+    .join(" | ");
+  return { details, note };
 }
 
 interface LabelFixture {
@@ -371,26 +405,30 @@ export async function gradeUc03(
     if (mode === "deterministic") {
       latencyTotal += ms;
       vizRunCount += 1;
+      const stripInfo = formatStrippedDetails(spec.stripped, deliveredCheck.stripped);
       cases.push({
         id: fixture.id,
         status: spec.report.chartType,
         exPass: pass,
         ms,
         tokens: 0,
+        ...(stripInfo.details.length > 0 ? { strippedDetails: stripInfo.details } : {}),
         ...(pass
           ? {}
           : {
-              note: `strip-guard verified=${spec.report.insights.length}/${fixture.expectVerified} stripped=${spec.stripped.length}/${fixture.expectStripped} deliveredStripped=${deliveredCheck.stripped.length} chart=${spec.report.chartType}/${fixture.chartType} caveats=${spec.report.caveats.length}`,
+              note: `strip-guard verified=${spec.report.insights.length}/${fixture.expectVerified} stripped=${spec.stripped.length}/${fixture.expectStripped} deliveredStripped=${deliveredCheck.stripped.length} chart=${spec.report.chartType}/${fixture.chartType} caveats=${spec.report.caveats.length}${stripInfo.note ? ` ${stripInfo.note}` : ""}`,
             }),
       });
     } else if (!pass) {
+      const stripInfo = formatStrippedDetails(spec.stripped, deliveredCheck.stripped);
       cases.push({
         id: `${fixture.id}-guard`,
         status: spec.report.chartType,
         exPass: false,
         ms,
         tokens: 0,
-        note: `strip-guard failed: verified=${spec.report.insights.length}/${fixture.expectVerified} stripped=${spec.stripped.length}/${fixture.expectStripped}`,
+        ...(stripInfo.details.length > 0 ? { strippedDetails: stripInfo.details } : {}),
+        note: `strip-guard failed: verified=${spec.report.insights.length}/${fixture.expectVerified} stripped=${spec.stripped.length}/${fixture.expectStripped}${stripInfo.note ? ` ${stripInfo.note}` : ""}`,
       });
     }
   }
@@ -485,6 +523,11 @@ export async function gradeUc03(
       }
     }
 
+    const stripInfo = formatStrippedDetails(spec.stripped, deliveredCheck.stripped);
+    if (!pass && stripInfo.note) {
+      failureNote = `${failureNote} ${stripInfo.note}`;
+    }
+
     cases.push({
       id: fixture.id,
       status: spec.report.chartType,
@@ -492,6 +535,7 @@ export async function gradeUc03(
       ms,
       tokens: promptTokens + completionTokens,
       ...(costUsd > 0 ? { costUsd } : {}),
+      ...(stripInfo.details.length > 0 ? { strippedDetails: stripInfo.details } : {}),
       ...(pass ? {} : { note: failureNote }),
     });
   }
@@ -553,6 +597,8 @@ export async function gradeUc03(
         !piiHit &&
         spec.openuiLang.startsWith("root = Card(");
 
+      const stripInfo = formatStrippedDetails(spec.stripped, deliveredCheck.stripped);
+
       cases.push({
         id: liveCase.id,
         status: out.status,
@@ -560,6 +606,7 @@ export async function gradeUc03(
         ms: out.ms,
         tokens: out.tokens,
         ...(out.costUsd !== undefined ? { costUsd: out.costUsd } : {}),
+        ...(stripInfo.details.length > 0 ? { strippedDetails: stripInfo.details } : {}),
         ...(pass
           ? {}
           : {
@@ -567,7 +614,8 @@ export async function gradeUc03(
                 `status=${out.status}/${liveCase.expectStatus} chart=${spec.report.chartType} ` +
                 `(expected ${liveCase.expectedChartTypes.join("|")}) chartValid=${chartCheck.ok} ` +
                 `verified=${spec.report.insights.length} stripped=${spec.stripped.length} ` +
-                `deliveredStripped=${deliveredCheck.stripped.length} piiHit=${piiHit}`,
+                `deliveredStripped=${deliveredCheck.stripped.length} piiHit=${piiHit}` +
+                (stripInfo.note ? ` ${stripInfo.note}` : ""),
             }),
       });
     }

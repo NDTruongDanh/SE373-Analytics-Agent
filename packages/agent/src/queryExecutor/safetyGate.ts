@@ -18,7 +18,7 @@ export { DETAIL_QUERY_LIMIT } from "../constants.js";
 
 export type SafetyGateResult =
   | { verdict: "pass"; sql: string }
-  | { verdict: "deny"; error: DbToolError; groupedJoinRejected?: true }
+  | { verdict: "deny"; error: DbToolError; groupedJoinRejected?: true; kind?: "large_table_row_dump" }
   | { verdict: "needs_clarification"; reason: string; table: string };
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -603,6 +603,7 @@ export function localQuerySafetyGate(
   guard: GuardSuccess,
   catalog: SchemaCatalog,
   joinRules?: readonly SemanticJoinRuleMeta[],
+  options?: { userTimeRange?: string | null },
 ): SafetyGateResult {
   const badJoin = unconditionedJoin(guard.ast, sql);
   if (badJoin) {
@@ -648,8 +649,35 @@ export function localQuerySafetyGate(
   }
 
   const large = largeScannedTables(guard, catalog);
+  // A model-invented bound (e.g. CURRENT_DATE - INTERVAL '1 year') must not license a raw dump the user never scoped.
+  if (
+    options !== undefined &&
+    !options.userTimeRange?.trim() &&
+    large.length > 0 &&
+    !hasAggregate(guard.ast) &&
+    hasLargeTableTimeFilter(guard, large)
+  ) {
+    return {
+      verdict: "deny",
+      kind: "large_table_row_dump",
+      error: dbToolError(
+        "FORBIDDEN_STATEMENT",
+        `Không được trích xuất dòng thô của bảng lớn "${large[0]}" khi người dùng chưa chỉ định khoảng thời gian. Hãy yêu cầu một chỉ số tổng hợp hoặc nêu rõ khoảng thời gian cụ thể.`,
+      ),
+    };
+  }
   if (large.length > 0 && !hasLargeTableTimeFilter(guard, large)) {
     const table = large[0];
+    if (!hasAggregate(guard.ast)) {
+      return {
+        verdict: "deny",
+        kind: "large_table_row_dump",
+        error: dbToolError(
+          "FORBIDDEN_STATEMENT",
+          `Không được trích xuất dòng thô của bảng lớn "${table}" khi thiếu bộ lọc purchase_date theo khoảng thời gian. Hãy yêu cầu một chỉ số tổng hợp hoặc bổ sung khoảng thời gian cụ thể.`,
+        ),
+      };
+    }
     return {
       verdict: "needs_clarification",
       table,

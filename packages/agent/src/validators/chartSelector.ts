@@ -219,6 +219,19 @@ export function selectChartType(
   const roles = analyzeColumns(buffer);
 
   if (roles.timeColumns.length > 0 && roles.numericColumns.length > 0 && rows.length >= 2) {
+    const timeCol = roles.timeColumns[0]!;
+    const timeDistinct = distinctOf(roles, timeCol);
+    const categorical = effectiveCategoricalColumns(roles, buffer);
+    if (timeDistinct <= 2 && categorical.length === 1) {
+      const catCol = categorical[0]!;
+      const groups = distinctOf(roles, catCol);
+      if (groups >= 2 && groups <= MAX_BAR_GROUPS) {
+        return {
+          chartType: "bar",
+          reason: `So sánh ${groups} nhóm theo ${displayColumnLabel(catCol).toLowerCase()} qua ${timeDistinct} mốc thời gian nên biểu đồ cột nhóm thể hiện rõ sự thay đổi từng nhóm hơn một đường xu hướng quá ngắn.`,
+        };
+      }
+    }
     return {
       chartType: "line",
       reason: `Cột ${displayColumnLabel(roles.timeColumns[0]!)} là trục thời gian với ${rows.length} mốc, phù hợp để hiển thị xu hướng bằng biểu đồ đường.`,

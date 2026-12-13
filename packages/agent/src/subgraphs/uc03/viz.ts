@@ -25,6 +25,8 @@ import {
   type BudgetTripReason,
 } from "../../queryExecutor/budgets.js";
 import { takeTransientQueryBuffer } from "../../queryExecutor/transientBuffer.js";
+import { isCompiledQuarterlyCategoryMom } from "../../queryExecutor/quarterlyCategoryMom.js";
+import { isCompiledQuarterlyTopProvince } from "../../queryExecutor/quarterlyTopProvince.js";
 import {
   classifyModelError,
   classifyModelReaskFailure,
@@ -55,6 +57,7 @@ import {
   type StrippedClaim,
 } from "../../validators/claimValidator.js";
 import { serializeOpenuiLang } from "./serialize.js";
+import { cappedLimit, limitCapCaveat } from "./limitCap.js";
 import { buildSpecForChart } from "./specBuilders.js";
 import {
   VizDraftValidationError,
@@ -72,6 +75,18 @@ export const TRUNCATION_CAVEAT =
 
 export const NARRATIVE_DOWNGRADE_CAVEAT =
   "Toàn bộ nhận định đã bị ẩn để tránh báo cáo một chiều sau khi loại nhận định tiêu cực hoặc cảnh báo duy nhất.";
+
+function contradictsRegionFilter(caveat: string, sql: string | null): boolean {
+  if (!sql) return false;
+  const normalized = caveat.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
+  if (!/\b(?:khong the xac dinh|khong xac dinh duoc)\b/.test(normalized)) return false;
+  const region = /\b(?:vung|khu vuc)\s+(bac|nam|trung|tay)\b/.exec(normalized)?.[1];
+  if (!region) return false;
+  const normalizedSql = sql.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
+  const where = /\bwhere\b([\s\S]*)/.exec(normalizedSql)?.[1];
+  return Boolean(where && !/\b(?:or|not)\b/.test(where) &&
+    new RegExp(`\\b(?:[a-z_][a-z_0-9]*\\.)?region_group\\s*=\\s*'${region}'`).test(where));
+}
 
 const CHART_TYPE_VI_NAMES: Record<ChartType, string> = {
   line: "biểu đồ đường",
@@ -262,7 +277,11 @@ function resolveModel(
 }
 
 function hasTruncationCaveat(caveats: readonly string[]): boolean {
-  return caveats.some((c) => /(truncat|bị cắt|partial result)/i.test(c));
+  return caveats.some((c) => /(truncat|bị cắt|partial result|giới hạn LIMIT|only the first \d+ rows per)/i.test(c));
+}
+
+function isScalarBuffer(buffer: SelectorBuffer): boolean {
+  return buffer.rows.length === 1 && buffer.columns.length <= 1;
 }
 
 function tableFallbackReport(
@@ -270,6 +289,15 @@ function tableFallbackReport(
   reason: string,
   extraCaveats: string[],
 ): InsightReport {
+  if (isScalarBuffer(buffer)) {
+    return InsightReportSchema.parse({
+      chartType: "none" as const,
+      chartSpec: { chart: "None" as const },
+      chartReason: reason,
+      insights: [],
+      caveats: extraCaveats,
+    });
+  }
   const built = buildTableSpec(buffer);
   const effective: ChartType = built.chart === "None" ? "none" : "table";
   const validated = validateChart(effective, built, buffer);
@@ -390,8 +418,18 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
         transient?.truncated ??
         state.resultTruncated,
     );
+    const limitCap = cappedLimit(state.sql, state.rowCount);
+    const limitCapCaveats =
+      state.status === "ok" && limitCap !== null
+        ? [limitCapCaveat(limitCap, true)]
+        : [];
+    const effectiveTruncated = truncated || limitCapCaveats.length > 0;
 
-    const selection = selectChartType(buffer, state.status);
+    const deterministicTop = !truncated && isCompiledQuarterlyTopProvince(state.question, state.sql);
+    const selected = selectChartType(buffer, state.status);
+    const selection = deterministicTop && buffer.rows.length >= 2 ? {
+      chartType: "bar" as const, reason: "So sánh doanh thu thuần giữa các tỉnh trong kết quả xếp hạng."
+    } : selected;
     rt.emit({
       node: UC03_VIZ_NODE,
       type: "chart_selected",
@@ -399,19 +437,31 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
       payload: {
         chartType: selection.chartType,
         columns: buffer.columns,
-        truncated,
+        truncated: effectiveTruncated,
       },
     });
 
     const hasRcaReportWithoutRows = Boolean(state.rootCauseAnswer && buffer.rows.length === 0);
-    const model = hasRcaReportWithoutRows ? null : resolveModel(deps, state);
+    const deterministicReconciliation = truncated && selection.chartType === "table" &&
+      state.columns.includes("net_revenue_vnd") && state.columns.includes("payments_total_vnd") &&
+      (state.sql?.split("\n")[0]?.includes("join_rule:orders_items_payments") ?? false) &&
+      !/\b(?:chart|graph)\b|biểu\s*đồ|đồ\s*thị/i.test(state.question);
+    const simpleQuestion = !/tại sao|vì sao|giải thích|phân tích|nhận định|insight|why|explain|\b(?:chart|graph)\b|biểu\s*đồ|đồ\s*thị/i.test(state.question);
+    const scalarSql = (state.sql ?? "").replace(/^(?:\s*--[^\n]*\n)*/, "").trim();
+    const deterministicScalar = !truncated && selection.chartType === "none" &&
+      buffer.columns.length === 1 && buffer.rows.length === 1 && state.answerText.trim().length > 0 &&
+      /^select\s+(?:coalesce\s*\(\s*)?(?:count|sum|avg|min|max)\s*\(/i.test(scalarSql) && simpleQuestion;
+    const deterministicMom = !truncated && isCompiledQuarterlyCategoryMom(state.question, state.sql);
+    const model = hasRcaReportWithoutRows || deterministicReconciliation || deterministicScalar || deterministicMom || deterministicTop
+      ? null : resolveModel(deps, state);
     const stateCaveats = state.caveats ?? [];
     const baseCaveats = [
       ...(state.status === "no_data"
         ? ["Không tìm thấy dòng dữ liệu phù hợp với điều kiện đã hỏi; không vẽ biểu đồ."]
-        : truncated
+        : effectiveTruncated && limitCapCaveats.length === 0
           ? [TRUNCATION_CAVEAT]
           : []),
+      ...limitCapCaveats,
       ...stateCaveats,
     ];
 
@@ -430,7 +480,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
 
     if (model === null || state.status === "no_data") {
       const caveats =
-        model === null && state.status === "ok" && !hasRcaReportWithoutRows
+        model === null && state.status === "ok" && !hasRcaReportWithoutRows && !deterministicReconciliation && !deterministicScalar && !deterministicMom && !deterministicTop
           ? [...baseCaveats, "Chưa cấu hình mô hình tổng hợp nhận định; đang hiển thị biểu đồ từ dữ liệu thực tế."]
           : baseCaveats;
       report = fallbackReport(buffer, selection.chartType, selection.reason, caveats);
@@ -468,7 +518,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
           chartReasonHint: selection.reason,
           columns: buffer.columns.length > 0 ? buffer.columns : state.columns,
           preview: previewRows,
-          truncated,
+          truncated: effectiveTruncated,
         };
         const promptText = buildInsightPrompt(promptInput);
         let rateLimitedFallback = false;
@@ -504,7 +554,9 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
           let activeDraft = outcome.draft;
           let checked = verifyNumericClaims(activeDraft.insights, buffer, {
             eventIds,
-            truncated,
+            truncated: effectiveTruncated,
+            question: state.question,
+            sql: state.sql,
           });
 
           if (checked.stripped.length > 0) {
@@ -538,7 +590,9 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
               activeDraft = regen.draft;
               checked = verifyNumericClaims(activeDraft.insights, buffer, {
                 eventIds,
-                truncated,
+                truncated: effectiveTruncated,
+                question: state.question,
+                sql: state.sql,
               });
               rt.emit({
                 node: UC03_VIZ_NODE,
@@ -553,7 +607,7 @@ export function createUc03Viz(deps: Uc03VizDeps = {}): VizFn {
           estimatedCostUsd = priced.estimatedCostUsd;
           stripped = checked.stripped;
 
-          const caveats = [...activeDraft.caveats];
+          const caveats = activeDraft.caveats.filter((c) => !contradictsRegionFilter(c, state.sql));
           for (const c of baseCaveats) {
             if (!caveats.includes(c)) {
               caveats.push(c);

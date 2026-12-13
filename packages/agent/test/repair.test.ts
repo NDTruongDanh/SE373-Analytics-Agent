@@ -14,6 +14,7 @@ import {
 } from "../src/queryExecutor/executor.js";
 import { createBudgetState } from "../src/queryExecutor/budgets.js";
 import { escapedIlikePattern, isHighCardinalityDiagnosticColumn } from "../src/queryExecutor/diagnosticCardinality.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 
 const PRINCIPAL = {
   runId: "run-repair-1",
@@ -39,25 +40,25 @@ class RepairFakeModel implements ChatModelLike {
     this.inner = new FakeListChatModel({ responses });
   }
 
-  invoke(input: string, config?: { callbacks?: Callbacks }): Promise<unknown> {
+  invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<unknown> {
     return this.inner.invoke(input, config);
   }
 
   stream(
-    input: string,
+    input: ModelInput,
     config?: { callbacks?: Callbacks; signal?: AbortSignal; runName?: string },
   ): AsyncIterable<unknown> {
-    this.inputs.push(input);
+    this.inputs.push(promptText(input));
     return this.inner.stream(input, config);
   }
 
   withStructuredOutput(
     schema: typeof SqlProposalSchema,
-  ): { invoke(input: string): Promise<SqlProposal> } {
+  ): { invoke(input: ModelInput): Promise<SqlProposal> } {
     const runnable = this.inner.withStructuredOutput(schema);
     return {
-      invoke: async (input: string) => {
-        this.inputs.push(input);
+      invoke: async (input: ModelInput) => {
+        this.inputs.push(promptText(input));
         return SqlProposalSchema.parse(await runnable.invoke(input));
       },
     };
@@ -123,6 +124,89 @@ function okRun() {
 }
 
 describe("bounded repair loop", () => {
+  it.each([0, 7])("repairs a child-row count without changing grain for count %i", async (count) => {
+    const initial = "SELECT COUNT(*) AS n FROM public.orders o JOIN public.order_items oi ON oi.order_id = o.order_id WHERE o.purchase_date < DATE '2025-01-01'";
+    const repaired = "SELECT COUNT(oi.id) AS n FROM public.orders o JOIN public.order_items oi ON oi.order_id = o.order_id WHERE o.purchase_date < DATE '2025-01-01'";
+    const model = new RepairFakeModel([proposalFor(initial, ["orders", "order_items"]), proposalFor(repaired, ["orders", "order_items"])]);
+    const column = (name: string, type: string) => ({ name, type, nullable: false, sensitive: false });
+    const mcp = new StubMcpCaller({
+      describe_table: ({ table }) => table === "orders"
+        ? { table, columns: [column("order_id", "integer"), column("purchase_date", "date")], primaryKey: ["order_id"], foreignKeys: [] }
+        : { table, columns: [column("id", "integer"), column("order_id", "integer")], primaryKey: ["id"], foreignKeys: [] },
+      explain_query: () => ({ estimatedCost: 3, estimatedRows: 1 }),
+      run_query: () => ({ columns: ["n"], rows: [{ n: count }], rowCount: 1, truncated: false, maskedColumns: [], durationMs: 2 }),
+    });
+    const result = await new ValidatedQueryExecutor({ model, mcp }).run({
+      question: "How many order items belong to orders before 2025?",
+      candidateTables: ["orders", "order_items"], principal: PRINCIPAL,
+    });
+    expect(result).toMatchObject({ status: "ok", attempts: 2, rows: [{ n: count }] });
+    expect(model.inputs[1]).toContain("count a non-null child primary key to count child rows");
+    expect(model.inputs[1]).toContain("Join fan-out");
+    expect(mcp.calls.filter((call) => call.tool === "run_query")).toHaveLength(1);
+  });
+  it("rejects a diacritic-losing region filter before querying and repairs it", async () => {
+    const wrong = "SELECT COUNT(*) AS n FROM public.sellers WHERE region_group = 'Tay'";
+    const correct = "SELECT COUNT(*) AS n FROM public.sellers WHERE region_group = 'Tây'";
+    const model = new RepairFakeModel([proposalFor(wrong, ["sellers"]), proposalFor(correct, ["sellers"])]);
+    const mcp = new StubMcpCaller({
+      describe_table: () => ({ table: "sellers", columns: SELLERS_COLUMNS, primaryKey: ["id"], foreignKeys: [] }),
+      explain_query: () => ({ estimatedCost: 3, estimatedRows: 1 }),
+      run_query: ({ sql }) => ({ columns: ["n"], rows: [{ n: String(sql).includes("'Tây'") ? 7 : 0 }], rowCount: 1, truncated: false, maskedColumns: [], durationMs: 1 }),
+    });
+    const result = await new ValidatedQueryExecutor({ model, mcp }).run({
+      question: "Có bao nhiêu người bán thuộc vùng Tây?", candidateTables: ["sellers"], principal: PRINCIPAL,
+    });
+    expect(result).toMatchObject({ status: "ok", attempts: 2, rows: [{ n: 7 }] });
+    expect(model.inputs[1]).toContain("Preserve the diacritics");
+    const calls = mcp.calls.filter((call) => call.tool === "run_query");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args["sql"]).toContain("'Tây'");
+  });
+
+  it("repairs a region literal applied to province rather than region_group", async () => {
+    const wrong = "SELECT COUNT(*) AS n FROM public.sellers WHERE province = 'Tây'";
+    const correct = "SELECT COUNT(*) AS n FROM public.sellers WHERE region_group = 'Tây'";
+    const model = new RepairFakeModel([proposalFor(wrong, ["sellers"]), proposalFor(correct, ["sellers"])]);
+    const mcp = new StubMcpCaller({
+      describe_table: () => ({ table: "sellers", columns: [...SELLERS_COLUMNS, { name: "province", type: "text", nullable: true, sensitive: false }], primaryKey: ["id"], foreignKeys: [] }),
+      explain_query: () => ({ estimatedCost: 3, estimatedRows: 1 }),
+      run_query: ({ sql }) => ({ columns: ["n"], rows: [{ n: String(sql).includes("region_group") ? 9 : 0 }], rowCount: 1, truncated: false, maskedColumns: [], durationMs: 1 }),
+    });
+    const result = await new ValidatedQueryExecutor({ model, mcp }).run({
+      question: "Có bao nhiêu người bán thuộc vùng Tây?", candidateTables: ["sellers"], principal: PRINCIPAL,
+    });
+    expect(result).toMatchObject({ status: "ok", attempts: 2, rows: [{ n: 9 }] });
+    expect(model.inputs[1]).toContain("region_group column, not province");
+    const calls = mcp.calls.filter((call) => call.tool === "run_query");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args["sql"]).toContain("region_group");
+  });
+  it("keeps a separate province filter when the requested region is also filtered", async () => {
+    const sql = "SELECT COUNT(*) AS n FROM public.sellers WHERE province = 'Tây' AND region_group = 'Tây'";
+    const model = new RepairFakeModel([proposalFor(sql, ["sellers"])]);
+    const mcp = new StubMcpCaller({
+      describe_table: () => ({ table: "sellers", columns: [...SELLERS_COLUMNS, { name: "province", type: "text", nullable: true, sensitive: false }], primaryKey: ["id"], foreignKeys: [] }),
+      explain_query: () => ({ estimatedCost: 3, estimatedRows: 1 }),
+      run_query: () => ({ columns: ["n"], rows: [{ n: 3 }], rowCount: 1, truncated: false, maskedColumns: [], durationMs: 1 }),
+    });
+    const result = await new ValidatedQueryExecutor({ model, mcp }).run({
+      question: "Đếm người bán ở tỉnh Tây trong vùng Tây", candidateTables: ["sellers"], principal: PRINCIPAL,
+    });
+    expect(result).toMatchObject({ status: "ok", attempts: 1, rows: [{ n: 3 }] });
+  });
+  it("fails closed if the final region filter still drops a requested accent", async () => {
+    const sql = "SELECT COUNT(*) AS n FROM public.sellers WHERE region_group = 'Tay'";
+    const model = new RepairFakeModel([proposalFor(sql, ["sellers"])]);
+    const mcp = new StubMcpCaller({
+      describe_table: () => ({ table: "sellers", columns: SELLERS_COLUMNS, primaryKey: ["id"], foreignKeys: [] }),
+    });
+    const result = await new ValidatedQueryExecutor({ model, mcp }).run({
+      question: "Có bao nhiêu người bán thuộc vùng Tây?", candidateTables: ["sellers"], principal: PRINCIPAL, maxAttempts: 1,
+    });
+    expect(result).toMatchObject({ status: "error", error: { code: "INVALID_SQL" } });
+    expect(mcp.calls.filter((call) => call.tool === "run_query")).toHaveLength(0);
+  });
   it("repairs INVALID_SQL on attempt 2 with code, message, and cursor feedback", async () => {
     const model = new RepairFakeModel([
       proposalFor("SELECT status FROM orders WHERE status = 'x'", ["orders"]),

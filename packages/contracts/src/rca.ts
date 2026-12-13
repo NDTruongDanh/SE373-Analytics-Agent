@@ -68,6 +68,7 @@ export type FormulaComponents = z.infer<typeof FormulaComponentsSchema>;
 
 export const ScopedFiltersSchema = z.object({
   region: z.string().min(1).optional(),
+  province: z.string().min(1).optional(),
   channel: z.string().min(1).optional(),
   category: z.string().min(1).optional(),
   product: z.string().min(1).optional(),
