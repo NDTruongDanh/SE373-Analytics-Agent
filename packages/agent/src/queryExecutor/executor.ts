@@ -1192,7 +1192,18 @@ export class ValidatedQueryExecutor {
         }
         return { status: "restricted", error: gate.error, sql, attempts: attempt };
       }
-      if (gate.verdict === "needs_clarification") {
+      // Compiled semantic metrics are trusted aggregates; an all-time question proceeds to the EXPLAIN cost ceiling instead of a time-range prompt.
+      const governedAllTime =
+        gate.verdict === "needs_clarification" && isGoverned && !input.timeRange?.trim();
+      if (governedAllTime) {
+        this.span({
+          node: "explain",
+          type: "node_done",
+          attempt,
+          payload: { strategy: "governed_all_time" },
+        });
+      }
+      if (gate.verdict === "needs_clarification" && !governedAllTime) {
         if (input.timeRange?.trim() && attempt < effectiveMaxAttempts) {
           repairFeedback = [
             "The user already supplied a time range, but the SQL did not include a valid conjunctive orders.purchase_date range predicate.",
@@ -1214,7 +1225,7 @@ export class ValidatedQueryExecutor {
           attempts: attempt,
         };
       }
-      const finalSql = gate.sql;
+      const finalSql = gate.verdict === "pass" ? gate.sql : sql;
       lastTablesUsed = guard.tables;
 
       {
