@@ -527,6 +527,7 @@ export type ChatAction =
   | { type: "invalid-plan"; message: string }
   | { type: "event"; event: SseProgressEvent }
   | { type: "error"; message: string; retryable?: boolean; code?: string | null }
+  | { type: "restore"; state: ChatState }
   | { type: "reset" };
 
 const MAX_THOUGHT_SECTIONS = 24;
@@ -559,6 +560,7 @@ export function upsertThoughtSection(
 
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
+    case "restore": return action.state;
     case "start": return { ...initialChat, phase: "streaming" };
     case "resume":
       return {

@@ -15,6 +15,7 @@ import {
   finishThoughtSections,
   initialChat,
   upsertThoughtSection,
+  type ChatAction,
   type ChatRootCauseState,
   type ChatState,
   type ChatVizState,
@@ -61,7 +62,16 @@ export interface ChatSession {
   resumeApproval: (decision: "approve" | "reject") => void;
   handleRetryLast: () => void;
   handleSelectThread: (id: string, restored: unknown[] | null) => void;
-  handleStartNewChat: () => void;
+  handleStartNewChat: (newThreadKey?: string) => void;
+}
+
+interface ThreadRuntime {
+  state: ChatState;
+  history: ChatMessageItem[];
+  restoredThreadId: string | null;
+  lastQuestion: string | null;
+  controller: AbortController | null;
+  generation: number;
 }
 
 function makeMessageId(prefix: string): string {
@@ -100,103 +110,159 @@ export function useChatSession(): ChatSession {
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
 
-  const [state, dispatch] = useReducer(chatReducer, initialChat);
-  const [history, setHistory] = useState<ChatMessageItem[]>(
-    () => readInitialRestoredThread(workspace).messages,
+  const initialRestored = useRef(readInitialRestoredThread(workspace));
+  const activeKeyRef = useRef<string>(workspace?.activeThreadKey ?? "default");
+  const runtimesRef = useRef<Map<string, ThreadRuntime>>(
+    new Map([
+      [
+        activeKeyRef.current,
+        {
+          state: initialChat,
+          history: initialRestored.current.messages,
+          restoredThreadId: initialRestored.current.threadId,
+          lastQuestion: null,
+          controller: null,
+          generation: 0,
+        },
+      ],
+    ]),
   );
+
+  const [state, dispatch] = useReducer(chatReducer, initialChat);
+  const [history, setHistory] = useState<ChatMessageItem[]>(initialRestored.current.messages);
   const [question, setQuestion] = useState("");
   const [activeEvidence, setActiveEvidence] = useState<EvidencePointer | null>(null);
   const [openingMessageMotion, setOpeningMessageMotion] = useState<OpeningMessageMotion | null>(null);
 
-  const stateRef = useRef(state);
-  stateRef.current = state;
-  const historyRef = useRef(history);
-  historyRef.current = history;
-
-  const controllerRef = useRef<AbortController | null>(null);
-  const lastQuestionRef = useRef<string | null>(null);
-  const restoredThreadIdRef = useRef<string | null>(
-    readInitialRestoredThread(workspace).threadId,
-  );
-  const runGenerationRef = useRef(0);
-
   const approvalMode = workspace?.approvalMode ?? "default";
-  const syncActiveThread = workspace?.syncActiveThread;
-  const activeThreadKey = workspace?.activeThreadKey;
-  const setStreamingThreadKey = workspace?.setStreamingThreadKey;
 
-  useEffect(() => () => controllerRef.current?.abort(), []);
-
-  useEffect(() => {
-    if (!setStreamingThreadKey) return;
-    setStreamingThreadKey(
-      state.phase === "streaming" && activeThreadKey ? activeThreadKey : null,
-    );
-    return () => setStreamingThreadKey(null);
-  }, [state.phase, activeThreadKey, setStreamingThreadKey]);
-
-  useEffect(() => {
-    if (!syncActiveThread || history.length === 0) return;
-    const firstUser = history.find((item) => item.role === "user");
-    const lastThreadId =
-      state.threadId ??
-      restoredThreadIdRef.current ??
-      [...history].reverse().find((item) => item.threadId)?.threadId ??
-      undefined;
-    syncActiveThread({
-      ...(firstUser ? { title: firstUser.text.slice(0, 72) } : {}),
-      messageCount: history.length,
-      ...(lastThreadId ? { threadId: lastThreadId } : {}),
-      history,
-    });
-  }, [syncActiveThread, history, state.threadId]);
-
-  const handleSelectThread = useCallback((id: string, restored: unknown[] | null) => {
-    runGenerationRef.current += 1;
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    lastQuestionRef.current = null;
-    setQuestion("");
-    setActiveEvidence(null);
-    setOpeningMessageMotion(null);
-
-    const validMessages = Array.isArray(restored) ? restored.filter(isSavedChatMessage) : [];
-    const activeSummary = workspaceRef.current?.threads.find((t) => t.id === id);
-    const lastSavedThreadId = [...validMessages]
-      .reverse()
-      .find((item) => typeof item.threadId === "string" && item.threadId.length > 0)?.threadId;
-    restoredThreadIdRef.current = activeSummary?.threadId ?? lastSavedThreadId ?? null;
-    setHistory(validMessages);
-    dispatch({ type: "reset" });
+  const getOrCreateRuntime = useCallback((key: string): ThreadRuntime => {
+    const existing = runtimesRef.current.get(key);
+    if (existing) return existing;
+    const created: ThreadRuntime = {
+      state: initialChat,
+      history: [],
+      restoredThreadId: null,
+      lastQuestion: null,
+      controller: null,
+      generation: 0,
+    };
+    runtimesRef.current.set(key, created);
+    return created;
   }, []);
 
-  const handleStartNewChat = useCallback(() => {
-    runGenerationRef.current += 1;
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    lastQuestionRef.current = null;
-    restoredThreadIdRef.current = null;
+  const syncRuntimeToStore = useCallback((key: string, runtime: ThreadRuntime) => {
+    const syncThreadById = workspaceRef.current?.syncThreadById;
+    if (!syncThreadById || runtime.history.length === 0) return;
+    const firstUser = runtime.history.find((item) => item.role === "user");
+    const lastThreadId =
+      runtime.state.threadId ??
+      runtime.restoredThreadId ??
+      [...runtime.history].reverse().find((item) => item.threadId)?.threadId ??
+      undefined;
+    syncThreadById(key, {
+      ...(firstUser ? { title: firstUser.text.slice(0, 72) } : {}),
+      messageCount: runtime.history.length,
+      ...(lastThreadId ? { threadId: lastThreadId } : {}),
+      history: runtime.history,
+    });
+  }, []);
+
+  useEffect(() => {
+    const runtimes = runtimesRef.current;
+    return () => {
+      for (const runtime of runtimes.values()) {
+        runtime.controller?.abort();
+      }
+    };
+  }, []);
+
+  const handleSelectThread = useCallback(
+    (id: string, restored: unknown[] | null) => {
+      activeKeyRef.current = id;
+      setQuestion("");
+      setActiveEvidence(null);
+      setOpeningMessageMotion(null);
+
+      const existing = runtimesRef.current.get(id);
+      if (existing) {
+        dispatch({ type: "restore", state: existing.state });
+        setHistory(existing.history);
+        return;
+      }
+
+      const validMessages = Array.isArray(restored) ? restored.filter(isSavedChatMessage) : [];
+      const activeSummary = workspaceRef.current?.threads.find((t) => t.id === id);
+      const lastSavedThreadId = [...validMessages]
+        .reverse()
+        .find((item) => typeof item.threadId === "string" && item.threadId.length > 0)?.threadId;
+      const runtime: ThreadRuntime = {
+        state: initialChat,
+        history: validMessages,
+        restoredThreadId: activeSummary?.threadId ?? lastSavedThreadId ?? null,
+        lastQuestion: null,
+        controller: null,
+        generation: 0,
+      };
+      runtimesRef.current.set(id, runtime);
+      dispatch({ type: "reset" });
+      setHistory(validMessages);
+    },
+    [],
+  );
+
+  const handleStartNewChat = useCallback((newThreadKey?: string) => {
+    const nextKey = newThreadKey ?? workspaceRef.current?.activeThreadKey ?? makeMessageId("thread");
+    activeKeyRef.current = nextKey;
     setQuestion("");
     setActiveEvidence(null);
     setOpeningMessageMotion(null);
-    setHistory([]);
+
+    const runtime: ThreadRuntime = {
+      state: initialChat,
+      history: [],
+      restoredThreadId: null,
+      lastQuestion: null,
+      controller: null,
+      generation: 0,
+    };
+    runtimesRef.current.set(nextKey, runtime);
     dispatch({ type: "reset" });
+    setHistory([]);
   }, []);
 
   const finishOpeningMessageMotion = useCallback(() => setOpeningMessageMotion(null), []);
 
   const run = useCallback(
     async (
+      targetKey: string,
       path: string,
       body: Record<string, unknown>,
       identity?: { runId: string; threadId: string },
     ) => {
-      const generation = ++runGenerationRef.current;
+      const runtime = getOrCreateRuntime(targetKey);
+      const generation = ++runtime.generation;
       const current = new AbortController();
-      controllerRef.current = current;
+      runtime.controller = current;
+      workspaceRef.current?.setThreadStreaming(targetKey, true);
 
-      const currentState = stateRef.current;
-      const currentHistory = historyRef.current;
+      const applyAction = (action: ChatAction) => {
+        runtime.state = chatReducer(runtime.state, action);
+        if (activeKeyRef.current === targetKey) {
+          dispatch(action);
+        }
+      };
+
+      const appendMessage = (message: ChatMessageItem) => {
+        runtime.history = [...runtime.history, message];
+        syncRuntimeToStore(targetKey, runtime);
+        if (activeKeyRef.current === targetKey) {
+          setHistory(runtime.history);
+        }
+      };
+
+      const currentState = runtime.state;
+      const currentHistory = runtime.history;
       let runId = identity?.runId;
       let threadId = identity?.threadId;
       let terminal = false;
@@ -225,14 +291,14 @@ export function useChatSession(): ChatSession {
       const lastUserQuestion = [...currentHistory].reverse().find((item) => item.role === "user")?.text;
       const questionTitle =
         (typeof body.question === "string" && body.question) ||
-        lastQuestionRef.current ||
+        runtime.lastQuestion ||
         lastUserQuestion ||
         currentState.viz?.title ||
         "Kết quả phân tích";
 
       const pushTrace = (status: SessionTraceEntry["status"], errorCode?: string) => {
         const currentWorkspace = workspaceRef.current;
-        if (!currentWorkspace || !runId || generation !== runGenerationRef.current) return;
+        if (!currentWorkspace || !runId || generation !== runtime.generation) return;
         currentWorkspace.upsertSessionTrace({
           runId,
           ...(threadId ? { threadId } : {}),
@@ -252,7 +318,7 @@ export function useChatSession(): ChatSession {
 
       try {
         await postStream(path, body, current.signal, (event: SseProgressEvent) => {
-          if (generation !== runGenerationRef.current) return;
+          if (generation !== runtime.generation) return;
           if (
             terminal ||
             (runId && runId !== event.runId) ||
@@ -262,7 +328,7 @@ export function useChatSession(): ChatSession {
           }
           runId = event.runId;
           threadId = event.threadId;
-          restoredThreadIdRef.current = event.threadId;
+          runtime.restoredThreadId = event.threadId;
           if (event.event === "thought_summary") {
             const parsed = SseThoughtSummaryDataSchema.safeParse(event.data);
             if (parsed.success) {
@@ -271,12 +337,12 @@ export function useChatSession(): ChatSession {
                 ...(event.node ? { node: event.node } : {}),
               });
             }
-            dispatch({ type: "event", event });
+            applyAction({ type: "event", event });
             return;
           }
           if (event.event === "answer_delta") {
             capturedThoughts = finishThoughtSections(capturedThoughts);
-            dispatch({ type: "event", event });
+            applyAction({ type: "event", event });
             return;
           }
           capturedEvents.push(event);
@@ -293,14 +359,14 @@ export function useChatSession(): ChatSession {
           terminal = ["completed", "failed", "interrupt_waiting"].includes(event.event);
           if (terminal) {
             current.abort();
-            if (controllerRef.current === current) controllerRef.current = null;
+            if (runtime.controller === current) runtime.controller = null;
           }
           if (event.event === "viz") {
             const parsedViz = extractVizPayload(event.data, questionTitle);
             if (parsedViz) latestViz = parsedViz;
           }
 
-          dispatch({ type: "event", event });
+          applyAction({ type: "event", event });
 
           if (event.event === "completed") {
             const data =
@@ -310,7 +376,7 @@ export function useChatSession(): ChatSession {
             const detail = SQLAnswerSchema.safeParse(data?.answer ?? event.data);
             const completedRootCause = extractRootCausePayload(
               event.data,
-              stateRef.current.planReview?.plan,
+              runtime.state.planReview?.plan,
             );
             const completedVizRaw = extractVizPayload(event.data, questionTitle);
             let completedViz = completedVizRaw ?? latestViz;
@@ -355,25 +421,22 @@ export function useChatSession(): ChatSession {
                     "Không có nội dung trả lời.";
 
             pushTrace("completed");
-            setHistory((previous) => [
-              ...previous,
-              {
-                id: makeMessageId("assistant"),
-                role: "assistant",
-                text: answerText,
-                createdAt: new Date().toISOString(),
-                events: [...capturedEvents],
-                ...(capturedThoughts.length > 0
-                  ? { thoughtSections: finishThoughtSections(capturedThoughts) }
-                  : {}),
-                answerDetail: detail.success ? detail.data : null,
-                runId: event.runId,
-                threadId: event.threadId,
-                ...(completedViz ? { viz: completedViz } : {}),
-                ...(completedRootCause ? { rootCause: completedRootCause } : {}),
-                ...(previewRows ? { resultPreview: previewRows } : {}),
-              },
-            ]);
+            appendMessage({
+              id: makeMessageId("assistant"),
+              role: "assistant",
+              text: answerText,
+              createdAt: new Date().toISOString(),
+              events: [...capturedEvents],
+              ...(capturedThoughts.length > 0
+                ? { thoughtSections: finishThoughtSections(capturedThoughts) }
+                : {}),
+              answerDetail: detail.success ? detail.data : null,
+              runId: event.runId,
+              threadId: event.threadId,
+              ...(completedViz ? { viz: completedViz } : {}),
+              ...(completedRootCause ? { rootCause: completedRootCause } : {}),
+              ...(previewRows ? { resultPreview: previewRows } : {}),
+            });
           } else if (event.event === "failed") {
             const data =
               event.data && typeof event.data === "object"
@@ -386,26 +449,26 @@ export function useChatSession(): ChatSession {
             pushTrace("streaming");
           }
         });
-        if (!terminal && generation === runGenerationRef.current) {
+        if (!terminal && generation === runtime.generation) {
           throw new Error("Kết nối đã đóng trước khi yêu cầu hoàn tất.");
         }
       } catch (error) {
-        if (controllerRef.current === current) controllerRef.current = null;
-        if (generation === runGenerationRef.current && !current.signal.aborted) {
+        if (runtime.controller === current) runtime.controller = null;
+        if (generation === runtime.generation && !current.signal.aborted) {
           if (error instanceof StreamHttpError && error.status === 409) {
-            dispatch({ type: "conflict", message: error.message });
+            applyAction({ type: "conflict", message: error.message });
             pushTrace("waiting", "CONFLICT");
           } else if (
             error instanceof StreamHttpError &&
             error.status === 400 &&
             error.code === "INVALID_PARAMS" &&
             identity &&
-            stateRef.current.planReview
+            runtime.state.planReview
           ) {
-            dispatch({ type: "invalid-plan", message: error.message });
+            applyAction({ type: "invalid-plan", message: error.message });
             pushTrace("waiting", "INVALID_PARAMS");
           } else if (error instanceof StreamHttpError) {
-            dispatch({
+            applyAction({
               type: "error",
               message: error.message,
               retryable: error.retryable === true || error.status >= 500 || error.status === 429,
@@ -413,7 +476,7 @@ export function useChatSession(): ChatSession {
             });
             pushTrace("failed", error.code ?? `HTTP_${error.status}`);
           } else {
-            dispatch({
+            applyAction({
               type: "error",
               message: error instanceof Error ? error.message : "Không thể kết nối máy chủ.",
               retryable: true,
@@ -422,39 +485,42 @@ export function useChatSession(): ChatSession {
           }
         }
       } finally {
-        if (controllerRef.current === current) controllerRef.current = null;
+        if (runtime.controller === current) runtime.controller = null;
+        workspaceRef.current?.setThreadStreaming(targetKey, false);
       }
     },
-    [],
+    [getOrCreateRuntime, syncRuntimeToStore],
   );
 
   const submitQuestion = useCallback(
     (rawText: string, origin?: DOMRectReadOnly | null) => {
       const text = rawText.trim();
-      const currentState = stateRef.current;
+      const targetKey = activeKeyRef.current;
+      const runtime = getOrCreateRuntime(targetKey);
+      const currentState = runtime.state;
       if (
         !text ||
-        controllerRef.current ||
+        runtime.controller ||
         currentState.phase === "streaming" ||
         currentState.phase === "waiting"
       ) {
         return;
       }
-      const threadId = currentState.threadId ?? restoredThreadIdRef.current;
+      const threadId = currentState.threadId ?? runtime.restoredThreadId;
       const messageId = makeMessageId("user");
       if (
-        historyRef.current.length === 0 &&
+        runtime.history.length === 0 &&
         currentState.phase === "idle" &&
         origin &&
         !window.matchMedia("(prefers-reduced-motion: reduce)").matches
       ) {
         setOpeningMessageMotion({ messageId, origin });
       }
-      lastQuestionRef.current = text;
+      runtime.lastQuestion = text;
       setQuestion("");
       setActiveEvidence(null);
-      setHistory((previous) => [
-        ...previous,
+      runtime.history = [
+        ...runtime.history,
         {
           id: messageId,
           role: "user",
@@ -462,20 +528,26 @@ export function useChatSession(): ChatSession {
           createdAt: new Date().toISOString(),
           ...(threadId ? { threadId } : {}),
         },
-      ]);
+      ];
+      syncRuntimeToStore(targetKey, runtime);
+      setHistory(runtime.history);
+      runtime.state = chatReducer(runtime.state, { type: "start" });
       dispatch({ type: "start" });
-      void run("/api/ask", {
+      void run(targetKey, "/api/ask", {
         question: text,
         approvalMode,
         ...(threadId ? { threadId } : {}),
       });
     },
-    [approvalMode, run],
+    [approvalMode, getOrCreateRuntime, run, syncRuntimeToStore],
   );
 
   const handleCancelViz = useCallback(async () => {
-    const currentState = stateRef.current;
+    const targetKey = activeKeyRef.current;
+    const runtime = getOrCreateRuntime(targetKey);
+    const currentState = runtime.state;
     if (!currentState.runId || currentState.vizPhase !== "creating") return;
+    runtime.state = chatReducer(runtime.state, { type: "viz_cancelling" });
     dispatch({ type: "viz_cancelling" });
     try {
       await fetch(`/api/runs/${encodeURIComponent(currentState.runId)}/cancel-viz`, {
@@ -486,10 +558,12 @@ export function useChatSession(): ChatSession {
     } catch {
       // Stream close/abort handles recovery if the cancel request itself fails.
     }
-  }, []);
+  }, [getOrCreateRuntime]);
 
   const handleStop = useCallback(() => {
-    const currentState = stateRef.current;
+    const targetKey = activeKeyRef.current;
+    const runtime = getOrCreateRuntime(targetKey);
+    const currentState = runtime.state;
     if (currentState.vizPhase === "creating") {
       void handleCancelViz();
       return;
@@ -497,34 +571,41 @@ export function useChatSession(): ChatSession {
     if (currentState.vizPhase === "cancelling") {
       return;
     }
-    if (!controllerRef.current) return;
-    controllerRef.current.abort();
-    controllerRef.current = null;
-    dispatch({
+    if (!runtime.controller) return;
+    runtime.controller.abort();
+    runtime.controller = null;
+    workspaceRef.current?.setThreadStreaming(targetKey, false);
+    const stopAction: ChatAction = {
       type: "error",
       message: "Bạn đã dừng phiên phân tích.",
       retryable: true,
       code: "ABORTED",
-    });
-  }, [handleCancelViz]);
+    };
+    runtime.state = chatReducer(runtime.state, stopAction);
+    dispatch(stopAction);
+  }, [getOrCreateRuntime, handleCancelViz]);
 
   const choose = useCallback(
     (value: string) => {
       const trimmed = value.trim();
-      const currentState = stateRef.current;
+      const targetKey = activeKeyRef.current;
+      const runtime = getOrCreateRuntime(targetKey);
+      const currentState = runtime.state;
       if (
         !trimmed ||
         !currentState.runId ||
         !currentState.threadId ||
         !currentState.clarification ||
-        controllerRef.current ||
+        runtime.controller ||
         currentState.phase === "streaming"
       ) {
         return;
       }
       const identity = { runId: currentState.runId, threadId: currentState.threadId };
+      runtime.state = chatReducer(runtime.state, { type: "resume" });
       dispatch({ type: "resume" });
       void run(
+        targetKey,
         `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
         {
           value: trimmed,
@@ -533,25 +614,29 @@ export function useChatSession(): ChatSession {
         identity,
       );
     },
-    [run],
+    [getOrCreateRuntime, run],
   );
 
   const resumePlan = useCallback(
     (submission: PlanResumeSubmission) => {
-      const currentState = stateRef.current;
+      const targetKey = activeKeyRef.current;
+      const runtime = getOrCreateRuntime(targetKey);
+      const currentState = runtime.state;
       if (
         !currentState.runId ||
         !currentState.threadId ||
         !currentState.planReview ||
-        controllerRef.current ||
+        runtime.controller ||
         currentState.phase === "streaming"
       ) {
         return;
       }
       const identity = { runId: currentState.runId, threadId: currentState.threadId };
       const checkpointId = submission.checkpointId ?? currentState.checkpointId;
+      runtime.state = chatReducer(runtime.state, { type: "resume" });
       dispatch({ type: "resume" });
       void run(
+        targetKey,
         `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
         {
           value: submission.value,
@@ -560,25 +645,29 @@ export function useChatSession(): ChatSession {
         identity,
       );
     },
-    [run],
+    [getOrCreateRuntime, run],
   );
 
   const resumeApproval = useCallback(
     (decision: "approve" | "reject") => {
-      const currentState = stateRef.current;
+      const targetKey = activeKeyRef.current;
+      const runtime = getOrCreateRuntime(targetKey);
+      const currentState = runtime.state;
       if (
         !currentState.runId ||
         !currentState.threadId ||
         !currentState.operationApproval ||
-        controllerRef.current ||
+        runtime.controller ||
         currentState.phase === "streaming"
       ) {
         return;
       }
       const identity = { runId: currentState.runId, threadId: currentState.threadId };
       const checkpointId = currentState.operationApproval.checkpointId ?? currentState.checkpointId;
+      runtime.state = chatReducer(runtime.state, { type: "resume" });
       dispatch({ type: "resume" });
       void run(
+        targetKey,
         `/api/runs/${encodeURIComponent(identity.runId)}/resume`,
         {
           value: decision,
@@ -587,16 +676,19 @@ export function useChatSession(): ChatSession {
         identity,
       );
     },
-    [run],
+    [getOrCreateRuntime, run],
   );
 
   const handleRetryLast = useCallback(() => {
+    const runtime = getOrCreateRuntime(activeKeyRef.current);
     const retryPrompt =
-      lastQuestionRef.current ??
-      [...historyRef.current].reverse().find((item) => item.role === "user")?.text;
+      runtime.lastQuestion ??
+      [...runtime.history].reverse().find((item) => item.role === "user")?.text;
     if (!retryPrompt) return;
     submitQuestion(retryPrompt);
-  }, [submitQuestion]);
+  }, [getOrCreateRuntime, submitQuestion]);
+
+  const activeRuntime = runtimesRef.current.get(activeKeyRef.current);
 
   return {
     state,
@@ -607,7 +699,7 @@ export function useChatSession(): ChatSession {
     setActiveEvidence,
     openingMessageMotion,
     finishOpeningMessageMotion,
-    activeThreadId: state.threadId ?? restoredThreadIdRef.current,
+    activeThreadId: state.threadId ?? activeRuntime?.restoredThreadId ?? null,
     submitQuestion,
     handleStop,
     handleCancelViz,

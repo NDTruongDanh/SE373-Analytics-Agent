@@ -21,7 +21,7 @@ export interface AppProps {
 
 interface ThreadActions {
   onSelectThread: (id: string, restored: unknown[] | null) => void;
-  onStartNewChat: () => void;
+  onStartNewChat: (newThreadKey?: string) => void;
 }
 
 function WorkspaceContent({
@@ -66,8 +66,8 @@ function WorkspaceShell() {
     threadActionsRef.current?.onSelectThread(id, restored);
   }, []);
 
-  const handleStartNewChat = useCallback(() => {
-    threadActionsRef.current?.onStartNewChat();
+  const handleStartNewChat = useCallback((newThreadKey?: string) => {
+    threadActionsRef.current?.onStartNewChat(newThreadKey);
   }, []);
 
   return (
