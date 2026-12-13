@@ -313,6 +313,19 @@ function isRepairable(code: ErrorCode): boolean {
   return (REPAIRABLE_CODES as readonly string[]).includes(code);
 }
 
+function isEmptyProposalRejection(error: unknown): boolean {
+  if (!(error instanceof z.ZodError)) return false;
+  return error.issues.some((issue) => {
+    if (issue.code === "custom" && issue.path.length === 0) return true;
+    return (
+      issue.code === "invalid_type" &&
+      issue.path.length === 1 &&
+      issue.path[0] === "sql" &&
+      /received (null|undefined)/.test(issue.message)
+    );
+  });
+}
+
 /** Single-rewrite TIMEOUT simplification; result re-passes sqlGuard and safety gate so bad strips fail closed. */
 export function simplifyForTimeout(sql: string): string {
   const noOrder = sql.replace(
@@ -1025,6 +1038,17 @@ export class ValidatedQueryExecutor {
               attempts: attempt,
             };
           }
+          if (isEmptyProposalRejection(thrown)) {
+            return {
+              status: "restricted",
+              error: dbToolError(
+                "FORBIDDEN_STATEMENT",
+                "Mô hình không đề xuất được câu truy vấn an toàn cho yêu cầu này nên không có gì để thực thi. Vui lòng diễn đạt lại với một chỉ số tổng hợp hoặc khoảng thời gian cụ thể.",
+              ),
+              sql: partials.lastSql,
+              attempts: attempt,
+            };
+          }
           const message =
             thrown instanceof Error ? thrown.message : String(thrown);
           return {
@@ -1185,9 +1209,29 @@ export class ValidatedQueryExecutor {
           };
         }
       }
-      const gate = localQuerySafetyGate(sql, guard, catalog);
+      const gate = localQuerySafetyGate(
+        sql,
+        guard,
+        catalog,
+        undefined,
+        input.initialSql === undefined ? { userTimeRange: input.timeRange ?? null } : undefined,
+      );
       if (gate.verdict === "deny") {
         lastError = gate.error;
+        // A row dump is only refused outright when the user gave no period; with one, the model can bound the scan itself.
+        if (gate.kind === "large_table_row_dump" && input.timeRange?.trim() && attempt < effectiveMaxAttempts) {
+          repairFeedback = [
+            "The user already supplied a time range, but the SQL did not include a valid conjunctive orders.purchase_date range predicate.",
+            "Use the selected range exactly as a [start, end) bound and preserve the requested columns.",
+          ].join(" ");
+          this.span({
+            node: "repair",
+            type: "node_done",
+            attempt,
+            payload: { strategy: "selected_time_range", nextAttempt: attempt + 1 },
+          });
+          continue;
+        }
         if (isRepairable(gate.error.code) && attempt < effectiveMaxAttempts) {
           repairFeedback = feedbackFor(lastError);
           this.span({

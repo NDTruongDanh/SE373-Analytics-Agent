@@ -666,3 +666,60 @@ chunks:
       item rows and payment rows never multiply each other. SQL uses
       delivered, items_by_order, and payments_by_type CTEs grouped by
       payments.payment_type with COUNT(DISTINCT order_id) for paid orders.
+
+  - chunkId: "example:category_share_of_total_window"
+    docType: "example"
+    table: "order_items"
+    tables: ["orders", "order_items", "products", "categories"]
+    metricName: "net_revenue"
+    citedMetrics: ["metric:net_revenue"]
+    aliases: ["tỉ trọng", "tỷ trọng", "share of total", "phần trăm đóng góp", "cơ cấu", "tỉ trọng doanh thu thuần", "share by category", "top 5 ngành hàng", "tháng 9/2026"]
+    sensitivity: "public"
+    question: >-
+      Tỉ trọng doanh thu thuần của top 5 ngành hàng trong tháng 9/2026?
+    sql: |-
+      WITH line_net AS (
+        SELECT cat.name_vi AS category,
+               CASE WHEN o.status = 'delivered' THEN oi.price_vnd
+                    WHEN o.status = 'returned' THEN -oi.price_vnd
+                    ELSE 0 END AS line_net_vnd
+        FROM orders o
+        JOIN order_items oi USING (order_id)
+        JOIN products p USING (product_id)
+        JOIN categories cat USING (category_id)
+        WHERE o.purchase_date >= '2026-09-01'
+          AND o.purchase_date < '2026-10-01'
+          AND o.status IN ('delivered', 'returned')
+      )
+      SELECT category,
+             SUM(line_net_vnd) AS net_revenue_vnd,
+             ROUND(100.0 * SUM(line_net_vnd) / NULLIF(SUM(SUM(line_net_vnd)) OVER (), 0), 2) AS revenue_pct
+      FROM line_net
+      GROUP BY category
+      ORDER BY net_revenue_vnd DESC
+      LIMIT 5;
+    content: >-
+      Question: Tỉ trọng doanh thu thuần của top 5 ngành hàng trong tháng
+      9/2026? Cited metrics: metric:net_revenue. Tables: orders, order_items,
+      products, categories. Share-of-total pattern with a window denominator:
+      one row-level CTE (line_net) computes the signed per-line net value with
+      metric:net_revenue's exact CASE (delivered adds price_vnd, returned
+      subtracts price_vnd) over o.status IN ('delivered', 'returned') and a
+      purchase_date [start, end) range, via the canonical order_items to
+      orders to products to categories join path; the outer SELECT groups by
+      categories.name_vi and divides each group by SUM(SUM(line_net_vnd)) OVER
+      (). Never use CROSS JOIN against a totals CTE (the agent safety gate
+      denies it: CROSS JOIN is not allowed), and never add a second CTE that
+      reads the first CTE (the MCP gateway denies multi-level CTE references).
+      Keep the CASE on orders.status inside the row-level CTE: an aggregate
+      over a 1-side column of the orders to order_items join trips the agent
+      fan-out rule. The window denominator is computed over the grouped rows
+      before LIMIT, so revenue_pct is the share of ALL categories in the
+      period. For share-within-top-N instead, keep a single CTE for the top-N
+      rows and re-ratio with a window function over the CTE rows in the outer
+      SELECT. SQL: WITH line_net AS (SELECT cat.name_vi AS category, signed
+      CASE line value FROM orders o JOIN order_items oi USING (order_id) JOIN
+      products p USING (product_id) JOIN categories cat USING (category_id)
+      WHERE purchase_date in September 2026 and status delivered or returned)
+      SELECT category, SUM(line_net_vnd), share via SUM(SUM(...)) OVER ()
+      FROM line_net GROUP BY category ORDER BY net_revenue_vnd DESC LIMIT 5.

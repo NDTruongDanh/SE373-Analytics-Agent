@@ -419,14 +419,167 @@ export function isGovernedQuery(
 const ISO_DATE_RANGE_RE = /^(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})$/;
 const SQL_TIME_PREDICATE_RE =
   /(>=|<=|<>|!=|=|<|>|\bBETWEEN\b|\bINTERVAL\b|\bCURRENT_DATE\b|\bNOW\s*\()/i;
+const YEAR_RE = /^(\d{4})$/;
+const YEAR_MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
+const DATE_RANGE_WORD_RE =
+  /^(\d{4}-\d{2}-\d{2})\s*(?:to|den|–|—|-)\s*(\d{4}-\d{2}-\d{2})$/i;
+const VI_MONTH_RE = /^(thang|t)\s*0?([1-9]|1[0-2])\s*(?:\/\s*|\s+nam\s+|\s+)?(\d{4})$/;
+const VI_QUARTER_RE = /^(quy|q)\s*0?([1-4])\s*(?:\/\s*|\s+(?:nam\s+)?)?(\d{4})$/;
+const VI_YEAR_RE = /^nam\s*(\d{4})$/;
+const EN_QUARTER_RE = /^q\s*([1-4])\s+(\d{4})$/;
+const EN_MONTH_RE = /^([a-z]+)\s+(\d{4})$/;
+
+const EN_MONTH_NUMBERS: Record<string, number> = {
+  january: 1,
+  february: 2,
+  march: 3,
+  april: 4,
+  may: 5,
+  june: 6,
+  july: 7,
+  august: 8,
+  september: 9,
+  october: 10,
+  november: 11,
+  december: 12,
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  apr: 4,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
+
+const DIMENSION_SYNONYMS: Record<string, string> = {
+  region: "region_group",
+  regions: "region_group",
+  mien: "region_group",
+  vung: "region_group",
+  channel: "channel_name",
+  channels: "channel_name",
+  kenh: "channel_name",
+  "kenh ban": "channel_name",
+  category: "categories.name_vi",
+  categories: "categories.name_vi",
+  "nganh hang": "categories.name_vi",
+  "danh muc": "categories.name_vi",
+  tinh: "province",
+  "tinh thanh": "province",
+};
+
+function foldAsciiLower(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase();
+}
+
+const TIME_GRAIN_SYNONYMS: Record<string, string> = {
+  day: "day",
+  daily: "day",
+  ngay: "day",
+  "theo ngay": "day",
+  week: "week",
+  weekly: "week",
+  tuan: "week",
+  "theo tuan": "week",
+  month: "month",
+  monthly: "month",
+  thang: "month",
+  "theo thang": "month",
+  quarter: "quarter",
+  quarterly: "quarter",
+  quy: "quarter",
+  "theo quy": "quarter",
+  year: "year",
+  yearly: "year",
+  nam: "year",
+  "theo nam": "year",
+};
+
+function timeGrainOf(raw: string): string | undefined {
+  const key = foldAsciiLower(raw.trim())
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return TIME_GRAIN_SYNONYMS[key];
+}
+
+function isRawPurchaseDate(ref: string): boolean {
+  return /^(?:orders\.|o\.)?purchase_date$/i.test(ref.trim());
+}
+
+function normalizeFieldReference(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes(".")) return trimmed;
+  const key = foldAsciiLower(trimmed)
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  return DIMENSION_SYNONYMS[key] ?? trimmed;
+}
+
+function purchaseDatePredicate(start: string, endExclusive: string): string {
+  return `o.purchase_date >= DATE '${start}' AND o.purchase_date < DATE '${endExclusive}'`;
+}
+
+function formatYmd(year: number, month: number, day: number): string {
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+function monthRangePredicate(year: number, month: number): string {
+  const end = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
+  return purchaseDatePredicate(formatYmd(year, month, 1), formatYmd(end.year, end.month, 1));
+}
+
+function quarterRangePredicate(year: number, quarter: number): string {
+  const startMonth = (quarter - 1) * 3 + 1;
+  const rawEnd = startMonth + 3;
+  const end =
+    rawEnd > 12 ? { year: year + 1, month: rawEnd - 12 } : { year, month: rawEnd };
+  return purchaseDatePredicate(
+    formatYmd(year, startMonth, 1),
+    formatYmd(end.year, end.month, 1),
+  );
+}
+
+function parseCalendarDate(text: string): { year: number; month: number; day: number } | null {
+  const parts = text.split("-").map(Number);
+  const year = parts[0] as number;
+  const month = parts[1] as number;
+  const day = parts[2] as number;
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) {
+    return null;
+  }
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+function addOneDay(year: number, month: number, day: number): string {
+  const next = new Date(Date.UTC(year, month - 1, day + 1));
+  return formatYmd(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate());
+}
 
 function isKnownFieldReference(raw: string): boolean {
-  const trimmed = raw.trim();
+  const trimmed = normalizeFieldReference(raw).trim();
   if (!trimmed) return false;
   const parts = trimmed.split(".");
   if (parts.length === 2) {
-    const table = parts[0]!.toLowerCase();
-    const col = parts[1]!.toLowerCase();
+    const table = (parts[0] as string).toLowerCase();
+    const col = (parts[1] as string).toLowerCase();
     return Boolean(TABLE_ALIASES[table]) && /^[a-z_][a-z0-9_]*$/.test(col);
   }
   if (parts.length === 1) {
@@ -447,6 +600,72 @@ function normalizeIntentTimeRange(raw: string | null): { ok: true; value?: strin
   }
   if (SQL_TIME_PREDICATE_RE.test(trimmed)) {
     return { ok: true, value: trimmed };
+  }
+  const folded = foldAsciiLower(trimmed);
+  const yearOnly = YEAR_RE.exec(folded) ?? VI_YEAR_RE.exec(folded);
+  if (yearOnly) {
+    const year = Number(yearOnly[1] as string);
+    return {
+      ok: true,
+      value: purchaseDatePredicate(formatYmd(year, 1, 1), formatYmd(year + 1, 1, 1)),
+    };
+  }
+  const yearMonth = YEAR_MONTH_RE.exec(folded);
+  if (yearMonth) {
+    return {
+      ok: true,
+      value: monthRangePredicate(Number(yearMonth[1] as string), Number(yearMonth[2] as string)),
+    };
+  }
+  const wordRange = DATE_RANGE_WORD_RE.exec(folded);
+  if (wordRange) {
+    const start = parseCalendarDate(wordRange[1] as string);
+    const end = parseCalendarDate(wordRange[2] as string);
+    if (!start || !end) return { ok: false };
+    if (formatYmd(end.year, end.month, end.day) < formatYmd(start.year, start.month, start.day)) {
+      return { ok: false };
+    }
+    return {
+      ok: true,
+      value: purchaseDatePredicate(
+        formatYmd(start.year, start.month, start.day),
+        addOneDay(end.year, end.month, end.day),
+      ),
+    };
+  }
+  const viMonth = VI_MONTH_RE.exec(folded);
+  if (viMonth) {
+    return {
+      ok: true,
+      value: monthRangePredicate(Number(viMonth[3] as string), Number(viMonth[2] as string)),
+    };
+  }
+  const viQuarter = VI_QUARTER_RE.exec(folded);
+  if (viQuarter) {
+    return {
+      ok: true,
+      value: quarterRangePredicate(
+        Number(viQuarter[3] as string),
+        Number(viQuarter[2] as string),
+      ),
+    };
+  }
+  const enQuarter = EN_QUARTER_RE.exec(folded);
+  if (enQuarter) {
+    return {
+      ok: true,
+      value: quarterRangePredicate(
+        Number(enQuarter[2] as string),
+        Number(enQuarter[1] as string),
+      ),
+    };
+  }
+  const enMonth = EN_MONTH_RE.exec(folded);
+  if (enMonth) {
+    const month = EN_MONTH_NUMBERS[enMonth[1] as string];
+    if (month !== undefined) {
+      return { ok: true, value: monthRangePredicate(Number(enMonth[2] as string), month) };
+    }
   }
   return { ok: false };
 }
@@ -477,22 +696,44 @@ export function buildGovernedQueryFromIntent(
   const timeRangeResult = normalizeIntentTimeRange(intent.timeRange);
   if (!timeRangeResult.ok) return undefined;
 
-  for (const dim of intent.dimensions) {
+  const grains = new Set<string>();
+  const dimensions: string[] = [];
+  for (const raw of intent.dimensions) {
+    const grain = timeGrainOf(raw);
+    if (grain) {
+      grains.add(grain);
+      continue;
+    }
+    const ref = normalizeFieldReference(raw);
+    // Grouping an aggregate by the raw timestamp yields one row per order time, never a time breakdown.
+    if (isRawPurchaseDate(ref)) return undefined;
+    dimensions.push(ref);
+  }
+  if (grains.size > 1) return undefined;
+  const grain = grains.size === 1 ? [...grains][0] : undefined;
+  const filters = intent.filters.map((filter) => ({
+    field: normalizeFieldReference(filter.field),
+    operator: filter.operator,
+    value: filter.value,
+  }));
+
+  for (const dim of dimensions) {
     if (!isKnownFieldReference(dim)) return undefined;
   }
-  for (const filter of intent.filters) {
+  for (const filter of filters) {
     if (!isKnownFieldReference(filter.field)) return undefined;
   }
 
   const candidate: GovernedQuery = {
     metrics,
-    dimensions: [...intent.dimensions],
-    filters: intent.filters.map((f) => ({
+    dimensions,
+    filters: filters.map((f) => ({
       field: f.field,
       operator: f.operator,
       value: f.value,
     })),
     ...(timeRangeResult.value ? { timeRange: timeRangeResult.value } : {}),
+    ...(grain ? { grain } : {}),
   };
 
   let compiled: CompiledGovernedResult;
@@ -544,9 +785,11 @@ export class GovernedQueryCompiler {
     const selectDimensions: Array<{ sql: string; alias?: string }> = [];
     const groupByExpressions: string[] = [];
 
+    let grainExpression: string | undefined;
     if (query.grain && (requiredTables.has("orders") || !query.dimensions.some((d) => d.includes("purchase_date")))) {
       const grainNorm = query.grain.toLowerCase().replace(/['"]/g, "");
       const dateTrunc = `date_trunc('${grainNorm}', o.purchase_date)`;
+      grainExpression = dateTrunc;
       selectDimensions.push({ sql: dateTrunc, alias: grainNorm });
       groupByExpressions.push(dateTrunc);
       requiredTables.add("orders");
@@ -765,6 +1008,8 @@ export class GovernedQueryCompiler {
         (o) => `${resolveColumnReference(o.field).qualified} ${o.direction ?? "ASC"}`,
       );
       orderClause = `ORDER BY ${orderItems.join(", ")}`;
+    } else if (grainExpression) {
+      orderClause = `ORDER BY ${grainExpression} ASC`;
     } else if (metricDefs.length > 0 && groupByExpressions.length > 0) {
       orderClause = `ORDER BY ${metricDefs[0]!.alias} DESC`;
     }

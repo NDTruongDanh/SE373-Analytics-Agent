@@ -10,6 +10,19 @@ import {
   looksTechnicalIdentifier,
 } from "../src/presentation/vietnameseLabels.js";
 
+describe("displayCellLabel for daily series", () => {
+  it("formats the first day of a month as a date in a day column", () => {
+    expect(displayCellLabel("2026-09-01T00:00:00.000Z", "day")).toBe("01/09/2026");
+    expect(displayCellLabel("2026-09-02T00:00:00.000Z", "day")).toBe("02/09/2026");
+    expect(displayCellLabel("2026-09-01T00:00:00.000Z", "purchase_date")).toBe("01/09/2026");
+  });
+
+  it("keeps month labels for month columns and unlabelled month starts", () => {
+    expect(displayCellLabel("2026-09-01T00:00:00.000Z", "month")).toBe("Tháng 9/2026");
+    expect(displayCellLabel("2026-09-01T00:00:00.000Z")).toBe("Tháng 9/2026");
+  });
+});
+
 describe("vietnameseLabels", () => {
   it("maps SQL metrics and dimensions to natural Vietnamese while keeping special terms", () => {
     expect(displayColumnLabel("net_revenue_vnd")).toBe("Doanh thu thuần (VNĐ)");

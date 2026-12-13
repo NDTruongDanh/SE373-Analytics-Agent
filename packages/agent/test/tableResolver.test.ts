@@ -231,6 +231,21 @@ describe("buildIntentPrompt", () => {
     expect(prompt).toContain("Column orders.status tracks lifecycle state.");
     expect(prompt).toContain("Tết Nguyên Đán 2025 holiday shipping pause.");
   });
+
+  it("instructs half-open ISO timeRange and physical dimension names", () => {
+    const prompt = buildIntentPrompt({
+      question: "So sánh doanh thu thuần theo miền trong tháng 9/2026?",
+      skillContract: "contract",
+      catalogTables: SAMPLE_CATALOG,
+    });
+
+    expect(prompt).toContain("YYYY-MM-DD/YYYY-MM-DD");
+    expect(prompt).toContain("2026-09-01/2026-10-01");
+    expect(prompt).toContain("2026-07-01/2026-10-01");
+    expect(prompt).toContain("2026-01-01/2027-01-01");
+    expect(prompt).toContain("2026-08-01/2026-10-01");
+    expect(prompt).toContain("region_group");
+  });
 });
 
 describe("resolveCandidateTables", () => {

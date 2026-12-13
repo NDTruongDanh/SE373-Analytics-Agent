@@ -107,6 +107,7 @@ export function buildSqlProposalPromptMessages(input: SqlPromptInput): PromptMes
     "- Schema-qualify tables as public.<table> and use exact column names from <schema>.",
     "- Never select, filter, join, group, or order by any [sensitive] column.",
     "- Follow primary_key/foreign_key relationships in <schema> and join rules in <semantic-references>; use explicit JOIN ... ON/USING (never CROSS JOIN or comma joins).",
+    "- For a share of total or percentage of a total (tỉ trọng, tỷ trọng, cơ cấu, % đóng góp), compute the denominator with a window function such as SUM(x) OVER () over the grouped rows; never join a totals CTE and never let one CTE read another.",
     "- For aggregates/totals/counts/breakdowns, aggregate in SQL; for non-aggregate detail queries, include LIMIT <= 200.",
     "- When grouping for display or breakdowns, prefer human-readable display columns (such as channel_name, name_vi, province, region_group) without unnecessary surrogate *_id columns in SELECT unless the user explicitly asks for IDs.",
     "- For ungrouped SUM/AVG/MIN/MAX KPI totals, do not wrap the aggregate in COALESCE(..., 0); let empty-input aggregates return NULL so out-of-range or missing periods report no_data instead of 0.",
