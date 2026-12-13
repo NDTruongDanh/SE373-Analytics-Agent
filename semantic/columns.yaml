@@ -309,9 +309,13 @@ chunks:
       Column sellers.region_group (TEXT, 'Bắc' | 'Trung' | 'Nam') is the row-scope
       grouping for seller storefronts, mirroring regions.region_group. Use it to
       scope seller analytics (e.g. metric:revenue_per_seller by region) without
-      joining regions. Same spelling warning: only the short forms exist.
+      joining regions. Same spelling warning: only the short forms exist. Use
+      it only when the question names sellers (người bán, shop, nhà bán,
+      seller); a plain "theo miền" / "theo vùng" breakdown means
+      customers.region_group.
     caveats:
       - "Only 'Bắc', 'Trung', 'Nam' exist; never use the 'Miền ...' long forms."
+      - "Seller location only; plain 'theo miền' / 'theo vùng' questions use customers.region_group."
 
   - chunkId: "column:channels.channel_name"
     docType: "column"

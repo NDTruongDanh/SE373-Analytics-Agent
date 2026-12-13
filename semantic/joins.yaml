@@ -130,7 +130,7 @@ chunks:
     table: "order_items"
     tables: ["order_items", "sellers", "regions"]
     metricName: null
-    aliases: ["người bán theo vùng", "seller region join", "shop", "seller province", "region_group", "order_items sellers regions join"]
+    aliases: ["người bán theo vùng", "seller region join", "shop", "seller province", "order_items sellers regions join"]
     sensitivity: "public"
     cardinality: "N:1"
     grain: "1 row per order item"
@@ -145,7 +145,10 @@ chunks:
       o.status = 'delivered' AND o.purchase_date >= '2026-01-01' AND
       o.purchase_date < '2026-07-01' GROUP BY s.region_group. Caveat: this is
       seller location (where the shop is), not buyer location — do not mix
-      sellers.region_group with customers.region_group in one grouping.
+      sellers.region_group with customers.region_group in one grouping. Use
+      this path only when the question names sellers (người bán, shop, nhà bán,
+      seller); a plain "theo miền" / "theo vùng" breakdown means buyer region
+      via customers.region_group.
       Filter sellers by province through the regions reference, never by
       string prefix on seller_id.
 
