@@ -25,7 +25,9 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   table: ({ children }) => (
     <div className="my-2 overflow-x-auto rounded-lg border border-border">
-      <table className="w-full border-collapse text-xs">{children}</table>
+      <table className="w-full border-collapse text-xs [&_tbody_tr:last-child_td]:border-b-0">
+        {children}
+      </table>
     </div>
   ),
   th: ({ children }) => (
