@@ -1,9 +1,26 @@
+/* Lucian UX/UI AI Prompt Box · MIT License (c) 2026 Seokwoooo */
 import { Tag } from "@openuidev/react-ui";
 import type { ApprovalMode } from "@shared/contracts";
-import { ArrowUp, GitCommitHorizontal, ShieldCheck, Square, Zap } from "lucide-react";
-import { useEffect, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { ArrowUp, ShieldCheck, Square, Zap } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type RefObject,
+} from "react";
 import type { VizPhase } from "@/chat";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import "./ChatComposer.css";
 
 export interface ChatComposerProps {
   value: string;
@@ -21,6 +38,14 @@ export interface ChatComposerProps {
   placeholder?: string;
 }
 
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 export function ChatComposer({
   value,
   onChange,
@@ -29,7 +54,6 @@ export function ChatComposer({
   vizPhase = "idle",
   approvalMode = "default",
   onApprovalModeChange,
-  threadId,
   busy,
   waiting,
   docked = false,
@@ -39,16 +63,93 @@ export function ChatComposer({
   const disabled = busy || waiting;
   const canSubmit = value.trim().length > 0 && !disabled;
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const internalTaRef = useRef<HTMLTextAreaElement | null>(null);
+  const sendBtnRef = useRef<HTMLButtonElement>(null);
+  const wasReadyRef = useRef(false);
+  const wasBusyRef = useRef(busy);
+
+  const setTaRef = useCallback(
+    (node: HTMLTextAreaElement | null) => {
+      internalTaRef.current = node;
+      if (textareaRef) {
+        (textareaRef as { current: HTMLTextAreaElement | null }).current = node;
+      }
+    },
+    [textareaRef],
+  );
+
+  const bumpSend = useCallback((scale: number) => {
+    const btn = sendBtnRef.current;
+    if (!btn || typeof btn.animate !== "function" || prefersReducedMotion()) return;
+    btn.animate(
+      [
+        { transform: "scale(1)" },
+        { transform: `scale(${scale})`, offset: 0.35 },
+        { transform: "scale(1.06)", offset: 0.7 },
+        { transform: "scale(1)" },
+      ],
+      { duration: 460, easing: "ease-out" },
+    );
+  }, []);
+
+  const flyText = useCallback((text: string) => {
+    const root = rootRef.current;
+    const box = formRef.current;
+    const ta = internalTaRef.current;
+    if (!root || !box || !ta || typeof document === "undefined" || prefersReducedMotion()) return;
+    const fly = document.createElement("div");
+    fly.className = "u452-fly";
+    fly.textContent = text;
+    fly.style.left = `${box.offsetLeft + ta.offsetLeft + 20}px`;
+    fly.style.top = `${box.offsetTop + ta.offsetTop + 16}px`;
+    fly.style.width = `${Math.max(0, ta.clientWidth - 40)}px`;
+    if (typeof fly.animate !== "function") return;
+    root.appendChild(fly);
+    const anim = fly.animate(
+      [
+        { opacity: 1, transform: "none", filter: "blur(0)" },
+        { opacity: 0, transform: "translateY(-22px) scale(.97)", filter: "blur(3px)" },
+      ],
+      { duration: 420, easing: "cubic-bezier(.3,.6,.3,1)", fill: "forwards" },
+    );
+    anim.onfinish = () => fly.remove();
+  }, []);
+
   useEffect(() => {
-    const el = textareaRef?.current;
+    const el = internalTaRef.current;
     if (!el) return;
+    const prevHeight = el.offsetHeight;
+    el.style.transition = "none";
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 176)}px`;
-  }, [value, textareaRef]);
+    const nextHeight = Math.min(el.scrollHeight, 176);
+    el.style.height = `${prevHeight}px`;
+    void el.offsetHeight;
+    el.style.transition = "";
+    el.style.height = `${nextHeight}px`;
+  }, [value]);
+
+  useEffect(() => {
+    const ready = value.trim().length > 0;
+    if (ready && !wasReadyRef.current && !busy) {
+      bumpSend(0.86);
+    }
+    wasReadyRef.current = ready;
+  }, [value, busy, bumpSend]);
+
+  useEffect(() => {
+    if (wasBusyRef.current && !busy) {
+      bumpSend(0.9);
+    }
+    wasBusyRef.current = busy;
+  }, [busy, bumpSend]);
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSubmit) return;
+    flyText(value);
+    bumpSend(0.82);
     onSubmit();
   }
 
@@ -56,6 +157,17 @@ export function ChatComposer({
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();
+    } else if (event.key === "Escape" && busy && onStop) {
+      event.preventDefault();
+      event.stopPropagation();
+      onStop();
+    }
+  }
+
+  function handleBoxMouseDown(event: MouseEvent<HTMLFormElement>) {
+    if (event.target === formRef.current) {
+      event.preventDefault();
+      internalTaRef.current?.focus({ preventScroll: true });
     }
   }
 
@@ -63,21 +175,26 @@ export function ChatComposer({
     <div
       className={cn(
         "w-full",
-        docked &&
-          "shrink-0 px-4 pt-4 pb-3",
+        docked && "shrink-0 px-4 pt-4 pb-3",
       )}
     >
-      <div className="mx-auto w-full max-w-3xl">
+      <div
+        ref={rootRef}
+        className={cn("u452 mx-auto w-full max-w-3xl", busy && "is-gen")}
+      >
         <form
+          ref={formRef}
           onSubmit={handleFormSubmit}
-          className="rounded-3xl border border-input bg-card focus-within:border-primary"
+          onMouseDown={handleBoxMouseDown}
+          className="u452-box rounded-3xl bg-card"
         >
+          <i className="u452-glow" aria-hidden="true" />
           <label className="sr-only" htmlFor="question">
             Câu hỏi
           </label>
           <textarea
             id="question"
-            ref={textareaRef}
+            ref={setTaRef}
             rows={docked ? 1 : 2}
             placeholder={placeholder}
             value={value}
@@ -85,7 +202,7 @@ export function ChatComposer({
             onKeyDown={handleKeyDown}
             disabled={disabled}
             className={cn(
-              "keyboard-focus block max-h-44 w-full resize-none rounded-t-3xl bg-card px-5 pt-4 pb-2 text-base leading-relaxed text-card-foreground placeholder:text-muted-foreground focus-visible:-outline-offset-2 disabled:cursor-not-allowed disabled:opacity-60",
+              "u452-ta block max-h-44 w-full resize-none rounded-t-3xl bg-transparent px-5 pt-4 pb-2 text-base leading-relaxed text-card-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-60",
               docked ? "min-h-12" : "min-h-22",
             )}
           />
@@ -93,52 +210,37 @@ export function ChatComposer({
           <div className="mx-4 flex flex-wrap items-center justify-between gap-2 border-t border-border py-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               {onApprovalModeChange && (
-                <div
-                  role="group"
-                  aria-label="Chế độ phê duyệt"
-                  className="inline-flex items-center rounded-full border border-border bg-muted p-0.5 text-xs"
+                <Select
+                  value={approvalMode}
+                  onValueChange={(next) => onApprovalModeChange(next as ApprovalMode)}
+                  disabled={disabled}
                 >
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    aria-pressed={approvalMode === "default"}
-                    onClick={() => onApprovalModeChange("default")}
-                    title="Mặc định: luôn yêu cầu phê duyệt trong khung chat trước khi thực thi thao tác"
-                    className={cn(
-                      "keyboard-focus inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 font-medium transition-colors disabled:opacity-50 motion-reduce:transition-none",
-                      approvalMode === "default"
-                        ? "bg-card text-foreground shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <ShieldCheck className="size-3" aria-hidden="true" />
-                    <span>Mặc định</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    aria-pressed={approvalMode === "yolo"}
-                    onClick={() => onApprovalModeChange("yolo")}
-                    title="YOLO: tự động thực thi thao tác không cần xin phép"
-                    className={cn(
-                      "keyboard-focus inline-flex min-h-8 items-center gap-1 rounded-full px-2.5 font-medium transition-colors disabled:opacity-50 motion-reduce:transition-none",
+                  <SelectTrigger
+                    aria-label="Chế độ phê duyệt"
+                    title={
                       approvalMode === "yolo"
-                        ? "bg-warning-surface text-warning shadow-2xs"
-                        : "text-muted-foreground hover:text-foreground",
+                        ? "YOLO: tự động thực thi thao tác không cần xin phép"
+                        : "Mặc định: luôn yêu cầu phê duyệt trong khung chat trước khi thực thi thao tác"
+                    }
+                    className={cn(
+                      "keyboard-focus h-8 w-auto min-w-0 cursor-pointer gap-1.5 rounded-full border border-border px-2.5 py-0 text-xs font-medium shadow-none transition-colors motion-reduce:transition-none",
+                      approvalMode === "yolo"
+                        ? "border-warning/30 bg-warning-surface text-warning hover:bg-warning-surface/80"
+                        : "bg-muted/70 text-foreground hover:bg-muted",
                     )}
                   >
-                    <Zap className="size-3" aria-hidden="true" />
-                    <span>YOLO</span>
-                  </button>
-                </div>
-              )}
-              {threadId && (
-                <Tag
-                  size="sm"
-                  variant="info"
-                  icon={<GitCommitHorizontal className="size-3" aria-hidden="true" />}
-                  text="Đa lượt"
-                />
+                    {approvalMode === "yolo" ? (
+                      <Zap className="size-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                    )}
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent side="top" align="start">
+                    <SelectItem value="default">Mặc định</SelectItem>
+                    <SelectItem value="yolo">YOLO</SelectItem>
+                  </SelectContent>
+                </Select>
               )}
               {waiting && <Tag size="sm" variant="warning" text="Đang chờ xác nhận" />}
             </div>
@@ -147,8 +249,9 @@ export function ChatComposer({
               <span className="hidden text-[11px] text-muted-foreground sm:inline">
                 Enter để gửi · Shift+Enter xuống dòng
               </span>
-              {busy && onStop && (
+              {busy && onStop ? (
                 <button
+                  ref={sendBtnRef}
                   type="button"
                   onClick={onStop}
                   disabled={vizPhase === "cancelling"}
@@ -164,37 +267,50 @@ export function ChatComposer({
                       ? "Dừng tạo biểu đồ để xem bảng dữ liệu"
                       : undefined
                   }
-                  className="keyboard-focus inline-flex h-10 items-center gap-1.5 rounded-full border border-input bg-card px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none"
+                  className={cn(
+                    "u452-send keyboard-focus inline-flex h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary text-xs font-semibold text-primary-foreground",
+                    vizPhase === "idle" ? "w-10 px-0" : "px-3.5",
+                    "enabled:hover:bg-primary-hover enabled:active:bg-primary-active",
+                    "disabled:pointer-events-none disabled:opacity-50",
+                  )}
                 >
-                  <Square className="size-3 fill-current" aria-hidden="true" />
-                  <span>
-                    {vizPhase === "creating"
-                      ? "Dừng biểu đồ"
-                      : vizPhase === "cancelling"
-                        ? "Đang dừng..."
-                        : "Dừng"}
-                  </span>
+                  {vizPhase === "creating" || vizPhase === "cancelling" ? (
+                    <>
+                      <Square className="size-3 fill-current" aria-hidden="true" />
+                      <span>
+                        {vizPhase === "cancelling" ? "Đang dừng..." : "Dừng biểu đồ"}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <ArrowUp className="u452-send-arrow size-3.5" aria-hidden="true" />
+                      <i className="u452-sq" aria-hidden="true" />
+                    </>
+                  )}
+                </button>
+              ) : (
+                <button
+                  ref={sendBtnRef}
+                  type="submit"
+                  disabled={!canSubmit}
+                  aria-label="Gửi câu hỏi"
+                  className={cn(
+                    "u452-send keyboard-focus inline-flex h-10 min-w-10 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground",
+                    "enabled:hover:bg-primary-hover enabled:active:bg-primary-active",
+                    "disabled:cursor-default disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100",
+                  )}
+                >
+                  <ArrowUp className="u452-send-arrow size-3.5" aria-hidden="true" />
+                  <i className="u452-sq" aria-hidden="true" />
+                  {!busy && <span className="hidden sm:inline">Gửi</span>}
                 </button>
               )}
-              <button
-                type="submit"
-                disabled={!canSubmit}
-                aria-label="Gửi câu hỏi"
-                className={cn(
-                  "keyboard-focus inline-flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-colors motion-reduce:transition-none",
-                  "enabled:hover:bg-primary-hover enabled:active:bg-primary-active",
-                  "disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100",
-                )}
-              >
-                <ArrowUp className="size-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Gửi</span>
-              </button>
             </div>
           </div>
         </form>
         {docked && (
           <p className="mt-2 text-center text-[11px] text-muted-foreground/80">
-            Kết quả được kiểm chứng qua chính sách truy cập read-only và bảo vệ dữ liệu nhạy cảm.
+            Kết quả được kiểm chứng an toàn và bảo vệ dữ liệu nhạy cảm.
           </p>
         )}
       </div>

@@ -4,7 +4,6 @@ import {
   Card,
   CardHeader,
   CodeBlock,
-  MetricIndicatorInline,
   Steps,
   StepsItem,
   Table,
@@ -90,27 +89,22 @@ export function EvalTracesPage() {
       </header>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card variant="card" width="full">
-          <MetricIndicatorInline value={String(summary.total)} subtext="Phiên chạy (Session Runs)" />
-        </Card>
-        <Card variant="card" width="full">
-          <MetricIndicatorInline
-            value={String(summary.completed)}
-            subtext="Hoàn tất (Completed)"
-          />
-        </Card>
-        <Card variant="card" width="full">
-          <MetricIndicatorInline
-            value={String(summary.waitingOrFailed)}
-            subtext="Chờ duyệt / Lỗi"
-          />
-        </Card>
-        <Card variant="card" width="full">
-          <MetricIndicatorInline
-            value={String(summary.uniqueTablesCount)}
-            subtext="Bảng đã truy cập"
-          />
-        </Card>
+        <div className="flex items-baseline gap-2.5 rounded-xl border border-info/30 bg-info-surface/40 px-3.5 py-2.5">
+          <span className="text-lg font-bold text-info tabular-nums">{summary.total}</span>
+          <span className="text-xs font-medium text-foreground/85">Phiên chạy (Session Runs)</span>
+        </div>
+        <div className="flex items-baseline gap-2.5 rounded-xl border border-success/35 bg-success-surface/40 px-3.5 py-2.5">
+          <span className="text-lg font-bold text-success tabular-nums">{summary.completed}</span>
+          <span className="text-xs font-medium text-success">Hoàn tất (Completed)</span>
+        </div>
+        <div className="flex items-baseline gap-2.5 rounded-xl border border-warning/40 bg-warning-surface/50 px-3.5 py-2.5">
+          <span className="text-lg font-bold text-warning tabular-nums">{summary.waitingOrFailed}</span>
+          <span className="text-xs font-medium text-warning">Chờ duyệt / Lỗi</span>
+        </div>
+        <div className="flex items-baseline gap-2.5 rounded-xl border border-primary/30 bg-accent/40 px-3.5 py-2.5">
+          <span className="text-lg font-bold text-primary tabular-nums">{summary.uniqueTablesCount}</span>
+          <span className="text-xs font-medium text-foreground/85">Bảng đã truy cập</span>
+        </div>
       </div>
 
       <Callout
@@ -146,7 +140,7 @@ export function EvalTracesPage() {
                 </p>
               </div>
             ) : (
-              <div className="overflow-hidden rounded-lg border border-border bg-card">
+              <div>
                 <Table>
                   <TableHeader>
                     <TableRow>
