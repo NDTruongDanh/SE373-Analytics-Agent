@@ -163,6 +163,37 @@ describe("bounded repair loop", () => {
     expect(calls[0]!.args["sql"]).toContain("'Tây'");
   });
 
+  it("repairs a region literal applied to province rather than region_group", async () => {
+    const wrong = "SELECT COUNT(*) AS n FROM public.sellers WHERE province = 'Tây'";
+    const correct = "SELECT COUNT(*) AS n FROM public.sellers WHERE region_group = 'Tây'";
+    const model = new RepairFakeModel([proposalFor(wrong, ["sellers"]), proposalFor(correct, ["sellers"])]);
+    const mcp = new StubMcpCaller({
+      describe_table: () => ({ table: "sellers", columns: [...SELLERS_COLUMNS, { name: "province", type: "text", nullable: true, sensitive: false }], primaryKey: ["id"], foreignKeys: [] }),
+      explain_query: () => ({ estimatedCost: 3, estimatedRows: 1 }),
+      run_query: ({ sql }) => ({ columns: ["n"], rows: [{ n: String(sql).includes("region_group") ? 9 : 0 }], rowCount: 1, truncated: false, maskedColumns: [], durationMs: 1 }),
+    });
+    const result = await new ValidatedQueryExecutor({ model, mcp }).run({
+      question: "Có bao nhiêu người bán thuộc vùng Tây?", candidateTables: ["sellers"], principal: PRINCIPAL,
+    });
+    expect(result).toMatchObject({ status: "ok", attempts: 2, rows: [{ n: 9 }] });
+    expect(model.inputs[1]).toContain("region_group column, not province");
+    const calls = mcp.calls.filter((call) => call.tool === "run_query");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.args["sql"]).toContain("region_group");
+  });
+  it("keeps a separate province filter when the requested region is also filtered", async () => {
+    const sql = "SELECT COUNT(*) AS n FROM public.sellers WHERE province = 'Tây' AND region_group = 'Tây'";
+    const model = new RepairFakeModel([proposalFor(sql, ["sellers"])]);
+    const mcp = new StubMcpCaller({
+      describe_table: () => ({ table: "sellers", columns: [...SELLERS_COLUMNS, { name: "province", type: "text", nullable: true, sensitive: false }], primaryKey: ["id"], foreignKeys: [] }),
+      explain_query: () => ({ estimatedCost: 3, estimatedRows: 1 }),
+      run_query: () => ({ columns: ["n"], rows: [{ n: 3 }], rowCount: 1, truncated: false, maskedColumns: [], durationMs: 1 }),
+    });
+    const result = await new ValidatedQueryExecutor({ model, mcp }).run({
+      question: "Đếm người bán ở tỉnh Tây trong vùng Tây", candidateTables: ["sellers"], principal: PRINCIPAL,
+    });
+    expect(result).toMatchObject({ status: "ok", attempts: 1, rows: [{ n: 3 }] });
+  });
   it("fails closed if the final region filter still drops a requested accent", async () => {
     const sql = "SELECT COUNT(*) AS n FROM public.sellers WHERE region_group = 'Tay'";
     const model = new RepairFakeModel([proposalFor(sql, ["sellers"])]);
