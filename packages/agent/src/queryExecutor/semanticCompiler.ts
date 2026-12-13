@@ -465,6 +465,7 @@ const DIMENSION_SYNONYMS: Record<string, string> = {
   channels: "channel_name",
   kenh: "channel_name",
   "kenh ban": "channel_name",
+  "kenh ban hang": "channel_name",
   category: "categories.name_vi",
   categories: "categories.name_vi",
   "nganh hang": "categories.name_vi",
@@ -822,9 +823,44 @@ export class GovernedQueryCompiler {
       wherePredicates.push(formatFilterPredicate(filter));
     }
 
-    for (const def of metricDefs) {
-      if (def.defaultFilter && !(def.metricName === "net_revenue" && metricDefs.some((metric) => metric.metricName === "payment_total")) && !query.filters.some((f) => f.field.includes("status"))) {
-        wherePredicates.push(def.defaultFilter);
+    if (metricDefs.length > 1 && metricDefs.some((d) => d.isSpecialCte)) {
+      throw new Error("Special-CTE metrics cannot be combined in a single governed query");
+    }
+    if (
+      requiredTables.has("order_items") &&
+      metricDefs.some(
+        (d) =>
+          d.baseTable === "orders" &&
+          /\bCOUNT\s*\(\s*\*\s*\)/i.test(d.expression),
+      )
+    ) {
+      throw new Error("Combining order-level COUNT(*) metrics with order_items requires CTE pre-aggregation");
+    }
+
+    if (!query.filters.some((f) => f.field.includes("status"))) {
+      if (metricDefs.length === 1) {
+        const onlyFilter = metricDefs[0]!.defaultFilter;
+        if (onlyFilter) wherePredicates.push(onlyFilter);
+      } else {
+        const nonSelfGuarded = metricDefs.filter(
+          (d) => d.metricName !== "net_revenue",
+        );
+        const scopes = new Set(nonSelfGuarded.map((d) => d.defaultFilter ?? null));
+        if (scopes.size > 1) {
+          throw new Error("Metrics have conflicting default status filters");
+        }
+        if (scopes.size === 1) {
+          const [onlyScope] = [...scopes];
+          if (onlyScope) {
+            if (
+              metricDefs.some((d) => d.metricName === "net_revenue") &&
+              !onlyScope.includes("'returned'")
+            ) {
+              throw new Error("Metrics have conflicting default status filters");
+            }
+            wherePredicates.push(onlyScope);
+          }
+        }
       }
     }
 
@@ -966,6 +1002,23 @@ export class GovernedQueryCompiler {
       "sellers->regions",
     ];
 
+    const orderItemsScopedDimensionOrFilter = [
+      ...query.dimensions,
+      ...query.filters.map((f) => f.field),
+    ].some((raw) => {
+      const tbl = resolveColumnReference(raw).table;
+      return (
+        tbl === "order_items" ||
+        tbl === "products" ||
+        tbl === "categories" ||
+        tbl === "sellers"
+      );
+    });
+    const needsLeftJoinOrderItems =
+      !orderItemsScopedDimensionOrFilter &&
+      metricDefs.some((d) => d.requiredTables.includes("order_items")) &&
+      metricDefs.some((d) => !d.requiredTables.includes("order_items"));
+
     let progressed = true;
     while (progressed) {
       progressed = false;
@@ -977,8 +1030,14 @@ export class GovernedQueryCompiler {
           !joinedTables.has(edge.toTable) &&
           requiredTables.has(edge.toTable)
         ) {
-          joins.push(edgeKey === "orders->channels" && metricDefs.some((def) => def.metricName === "orphan_channel_order_count")
-            ? "LEFT JOIN public.channels ch USING (channel_id)" : edge.joinSql);
+          const joinSql =
+            edgeKey === "orders->channels" &&
+            metricDefs.some((def) => def.metricName === "orphan_channel_order_count")
+              ? "LEFT JOIN public.channels ch USING (channel_id)"
+              : edgeKey === "orders->order_items" && needsLeftJoinOrderItems
+                ? "LEFT JOIN public.order_items oi USING (order_id)"
+                : edge.joinSql;
+          joins.push(joinSql);
           joinedTables.add(edge.toTable);
           progressed = true;
         } else if (

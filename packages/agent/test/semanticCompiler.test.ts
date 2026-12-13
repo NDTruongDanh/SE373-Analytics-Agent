@@ -43,6 +43,7 @@ const testCatalog: SchemaCatalog = {
       name: "channels",
       columns: [
         { name: "channel_id", type: "text", nullable: false, sensitive: false, large: false },
+        { name: "channel_name", type: "text", nullable: false, sensitive: false, large: false },
       ],
     },
     {
@@ -542,6 +543,100 @@ describe("GovernedQueryCompiler", () => {
       });
       const sql = new GovernedQueryCompiler().compile(built!).sql;
       expect(sql).toContain("ORDER BY net_revenue_vnd DESC");
+    });
+
+    it("compiles net_revenue and order_count by kênh bán hàng with LEFT JOIN order_items and no status WHERE", async () => {
+      const built = buildGovernedQueryFromIntent({
+        metric: null,
+        requestedMetrics: ["net_revenue", "order_count"],
+        dimensions: ["kênh bán hàng"],
+        filters: [],
+        timeRange: sept,
+      });
+      expect(built).toBeDefined();
+      expect(built?.dimensions).toEqual(["channel_name"]);
+      expect(built?.metrics).toEqual(["net_revenue", "order_count"]);
+
+      const compiled = new GovernedQueryCompiler().compile(built!);
+      expect(compiled.sql).toContain("ch.channel_name AS channel_name");
+      expect(compiled.sql).toContain("net_revenue_vnd");
+      expect(compiled.sql).toContain("COUNT(DISTINCT o.order_id) AS order_count");
+      expect(compiled.sql).toContain("LEFT JOIN public.order_items oi USING (order_id)");
+      expect(compiled.sql).toContain("JOIN public.channels ch USING (channel_id)");
+      expect(compiled.sql).not.toContain("o.status IN ('delivered', 'returned')");
+
+      const guard = await sqlGuard(compiled.sql, testCatalog);
+      expect(guard.ok).toBe(true);
+      if (guard.ok) {
+        expect(localQuerySafetyGate(compiled.sql, guard, testCatalog).verdict).toBe("pass");
+        const policy = await new ColumnScopePolicy().check({
+          ast: guard.ast,
+          sql: compiled.sql,
+          catalog: testCatalog,
+          principal: { userId: "u", scopes: ["schema:read", "data:read"] },
+        });
+        expect(policy.allowed, JSON.stringify(policy)).toBe(true);
+      }
+    });
+
+    it("compiles net_revenue and gross_merchandise_value with the shared GMV status filter once", async () => {
+      const built = buildGovernedQueryFromIntent({
+        metric: null,
+        requestedMetrics: ["net_revenue", "gross_merchandise_value"],
+        dimensions: ["kênh"],
+        filters: [],
+        timeRange: sept,
+      });
+      expect(built).toBeDefined();
+
+      const compiled = new GovernedQueryCompiler().compile(built!);
+      expect(compiled.sql).toContain("o.status IN ('delivered', 'shipped', 'returned')");
+      expect(compiled.sql).not.toContain("o.status IN ('delivered', 'returned')");
+
+      const guard = await sqlGuard(compiled.sql, testCatalog);
+      expect(guard.ok).toBe(true);
+      if (guard.ok) {
+        expect(localQuerySafetyGate(compiled.sql, guard, testCatalog).verdict).toBe("pass");
+      }
+    });
+
+    it("returns undefined for unsafe or conflicting multi-metric combinations", () => {
+      expect(
+        buildGovernedQueryFromIntent({
+          metric: null,
+          requestedMetrics: ["net_revenue", "aov"],
+          dimensions: [],
+          filters: [],
+          timeRange: sept,
+        }),
+      ).toBeUndefined();
+      expect(
+        buildGovernedQueryFromIntent({
+          metric: null,
+          requestedMetrics: ["gross_merchandise_value", "order_count"],
+          dimensions: [],
+          filters: [],
+          timeRange: sept,
+        }),
+      ).toBeUndefined();
+      expect(
+        buildGovernedQueryFromIntent({
+          metric: null,
+          requestedMetrics: ["new_customers", "order_count"],
+          dimensions: [],
+          filters: [],
+          timeRange: sept,
+        }),
+      ).toBeUndefined();
+      expect(
+        buildGovernedQueryFromIntent({
+          metric: null,
+          requestedMetrics: ["net_revenue", "return_rate"],
+          dimensions: [],
+          filters: [],
+          timeRange: sept,
+        }),
+      ).toBeUndefined();
     });
   });
 });
