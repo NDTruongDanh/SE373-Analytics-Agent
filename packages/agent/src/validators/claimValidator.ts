@@ -1029,9 +1029,22 @@ function verifyDeclaredDerivation(
         if (Number.isInteger(parsed)) explicitRanks.push(parsed);
       }
 
-      const globalRank = rankInRows(buffer.rows, ptr.pointer.column, ptr.value, asc);
+      const globalDesc = rankInRows(buffer.rows, ptr.pointer.column, ptr.value, false);
+      const globalAsc = rankInRows(buffer.rows, ptr.pointer.column, ptr.value, true);
+      const globalRank = asc ? globalAsc : globalDesc;
       let matchedRank = globalRank;
       let rankCheck = rankMatchesClaim(globalRank, numbers, explicitRanks, asc, insight.claim);
+
+      if (!rankCheck.matched && asc && globalAsc === 1) {
+        const groupSize = columnNumericValues(buffer.rows, ptr.pointer.column).length;
+        if (explicitRanks.includes(globalDesc) && globalDesc === groupSize) {
+          const descCheck = rankMatchesClaim(globalDesc, numbers, explicitRanks, asc, insight.claim);
+          if (descCheck.matched) {
+            matchedRank = globalDesc;
+            rankCheck = descCheck;
+          }
+        }
+      }
 
       if (!rankCheck.matched) {
         const subgroupRows = resolvePeerSubgroupRows(insight.evidence, ptr.pointer.column, buffer);
@@ -1041,6 +1054,17 @@ function verifyDeclaredDerivation(
           if (subgroupCheck.matched) {
             matchedRank = subgroupRank;
             rankCheck = subgroupCheck;
+          } else if (asc) {
+            const subDesc = rankInRows(subgroupRows, ptr.pointer.column, ptr.value, false);
+            const subAsc = rankInRows(subgroupRows, ptr.pointer.column, ptr.value, true);
+            const subSize = columnNumericValues(subgroupRows, ptr.pointer.column).length;
+            if (subAsc === 1 && explicitRanks.includes(subDesc) && subDesc === subSize) {
+              const subDescCheck = rankMatchesClaim(subDesc, numbers, explicitRanks, asc, insight.claim);
+              if (subDescCheck.matched) {
+                matchedRank = subDesc;
+                rankCheck = subDescCheck;
+              }
+            }
           }
         }
       }

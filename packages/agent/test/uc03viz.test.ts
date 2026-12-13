@@ -154,6 +154,61 @@ describe("UC-03 VIZ seam", () => {
     expect(spec.report.insights).toEqual([]);
   });
 
+  it("keeps a 1x1 scalar at none through model-failure fallbacks", async () => {
+    const saved = {
+      max: process.env.AGENT_MODEL_MAX_RETRIES,
+      base: process.env.AGENT_MODEL_RETRY_BASE_MS,
+      maxWait: process.env.AGENT_MODEL_RETRY_MAX_WAIT_MS,
+    };
+    process.env.AGENT_MODEL_MAX_RETRIES = "2";
+    process.env.AGENT_MODEL_RETRY_BASE_MS = "50";
+    process.env.AGENT_MODEL_RETRY_MAX_WAIT_MS = "100";
+    try {
+      const scalar = {
+        columns: ["order_count"],
+        rows: [{ order_count: 15820 }],
+      };
+      const always429: VizModelLike = {
+        withStructuredOutput: () => ({
+          invoke: async () => {
+            throw Object.assign(new Error("429 Too Many Requests"), { status: 429 });
+          },
+        }),
+      };
+      const { rt } = harness();
+      const out = await createUc03Viz({ model: always429 })(
+        stateOf({ status: "ok", ...scalar, resultPreview: scalar.rows }),
+        rt,
+      );
+      const spec = out.vizSpec as Uc03VizSpec;
+      expect(spec.report.chartType).toBe("none");
+      expect(spec.report.chartSpec).toEqual({ chart: "None" });
+
+      const crashModel: VizModelLike = {
+        withStructuredOutput: () => ({
+          invoke: async () => {
+            throw new Error("socket hang up");
+          },
+        }),
+      };
+      const { rt: rtCrash } = harness();
+      const crashOut = await createUc03Viz({ model: crashModel })(
+        stateOf({ status: "ok", ...scalar, resultPreview: scalar.rows }),
+        rtCrash,
+      );
+      const crashSpec = crashOut.vizSpec as Uc03VizSpec;
+      expect(crashSpec.report.chartType).toBe("none");
+      expect(crashSpec.report.chartSpec).toEqual({ chart: "None" });
+    } finally {
+      if (saved.max === undefined) delete process.env.AGENT_MODEL_MAX_RETRIES;
+      else process.env.AGENT_MODEL_MAX_RETRIES = saved.max;
+      if (saved.base === undefined) delete process.env.AGENT_MODEL_RETRY_BASE_MS;
+      else process.env.AGENT_MODEL_RETRY_BASE_MS = saved.base;
+      if (saved.maxWait === undefined) delete process.env.AGENT_MODEL_RETRY_MAX_WAIT_MS;
+      else process.env.AGENT_MODEL_RETRY_MAX_WAIT_MS = saved.maxWait;
+    }
+  });
+
   it("verifies a live draft and binds zero tools over untrusted rows", async () => {
     const { seen, rt } = harness();
     const model = scriptedModel([barDraft()], seen);
@@ -397,6 +452,20 @@ describe("UC-03 VIZ seam", () => {
     expect(spec.report.insights).toHaveLength(1);
     expect(out.telemetry?.promptTokens).toBe(120);
     expect(out.telemetry?.completionTokens).toBe(45);
+  });
+
+  it("states exact-copy numbers, pp_change gating, and rank evidence rules in buildInsightPrompt", () => {
+    const prompt = buildInsightPrompt({
+      question: "Doanh thu theo vùng?",
+      chartType: "bar",
+      chartReasonHint: "categorical comparison",
+      columns: ["region", "revenue"],
+      preview: [{ region: "Nam", revenue: 5200 }],
+      truncated: false,
+    });
+    expect(prompt).toContain("exactly as they appear");
+    expect(prompt).toContain("pp_change");
+    expect(prompt).toContain("rank claim must cite");
   });
 
   it("escapes literal </untrusted_data> and HTML chars in buildInsightPrompt preview rows", () => {

@@ -266,11 +266,24 @@ function hasTruncationCaveat(caveats: readonly string[]): boolean {
   return caveats.some((c) => /(truncat|bị cắt|partial result|giới hạn LIMIT|only the first \d+ rows per)/i.test(c));
 }
 
+function isScalarBuffer(buffer: SelectorBuffer): boolean {
+  return buffer.rows.length === 1 && buffer.columns.length <= 1;
+}
+
 function tableFallbackReport(
   buffer: SelectorBuffer,
   reason: string,
   extraCaveats: string[],
 ): InsightReport {
+  if (isScalarBuffer(buffer)) {
+    return InsightReportSchema.parse({
+      chartType: "none" as const,
+      chartSpec: { chart: "None" as const },
+      chartReason: reason,
+      insights: [],
+      caveats: extraCaveats,
+    });
+  }
   const built = buildTableSpec(buffer);
   const effective: ChartType = built.chart === "None" ? "none" : "table";
   const validated = validateChart(effective, built, buffer);
