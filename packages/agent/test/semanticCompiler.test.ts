@@ -257,13 +257,13 @@ describe("GovernedQueryCompiler", () => {
       );
     });
 
-    it("returns undefined for free-form natural-language timeRange", () => {
+    it("returns undefined for relative natural-language timeRange", () => {
       const built = buildGovernedQueryFromIntent(
         {
           metric: "order_count",
           dimensions: ["status"],
           filters: [],
-          timeRange: "Q1 2026",
+          timeRange: "quý này",
         },
         ["orders"],
       );
@@ -282,6 +282,266 @@ describe("GovernedQueryCompiler", () => {
         ["orders", "order_items", "channels"],
       );
       expect(built).toBeUndefined();
+    });
+
+    it("treats slash ranges as end-exclusive and written ranges as end-inclusive", () => {
+      const slash = buildGovernedQueryFromIntent({
+        metric: "order_count",
+        dimensions: ["status"],
+        filters: [],
+        timeRange: "2026-09-01/2026-09-30",
+      });
+      expect(slash?.timeRange).toBe(
+        "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-09-30'",
+      );
+      const written = buildGovernedQueryFromIntent({
+        metric: "order_count",
+        dimensions: ["status"],
+        filters: [],
+        timeRange: "2026-09-01 to 2026-09-30",
+      });
+      expect(written?.timeRange).toBe(
+        "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-10-01'",
+      );
+    });
+  });
+
+  describe("intent timeRange fallback formats", () => {
+    const accepted: Array<[string, string]> = [
+      ["2026-09", "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-10-01'"],
+      ["2026-12", "o.purchase_date >= DATE '2026-12-01' AND o.purchase_date < DATE '2027-01-01'"],
+      ["2026", "o.purchase_date >= DATE '2026-01-01' AND o.purchase_date < DATE '2027-01-01'"],
+      [
+        "2026-09-01 to 2026-09-30",
+        "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+      [
+        "2026-09-01 – 2026-09-30",
+        "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+      [
+        "2026-09-01 - 2026-09-30",
+        "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+      [
+        "2026-02-01 to 2026-02-28",
+        "o.purchase_date >= DATE '2026-02-01' AND o.purchase_date < DATE '2026-03-01'",
+      ],
+      [
+        "tháng 9/2026",
+        "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+      [
+        "thang 9/2026",
+        "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+      [
+        "T9/2026",
+        "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+      [
+        "tháng 12/2026",
+        "o.purchase_date >= DATE '2026-12-01' AND o.purchase_date < DATE '2027-01-01'",
+      ],
+      [
+        "quý 3/2026",
+        "o.purchase_date >= DATE '2026-07-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+      [
+        "quý 3 năm 2026",
+        "o.purchase_date >= DATE '2026-07-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+      [
+        "Q3 2026",
+        "o.purchase_date >= DATE '2026-07-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+      [
+        "Q1 2026",
+        "o.purchase_date >= DATE '2026-01-01' AND o.purchase_date < DATE '2026-04-01'",
+      ],
+      [
+        "Q4 2026",
+        "o.purchase_date >= DATE '2026-10-01' AND o.purchase_date < DATE '2027-01-01'",
+      ],
+      [
+        "năm 2026",
+        "o.purchase_date >= DATE '2026-01-01' AND o.purchase_date < DATE '2027-01-01'",
+      ],
+      [
+        "September 2026",
+        "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+      [
+        "Sep 2026",
+        "o.purchase_date >= DATE '2026-09-01' AND o.purchase_date < DATE '2026-10-01'",
+      ],
+    ];
+
+    for (const [timeRange, expected] of accepted) {
+      it(`accepts ${timeRange}`, () => {
+        const built = buildGovernedQueryFromIntent({
+          metric: "net_revenue",
+          dimensions: ["region_group"],
+          filters: [],
+          timeRange,
+        });
+        expect(built?.timeRange).toBe(expected);
+      });
+    }
+
+    const rejected = [
+      "tháng này",
+      "gần đây",
+      "30 ngày gần nhất",
+      "9/2026",
+      "September",
+      "quý 5/2026",
+      "tháng 13/2026",
+      "2026-13",
+      "2026-02-30 to 2026-03-01",
+      "2026-09-01 to 2026-08-01",
+      "2026-09-01/2026-10-01'; DROP TABLE orders; --",
+      "2026-09-01 to 2026-09-30'; DROP TABLE orders; --",
+    ];
+
+    for (const timeRange of rejected) {
+      it(`rejects ${timeRange}`, () => {
+        const built = buildGovernedQueryFromIntent({
+          metric: "net_revenue",
+          dimensions: ["region_group"],
+          filters: [],
+          timeRange,
+        });
+        expect(built).toBeUndefined();
+      });
+    }
+  });
+
+  describe("intent dimension synonyms", () => {
+    const cases: Array<[string, string, string]> = [
+      ["region", "region_group", "c.region_group"],
+      ["regions", "region_group", "c.region_group"],
+      ["miền", "region_group", "c.region_group"],
+      ["vùng", "region_group", "c.region_group"],
+      ["channel", "channel_name", "ch.channel_name"],
+      ["kênh", "channel_name", "ch.channel_name"],
+      ["category", "categories.name_vi", "cat.name_vi"],
+      ["danh mục", "categories.name_vi", "cat.name_vi"],
+      ["tỉnh", "province", "c.province"],
+    ];
+
+    for (const [input, expectedField, expectedSqlFragment] of cases) {
+      it(`maps dimension ${input} to ${expectedField}`, () => {
+        const built = buildGovernedQueryFromIntent({
+          metric: "net_revenue",
+          dimensions: [input],
+          filters: [],
+          timeRange: "2026-09-01/2026-10-01",
+        });
+        expect(built?.dimensions).toEqual([expectedField]);
+        const compiled = new GovernedQueryCompiler().compile(built!);
+        expect(compiled.sql).toContain(expectedSqlFragment);
+      });
+    }
+
+    it("maps synonym filter fields to known columns", () => {
+      const built = buildGovernedQueryFromIntent({
+        metric: "net_revenue",
+        dimensions: ["region_group"],
+        filters: [{ field: "miền", operator: "=", value: "Nam" }],
+        timeRange: null,
+      });
+      expect(built?.filters).toEqual([{ field: "region_group", operator: "=", value: "Nam" }]);
+    });
+
+    it("keeps qualified references untouched", () => {
+      const built = buildGovernedQueryFromIntent({
+        metric: "net_revenue",
+        dimensions: ["customers.region_group"],
+        filters: [],
+        timeRange: null,
+      });
+      expect(built?.dimensions).toEqual(["customers.region_group"]);
+    });
+  });
+  describe("time grain dimensions", () => {
+    const sept = "2026-09-01/2026-10-01";
+    const year = "2026-01-01/2027-01-01";
+
+    for (const [input, grain] of [
+      ["month", "month"],
+      ["tháng", "month"],
+      ["theo tháng", "month"],
+      ["day", "day"],
+      ["ngày", "day"],
+      ["quarter", "quarter"],
+      ["quý", "quarter"],
+      ["year", "year"],
+      ["week", "week"],
+    ] as const) {
+      it(`maps ${input} to the ${grain} grain`, () => {
+        const built = buildGovernedQueryFromIntent({
+          metric: "net_revenue",
+          dimensions: [input],
+          filters: [],
+          timeRange: year,
+        });
+        expect(built?.grain).toBe(grain);
+        expect(built?.dimensions).toEqual([]);
+      });
+    }
+
+    it("compiles a monthly series bucketed and ordered by month", () => {
+      const built = buildGovernedQueryFromIntent({
+        metric: "net_revenue",
+        dimensions: ["month"],
+        filters: [],
+        timeRange: year,
+      });
+      const sql = new GovernedQueryCompiler().compile(built!).sql;
+      expect(sql).toContain("date_trunc('month', o.purchase_date) AS month");
+      expect(sql).toContain("GROUP BY date_trunc('month', o.purchase_date)");
+      expect(sql).toContain("ORDER BY date_trunc('month', o.purchase_date) ASC");
+      expect(sql).not.toMatch(/GROUP BY o\.purchase_date\b/);
+    });
+
+    it("combines a grain with a categorical dimension", () => {
+      const built = buildGovernedQueryFromIntent({
+        metric: "net_revenue",
+        dimensions: ["region_group", "month"],
+        filters: [],
+        timeRange: "2026-08-01/2026-10-01",
+      });
+      expect(built?.grain).toBe("month");
+      expect(built?.dimensions).toEqual(["region_group"]);
+      const sql = new GovernedQueryCompiler().compile(built!).sql;
+      expect(sql).toContain("date_trunc('month', o.purchase_date)");
+      expect(sql).toContain("c.region_group");
+    });
+
+    it("refuses to govern a raw purchase_date dimension", () => {
+      for (const dim of ["purchase_date", "orders.purchase_date"]) {
+        expect(
+          buildGovernedQueryFromIntent({ metric: "net_revenue", dimensions: [dim], filters: [], timeRange: sept }),
+        ).toBeUndefined();
+      }
+    });
+
+    it("refuses two different grains", () => {
+      expect(
+        buildGovernedQueryFromIntent({ metric: "net_revenue", dimensions: ["month", "day"], filters: [], timeRange: year }),
+      ).toBeUndefined();
+    });
+
+    it("keeps metric-descending order without a grain", () => {
+      const built = buildGovernedQueryFromIntent({
+        metric: "net_revenue",
+        dimensions: ["region_group"],
+        filters: [],
+        timeRange: sept,
+      });
+      const sql = new GovernedQueryCompiler().compile(built!).sql;
+      expect(sql).toContain("ORDER BY net_revenue_vnd DESC");
     });
   });
 });

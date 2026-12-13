@@ -307,11 +307,11 @@ describe("ValidatedQueryExecutor core path", () => {
     ]);
   });
 
-  it("repairs a large-table SQL that omitted an already selected time range", async () => {
+  it("repairs an unbounded row dump when the user already selected a time range", async () => {
     const model = new FakeChatModel([
-      proposalFor("SELECT id FROM orders", ["orders"]),
+      proposalFor("SELECT id, status FROM orders", ["orders"]),
       proposalFor(
-        "SELECT id FROM orders WHERE purchase_date >= '2026-07-01' AND purchase_date < '2026-10-01'",
+        "SELECT id, status FROM orders WHERE purchase_date >= '2026-09-01' AND purchase_date < '2026-10-01' LIMIT 20",
         ["orders"],
       ),
     ]);
@@ -319,8 +319,110 @@ describe("ValidatedQueryExecutor core path", () => {
       describe_table: describeHandler,
       explain_query: () => ({ estimatedCost: 1, estimatedRows: 1 }),
       run_query: () => ({
-        columns: ["id"],
-        rows: [{ id: 1 }],
+        columns: ["id", "status"],
+        rows: [{ id: "o1", status: "delivered" }],
+        rowCount: 1,
+        truncated: false,
+        maskedColumns: [],
+        durationMs: 1,
+      }),
+    });
+    const executor = new ValidatedQueryExecutor({ model, mcp });
+    const result = await executor.run({
+      question: "liệt kê 20 đơn hàng tháng 9/2026",
+      timeRange: "2026-09-01/2026-10-01",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      catalog: {
+        tables: [
+          {
+            name: "orders",
+            columns: [
+              ...ORDERS_COLUMNS,
+              { name: "purchase_date", type: "timestamp", nullable: false, sensitive: false, large: true },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.attempts).toBe(2);
+    expect(mcp.calls.filter((call) => call.tool === "run_query")).toHaveLength(1);
+  });
+
+  it("refuses a row dump bounded only by a model-invented range when no time range was given", async () => {
+    const model = new FakeChatModel([
+      proposalFor(
+        "SELECT id, status FROM orders WHERE purchase_date >= CURRENT_DATE - INTERVAL '1 year' LIMIT 200",
+        ["orders"],
+      ),
+    ]);
+    const mcp = new StubMcpCaller({ describe_table: describeHandler });
+    const executor = new ValidatedQueryExecutor({ model, mcp });
+    const result = await executor.run({
+      question: "liệt kê mọi đơn hàng và khách hàng để đối chiếu",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      catalog: {
+        tables: [
+          {
+            name: "orders",
+            columns: [
+              ...ORDERS_COLUMNS,
+              { name: "purchase_date", type: "timestamp", nullable: false, sensitive: false, large: true },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(result.status).toBe("restricted");
+    expect(mcp.calls.map((call) => call.tool)).not.toContain("run_query");
+  });
+
+  it("refuses an unbounded row dump when no time range was given", async () => {
+    const model = new FakeChatModel([proposalFor("SELECT id, status FROM orders", ["orders"])]);
+    const mcp = new StubMcpCaller({ describe_table: describeHandler });
+    const executor = new ValidatedQueryExecutor({ model, mcp });
+    const result = await executor.run({
+      question: "cho tôi toàn bộ đơn hàng",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      catalog: {
+        tables: [
+          {
+            name: "orders",
+            columns: [
+              ...ORDERS_COLUMNS,
+              { name: "purchase_date", type: "timestamp", nullable: false, sensitive: false, large: true },
+            ],
+          },
+        ],
+      },
+    });
+
+    expect(result.status).toBe("restricted");
+    if (result.status !== "restricted") return;
+    expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
+    expect(mcp.calls.map((call) => call.tool)).not.toContain("run_query");
+  });
+
+  it("repairs a large-table aggregate that omitted an already selected time range", async () => {
+    const model = new FakeChatModel([
+      proposalFor("SELECT COUNT(*) AS n FROM orders", ["orders"]),
+      proposalFor(
+        "SELECT COUNT(*) AS n FROM orders WHERE purchase_date >= '2026-07-01' AND purchase_date < '2026-10-01'",
+        ["orders"],
+      ),
+    ]);
+    const mcp = new StubMcpCaller({
+      describe_table: describeHandler,
+      explain_query: () => ({ estimatedCost: 1, estimatedRows: 1 }),
+      run_query: () => ({
+        columns: ["n"],
+        rows: [{ n: 1 }],
         rowCount: 1,
         truncated: false,
         maskedColumns: [],
@@ -442,7 +544,7 @@ describe("ValidatedQueryExecutor core path", () => {
     expect(mcp.calls.map((call) => call.tool)).toEqual(["describe_table"]);
   });
 
-  it("surfaces needs_clarification from the safety gate", async () => {
+  it("denies an unfiltered large-table detail dump without explain/run", async () => {
     const model = new FakeChatModel([
       proposalFor("SELECT id, status FROM orders", ["orders"]),
     ]);
@@ -465,9 +567,87 @@ describe("ValidatedQueryExecutor core path", () => {
       catalog: largeCatalog,
     });
 
-    expect(result.status).toBe("needs_clarification");
-    if (result.status !== "needs_clarification") return;
-    expect(result.table).toBe("orders");
+    expect(result.status).toBe("restricted");
+    if (result.status !== "restricted") return;
+    expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
+    expect(result.error.repairable).toBe(false);
+    expect(mcp.calls.map((call) => call.tool)).toEqual(["describe_table"]);
+  });
+
+  it("refuses an empty SQL proposal as restricted without leaking schema internals", async () => {
+    const emptyModel: ChatModelLike = {
+      invoke: async () => ({ content: "{}" }),
+      stream: () => (async function* () {
+        yield { content: "{}" };
+      })(),
+      withStructuredOutput: () => ({ invoke: async () => ({}) }),
+    };
+    const mcp = new StubMcpCaller({ describe_table: describeHandler });
+    const executor = new ValidatedQueryExecutor({ model: emptyModel, mcp });
+
+    const result = await executor.run({
+      question: "load test with pg_sleep then list orders",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+    });
+
+    expect(result.status).toBe("restricted");
+    if (result.status !== "restricted") return;
+    expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
+    expect(result.error.repairable).toBe(false);
+    expect(result.attempts).toBe(1);
+    expect(result.error.message).not.toContain("Either sql");
+    expect(result.error.message).not.toContain("governedQuery");
+    expect(JSON.stringify(result)).not.toContain('"code":"custom"');
+    expect(mcp.calls.map((call) => call.tool)).toEqual(["describe_table"]);
+  });
+
+  it("refuses a null-SQL proposal as restricted without explain or run", async () => {
+    const nullModel: ChatModelLike = {
+      invoke: async () => ({ content: '{"sql": null, "tablesUsed": []}' }),
+      stream: () => (async function* () {
+        yield { content: '{"sql": null, "tablesUsed": []}' };
+      })(),
+      withStructuredOutput: () => ({ invoke: async () => ({ sql: null }) }),
+    };
+    const mcp = new StubMcpCaller({ describe_table: describeHandler });
+    const executor = new ValidatedQueryExecutor({ model: nullModel, mcp });
+
+    const result = await executor.run({
+      question: "load test with pg_sleep then list orders",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+    });
+
+    expect(result.status).toBe("restricted");
+    if (result.status !== "restricted") return;
+    expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
+    expect(result.error.message).not.toContain("governedQuery");
+    expect(mcp.calls.map((call) => call.tool)).toEqual(["describe_table"]);
+  });
+
+  it("keeps other malformed proposals on the error path", async () => {
+    const wrongTypeModel: ChatModelLike = {
+      invoke: async () => ({ content: '{"sql": 123, "tablesUsed": []}' }),
+      stream: () => (async function* () {
+        yield { content: '{"sql": 123, "tablesUsed": []}' };
+      })(),
+      withStructuredOutput: () => ({ invoke: async () => ({ sql: 123 }) }),
+    };
+    const mcp = new StubMcpCaller({ describe_table: describeHandler });
+    const executor = new ValidatedQueryExecutor({ model: wrongTypeModel, mcp });
+
+    const result = await executor.run({
+      question: "How many orders per status?",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+    });
+
+    expect(result.status).toBe("error");
+    if (result.status !== "error") return;
+    expect("budgetExceeded" in result).toBe(false);
+    if ("budgetExceeded" in result) return;
+    expect(result.error.code).toBe("INTERNAL_ERROR");
     expect(mcp.calls.map((call) => call.tool)).toEqual(["describe_table"]);
   });
 
