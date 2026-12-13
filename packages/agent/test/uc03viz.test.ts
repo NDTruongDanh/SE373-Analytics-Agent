@@ -1,5 +1,6 @@
 // UC-03 VIZ seam tests: deterministic path, live path, repairs, fallback.
 import { describe, expect, it } from "vitest";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import type { AgentState, AgentStreamEvent, RootRuntime } from "../src/state.js";
 import {
   createUc03Viz,
@@ -13,6 +14,7 @@ import {
 } from "../src/subgraphs/uc03/synthesize.js";
 import { setTransientQueryBuffer } from "../src/queryExecutor/transientBuffer.js";
 import { UNTRUSTED_DATA_CLOSE, UNTRUSTED_DATA_OPEN } from "../src/constants.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 
 function stateOf(partial: Record<string, unknown>): AgentState {
   // Plain-object state: the frozen root validates on invoke, but the seam
@@ -70,8 +72,8 @@ function scriptedModel(drafts: unknown[], seen: Seen): VizModelLike {
   let index = 0;
   return {
     withStructuredOutput: () => ({
-      invoke: async (input: string) => {
-        seen.prompts.push(input);
+      invoke: async (input: ModelInput) => {
+        seen.prompts.push(promptText(input));
         const draft = drafts[Math.min(index, drafts.length - 1)];
         index += 1;
         return VizDraftSchema.parse(draft);
@@ -365,21 +367,24 @@ describe("UC-03 VIZ seam", () => {
 
   it("parses plain JSON / fenced responses when the model exposes stream/invoke", async () => {
     const { seen, rt } = harness();
+    const rawInputs: ModelInput[] = [];
     const jsonPayload = JSON.stringify(barDraft());
     const plainModel: VizModelLike = {
       withStructuredOutput: () => {
         throw new Error("should use plain JSON transport when stream/invoke exist");
       },
-      invoke: async (input: string) => {
-        seen.prompts.push(input);
+      invoke: async (input: ModelInput) => {
+        rawInputs.push(input);
+        seen.prompts.push(promptText(input));
         return {
           content: `Here is the report:\n\`\`\`json\n${jsonPayload}\n\`\`\``,
           usage_metadata: { input_tokens: 120, output_tokens: 45 },
           response_metadata: { model: "deepseek-v4.1-flash" },
         };
       },
-      async *stream(input: string) {
-        seen.prompts.push(input);
+      async *stream(input: ModelInput) {
+        rawInputs.push(input);
+        seen.prompts.push(promptText(input));
         yield {
           content: `Here is the report:\n\`\`\`json\n${jsonPayload}\n\`\`\``,
           usage_metadata: { input_tokens: 120, output_tokens: 45 },
@@ -397,6 +402,13 @@ describe("UC-03 VIZ seam", () => {
     expect(spec.report.insights).toHaveLength(1);
     expect(out.telemetry?.promptTokens).toBe(120);
     expect(out.telemetry?.completionTokens).toBe(45);
+    expect(Array.isArray(rawInputs[0])).toBe(true);
+    if (Array.isArray(rawInputs[0])) {
+      expect(rawInputs[0][0]).toBeInstanceOf(SystemMessage);
+      expect(rawInputs[0][1]).toBeInstanceOf(HumanMessage);
+      expect(String(rawInputs[0][0]?.content)).not.toContain("<untrusted_data>");
+      expect(String(rawInputs[0][1]?.content)).toContain("<untrusted_data>");
+    }
   });
 
   it("escapes literal </untrusted_data> and HTML chars in buildInsightPrompt preview rows", () => {

@@ -15,6 +15,7 @@ import {
 } from "../src/queryExecutor/executor.js";
 import { createBudgetState } from "../src/queryExecutor/budgets.js";
 import { buildSqlProposalPrompt } from "../src/queryExecutor/prompt.js";
+import type { ModelInput } from "../src/telemetry/usage.js";
 
 const PRINCIPAL = {
   runId: "run-exec-1",
@@ -63,12 +64,12 @@ class FakeChatModel implements ChatModelLike {
     this.inner = new FakeListChatModel({ responses });
   }
 
-  invoke(input: string, config?: { callbacks?: Callbacks }): Promise<unknown> {
+  invoke(input: ModelInput, config?: { callbacks?: Callbacks }): Promise<unknown> {
     return this.inner.invoke(input, config);
   }
 
   stream(
-    input: string,
+    input: ModelInput,
     config?: { callbacks?: Callbacks; signal?: AbortSignal; runName?: string },
   ): AsyncIterable<unknown> {
     return this.inner.stream(input, config);
@@ -76,10 +77,10 @@ class FakeChatModel implements ChatModelLike {
 
   withStructuredOutput(
     schema: typeof SqlProposalSchema,
-  ): { invoke(input: string): Promise<SqlProposal> } {
+  ): { invoke(input: ModelInput): Promise<SqlProposal> } {
     const runnable = this.inner.withStructuredOutput(schema);
     return {
-      invoke: async (input: string) =>
+      invoke: async (input: ModelInput) =>
         SqlProposalSchema.parse(await runnable.invoke(input)),
     };
   }

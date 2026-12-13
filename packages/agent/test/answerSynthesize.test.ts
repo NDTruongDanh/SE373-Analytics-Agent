@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   createAnswerSynthesizer,
   synthesizeAnswer,
 } from "../src/answer/synthesize.js";
 import { buildAnswerPrompt, prepareAnswerRows, verifyAnswerDraft } from "../src/answer/grounding.js";
 import type { AgentState, RootRuntime, SpanEvent } from "../src/state.js";
+import { promptText, type ModelInput } from "../src/telemetry/usage.js";
 
 function baseState(overrides: Partial<AgentState> = {}): AgentState {
   return {
@@ -190,12 +192,14 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
 
   it("verifies a Vietnamese zero count with same-row evidence and uses one model call", async () => {
     const prompts: string[] = [];
+    const rawInputs: ModelInput[] = [];
     let calls = 0;
     const model = {
       invoke: async () => ({ content: "" }),
-      stream: async function* (prompt: string) {
+      stream: async function* (prompt: ModelInput) {
         calls += 1;
-        prompts.push(prompt);
+        rawInputs.push(prompt);
+        prompts.push(promptText(prompt));
         yield { content: JSON.stringify({ claims: [{
           claim: "Số đơn hàng khớp điều kiện là 0.",
           derivation: "cell",
@@ -213,6 +217,13 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     expect(out.budget?.llmCalls).toBe(1);
     expect(calls).toBe(1);
     expect(prompts[0]).toContain("Rows: <untrusted_data>");
+    expect(Array.isArray(rawInputs[0])).toBe(true);
+    if (Array.isArray(rawInputs[0])) {
+      expect(rawInputs[0][0]).toBeInstanceOf(SystemMessage);
+      expect(rawInputs[0][1]).toBeInstanceOf(HumanMessage);
+      expect(String(rawInputs[0][0]?.content)).not.toContain("<untrusted_data>");
+      expect(String(rawInputs[0][1]?.content)).toContain("Rows: <untrusted_data>");
+    }
   });
 
   it("rejects unsupported numbers, cross-row pointers, and causal claims", async () => {
@@ -618,11 +629,13 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     });
 
     const prompts: string[] = [];
+    const rawInputs: ModelInput[] = [];
     const emittedRepair: SpanEvent[] = [];
     const repairModel = {
       invoke: async () => ({ content: "" }),
-      stream: async function* (prompt: string) {
-        prompts.push(prompt);
+      stream: async function* (prompt: ModelInput) {
+        rawInputs.push(prompt);
+        prompts.push(promptText(prompt));
         if (prompts.length === 1) {
           yield {
             content: JSON.stringify({
@@ -659,6 +672,10 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     } as unknown as RootRuntime);
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("rank_derivation_required");
+    if (Array.isArray(rawInputs[0]) && Array.isArray(rawInputs[1])) {
+      expect(rawInputs[0][0]?.content).toBe(rawInputs[1][0]?.content);
+      expect(String(rawInputs[1][1]?.content)).toContain("rank_derivation_required");
+    }
     expect(repairedOut.answerText).toBe("Miền Trung dẫn đầu với 300.");
     expect(repairedOut.budget?.llmCalls).toBe(2);
     expect(emittedRepair.at(-1)?.payload).toMatchObject({ mode: "model_repaired", repairedClaims: true });
