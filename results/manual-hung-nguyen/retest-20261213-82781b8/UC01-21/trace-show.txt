@@ -1,0 +1,35 @@
+run 56f0a549-90f7-4d2c-b587-26637e45a95d (16 events)
+  router.node_done 0ms
+  skills.skill_call 0ms
+  understand.tool_call 28ms
+  retrieve.tool_call 580ms
+  understand.node_done 0ms
+  retrieve.node_done 0ms
+  describe.node_done 0ms
+  describe.tool_call 34ms attempt=1
+  propose.node_done 0ms attempt=1
+  explain.tool_call 25ms attempt=1
+  run.tool_call 21ms attempt=1
+  answer.node_done 0ms
+  viz.chart_selected 0ms
+  viz.chart_validated 0ms
+  viz.node_done 32ms
+  answer.run_done 0ms
+audit (5 lines)
+  - list_tables allow rows=12 0ms
+  - search_semantic_layer allow rows=8 545ms
+  - describe_table allow rows=3 1ms
+  - explain_query allow rows=1 4ms
+  - run_query allow rows=1 5ms
+summary
+  status: ok
+  llmCalls: 0
+  inputTokens: 0
+  outputTokens: 0
+  estimatedCostUsd: 0
+  toolCalls: 5
+  sqlAttempts: 1
+  sqlFailures: 0
+  repairs: 0
+  maskedColumns: []
+  approvals: requested=0 decided=0

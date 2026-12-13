@@ -1,0 +1,3 @@
+{
+  "sql": "-- @citations: table:sellers\nSELECT COUNT(*) AS n FROM public.sellers WHERE region_group = 'Tây'"
+}

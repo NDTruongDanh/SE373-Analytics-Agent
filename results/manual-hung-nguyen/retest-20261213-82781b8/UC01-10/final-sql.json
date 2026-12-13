@@ -1,0 +1,3 @@
+{
+  "sql": "-- @citations: table:order_items\nSELECT COUNT(*) AS n FROM public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id WHERE o.purchase_date >= DATE '2026-07-01' AND o.purchase_date < DATE '2026-10-01'"
+}

@@ -1,0 +1,12 @@
+event: intent_parsed
+data: {"runId":"8d5b3062-987d-4162-b612-383ba337ea85","threadId":"chat:analytics_app:8d5b3062-987d-4162-b612-383ba337ea85","node":"understand","event":"intent_parsed","data":{"phase":"resuming"}}
+
+event: answer_delta
+data: {"runId":"8d5b3062-987d-4162-b612-383ba337ea85","threadId":"chat:analytics_app:8d5b3062-987d-4162-b612-383ba337ea85","node":"answer","event":"answer_delta","data":{"delta":"Kết quả là 114.965."}}
+
+event: viz
+data: {"runId":"8d5b3062-987d-4162-b612-383ba337ea85","threadId":"chat:analytics_app:8d5b3062-987d-4162-b612-383ba337ea85","node":"viz","event":"viz","data":{"title":"Có bao nhiêu đơn hàng?\nClarification (timeRange): 2026-07-01/2026-10-01","report":{"chartType":"none","chartSpec":{"chart":"None"},"chartReason":"Chỉ có một giá trị tổng hợp duy nhất nên không cần biểu đồ.","insights":[],"caveats":[]},"openuiLang":"root = Card([title])\ntitle = TextContent(\"Có bao nhiêu đơn hàng?\\nClarification (timeRange): 2026-07-01/2026-10-01\", \"large-heavy\")","resultPreview":[{"n":"114965"}],"resultTruncated":false}}
+
+event: completed
+data: {"runId":"8d5b3062-987d-4162-b612-383ba337ea85","threadId":"chat:analytics_app:8d5b3062-987d-4162-b612-383ba337ea85","node":"answer","event":"completed","data":{"status":"ok","answerText":"Kết quả là 114.965.","toolsCalled":["list_tables","search_semantic_layer","describe_table","explain_query","run_query"],"total":114965,"citations":["table:orders"],"tablesUsed":["orders"],"resultPreview":[{"n":"114965"}],"resultTruncated":false}}
+

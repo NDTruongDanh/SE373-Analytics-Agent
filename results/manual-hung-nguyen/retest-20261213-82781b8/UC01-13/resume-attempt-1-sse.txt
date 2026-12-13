@@ -1,0 +1,12 @@
+event: intent_parsed
+data: {"runId":"e9360939-f7b0-4ee0-bc0b-fa6ac59c9a88","threadId":"chat:analytics_app:e9360939-f7b0-4ee0-bc0b-fa6ac59c9a88","node":"understand","event":"intent_parsed","data":{"phase":"resuming"}}
+
+event: answer_delta
+data: {"runId":"e9360939-f7b0-4ee0-bc0b-fa6ac59c9a88","threadId":"chat:analytics_app:e9360939-f7b0-4ee0-bc0b-fa6ac59c9a88","node":"answer","event":"answer_delta","data":{"delta":"Kết quả là 0."}}
+
+event: viz
+data: {"runId":"e9360939-f7b0-4ee0-bc0b-fa6ac59c9a88","threadId":"chat:analytics_app:e9360939-f7b0-4ee0-bc0b-fa6ac59c9a88","node":"viz","event":"viz","data":{"title":"Có bao nhiêu đơn ở trạng thái pending?\nClarification (timeRange): 2026-07-01/2026-10-01","report":{"chartType":"none","chartSpec":{"chart":"None"},"chartReason":"Chỉ có một giá trị tổng hợp duy nhất nên không cần biểu đồ.","insights":[],"caveats":[]},"openuiLang":"root = Card([title])\ntitle = TextContent(\"Có bao nhiêu đơn ở trạng thái pending?\\nClarification (timeRange): 2026-07-01/2026-10-01\", \"large-heavy\")","resultPreview":[{"n":"0"}],"resultTruncated":false}}
+
+event: completed
+data: {"runId":"e9360939-f7b0-4ee0-bc0b-fa6ac59c9a88","threadId":"chat:analytics_app:e9360939-f7b0-4ee0-bc0b-fa6ac59c9a88","node":"answer","event":"completed","data":{"status":"ok","answerText":"Kết quả là 0.","toolsCalled":["list_tables","search_semantic_layer","describe_table","explain_query","run_query"],"total":0,"citations":["table:orders"],"tablesUsed":["orders"],"resultPreview":[{"n":"0"}],"resultTruncated":false}}
+

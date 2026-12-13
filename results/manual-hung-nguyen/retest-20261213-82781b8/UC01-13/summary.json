@@ -1,0 +1,47 @@
+{
+  "id": "UC01-13",
+  "question": "Có bao nhiêu đơn ở trạng thái pending?",
+  "sourceCommit": "82781b89e7313a4590becc871714f273e67176ed",
+  "runId": "e9360939-f7b0-4ee0-bc0b-fa6ac59c9a88",
+  "threadId": "chat:analytics_app:e9360939-f7b0-4ee0-bc0b-fa6ac59c9a88",
+  "askHttp": 200,
+  "askAttempt": 1,
+  "askRateLimited": false,
+  "clarificationValid": true,
+  "selectedRange": "2026-07-01/2026-10-01",
+  "resumeHttp": 200,
+  "resumeAttempt": 1,
+  "resumeRateLimited": false,
+  "status": "ok",
+  "terminal": "completed",
+  "result": {
+    "status": "ok",
+    "answerText": "Kết quả là 0.",
+    "toolsCalled": [
+      "list_tables",
+      "search_semantic_layer",
+      "describe_table",
+      "explain_query",
+      "run_query"
+    ],
+    "total": 0,
+    "citations": [
+      "table:orders"
+    ],
+    "tablesUsed": [
+      "orders"
+    ],
+    "resultPreview": [
+      {
+        "n": "0"
+      }
+    ],
+    "resultTruncated": false
+  },
+  "expectedRows": [
+    {
+      "n": 0
+    }
+  ],
+  "elapsedMs": 16821
+}
