@@ -5404,4 +5404,236 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
     expect(resumed.analysisPlan?.steps.some((s) => s.status === "todo")).toBe(false);
     expect(resumed.rootCauseAnswer?.mathVerified).toBe(true);
   });
+
+  it("discovers real categories via unfiltered GROUP BY cat.name_vi, rescues dominant category, expands to products, and preserves waterfall math", async () => {
+    const question = "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?";
+    const intent = parseRcaIntent(question);
+    const plan = createPlan(question, intent, {
+      isValidBaseline: true,
+      baselineVal: 1_000_000_000,
+      currentVal: 800_000_000,
+      absDelta: -200_000_000,
+      pctDelta: -20,
+      queriesExecuted: 2,
+    })!;
+
+    const observedCategorySqls: string[] = [];
+    const executed = await executeAnalysis(
+      plan,
+      intent,
+      {
+        candidateChannels: ["Lazada", "Shopee"],
+        executor: {
+          run: async ({ initialSql }) => {
+            const sql = initialSql!;
+            const isCurr = sql.includes(">= '2026-09-01");
+            if (sql.includes("AS dim_val")) {
+              if (sql.includes("c.region_group IN")) {
+                return {
+                  status: "ok",
+                  sql,
+                  tablesUsed: ["orders", "order_items", "customers"],
+                  columns: ["dim_val", "val"],
+                  rows: [
+                    { dim_val: "Trung", val: isCurr ? 450_000_000 : 600_000_000 },
+                    { dim_val: "Nam", val: isCurr ? 200_000_000 : 230_000_000 },
+                    { dim_val: "Bắc", val: isCurr ? 150_000_000 : 170_000_000 },
+                  ],
+                  maskedColumns: [],
+                  attempts: 1,
+                };
+              }
+              if (sql.includes("ch.channel_name IN")) {
+                return {
+                  status: "ok",
+                  sql,
+                  tablesUsed: ["orders", "order_items", "channels"],
+                  columns: ["dim_val", "val"],
+                  rows: [
+                    { dim_val: "Lazada", val: isCurr ? 260_000_000 : 300_000_000 },
+                    { dim_val: "Shopee", val: isCurr ? 280_000_000 : 300_000_000 },
+                  ],
+                  maskedColumns: [],
+                  attempts: 1,
+                };
+              }
+              if (sql.includes("GROUP BY cat.name_vi")) {
+                observedCategorySqls.push(sql);
+                expect(sql).not.toContain("cat.name_vi IN");
+                return {
+                  status: "ok",
+                  sql,
+                  tablesUsed: ["orders", "order_items", "products", "categories"],
+                  columns: ["dim_val", "val"],
+                  rows: [
+                    { dim_val: "Chăn ga gối nệm", val: isCurr ? 80_000_000 : 100_000_000 },
+                    { dim_val: "Sức khỏe & Làm đẹp", val: isCurr ? 45_000_000 : 50_000_000 },
+                    { dim_val: "Dụng cụ xây dựng", val: isCurr ? 27_000_000 : 30_000_000 },
+                    { dim_val: "Điện thoại", val: isCurr ? 18_000_000 : 20_000_000 },
+                    { dim_val: "Phụ kiện máy tính", val: isCurr ? 18_000_000 : 20_000_000 },
+                    { dim_val: "Thực phẩm", val: isCurr ? 18_000_000 : 20_000_000 },
+                    { dim_val: "Mẹ & Bé", val: isCurr ? 18_000_000 : 20_000_000 },
+                    { dim_val: "Thể thao & Giải trí", val: isCurr ? 18_000_000 : 20_000_000 },
+                    { dim_val: "Nội thất & Trang trí", val: isCurr ? 18_000_000 : 20_000_000 },
+                    { dim_val: "Đồ gia dụng", val: isCurr ? 18_000_000 : 20_000_000 },
+                    { dim_val: "Đồ độc lạ", val: isCurr ? 9_000_000 : 10_000_000 },
+                    { dim_val: "Sách", val: isCurr ? 9_000_000 : 10_000_000 },
+                  ],
+                  maskedColumns: [],
+                  attempts: 1,
+                };
+              }
+            }
+            if (sql.includes("GROUP BY p.name")) {
+              return {
+                status: "ok",
+                sql,
+                tablesUsed: ["orders", "order_items", "products"],
+                columns: ["product_name", "val"],
+                rows: [
+                  { product_name: "Chăn ga gối nệm mẫu 24944", val: isCurr ? 30_000_000 : 48_000_000 },
+                  { product_name: "Chăn ga gối nệm mẫu 31083", val: isCurr ? 50_000_000 : 52_000_000 },
+                ],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            if (sql.includes("COUNT(DISTINCT o.order_id)::float AS val")) {
+              return {
+                status: "ok",
+                sql,
+                tablesUsed: ["orders"],
+                columns: ["val"],
+                rows: [{ val: isCurr ? 1700 : 2000 }],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            if (sql.includes("o.status = 'delivered'") && sql.includes("NULLIF(COUNT(DISTINCT o.order_id)")) {
+              return {
+                status: "ok",
+                sql,
+                tablesUsed: ["orders", "order_items"],
+                columns: ["val"],
+                rows: [{ val: isCurr ? 500_000 : 510_000 }],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: ["orders", "order_items"],
+              columns: ["val"],
+              rows: [{ val: isCurr ? 50_000_000 : 20_000_000 }],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          },
+        },
+      },
+      { runId: "uc05_dynamic_cat", userId: "test" },
+    );
+
+    expect(observedCategorySqls).toHaveLength(2);
+    expect(executed.totalQueriesCount).toBeLessThanOrEqual(20);
+    expect(executed.steps.some((s) => s.dimensionOrFactor === "category" && s.dimensionValue === "Chăn ga gối nệm" && s.status === "done")).toBe(true);
+    expect(executed.steps.some((s) => s.dimensionOrFactor === "category" && s.dimensionValue === "Sức khỏe & Làm đẹp" && s.status === "skipped")).toBe(true);
+    expect(executed.steps.some((s) => s.dimensionOrFactor === "category" && s.dimensionValue === "Ngành hàng còn lại" && s.status === "skipped")).toBe(true);
+    expect(executed.steps.some((s) => s.dimensionOrFactor === "product" && s.dimensionValue === "Chăn ga gối nệm mẫu 24944" && s.status === "done")).toBe(true);
+    expect(executed.steps.some((s) => s.axis === "formula" && s.status === "done")).toBe(true);
+
+    const answer = synthesizeReport(executed);
+    expect(answer.mathVerified).toBe(true);
+    expect(answer.mathDiffRatio).toBe(0);
+    expect(answer.primaryCauses.some((c) => c.dimensionValue === "Chăn ga gối nệm mẫu 24944")).toBe(true);
+  });
+
+  it("falls back to formula decomposition when category discovery is suppressed by minimum-group policy", async () => {
+    const question = "Vì sao doanh thu kênh Lazada ở miền Nam tháng 09/2026 giảm so với tháng 08/2026?";
+    const intent = {
+      ...parseRcaIntent(question),
+      scopedFilters: { region: "Miền Nam", channel: "Lazada" },
+    };
+    const plan = createPlan(
+      question,
+      intent,
+      {
+        isValidBaseline: true,
+        baselineVal: 120_000_000,
+        currentVal: 90_000_000,
+        absDelta: -30_000_000,
+        pctDelta: -25,
+        queriesExecuted: 2,
+      },
+      undefined,
+      { useDynamicCategoryDiscovery: true },
+    )!;
+
+    expect(plan.steps[0]?.stepId).toBe("step_discover_categories");
+
+    const executed = await executeAnalysis(
+      plan,
+      intent,
+      {
+        executor: {
+          run: async ({ initialSql }) => {
+            const sql = initialSql!;
+            const isCurr = sql.includes(">= '2026-09-01");
+            if (sql.includes("GROUP BY cat.name_vi")) {
+              return {
+                status: "no_data",
+                sql,
+                tablesUsed: ["orders", "order_items", "products", "categories"],
+                columns: ["dim_val", "val"],
+                rows: [],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            if (sql.includes("COUNT(DISTINCT o.order_id)::float AS val")) {
+              return {
+                status: "ok",
+                sql,
+                tablesUsed: ["orders"],
+                columns: ["val"],
+                rows: [{ val: isCurr ? 180 : 200 }],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            if (sql.includes("o.status = 'delivered'") && sql.includes("NULLIF(COUNT(DISTINCT o.order_id)")) {
+              return {
+                status: "ok",
+                sql,
+                tablesUsed: ["orders", "order_items"],
+                columns: ["val"],
+                rows: [{ val: isCurr ? 500_000 : 600_000 }],
+                maskedColumns: [],
+                attempts: 1,
+              };
+            }
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: ["orders", "order_items"],
+              columns: ["val"],
+              rows: [{ val: 0 }],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          },
+        },
+      },
+      { runId: "uc05_cat_suppressed", userId: "test" },
+    );
+
+    const catDiscovery = executed.steps.find((s) => s.stepId === "step_discover_categories");
+    expect(catDiscovery?.status).toBe("skipped");
+    expect(executed.segmentCompletenessNote).toContain("minimum-group");
+    expect(executed.steps.some((s) => s.axis === "formula" && s.status === "done")).toBe(true);
+    const answer = synthesizeReport(executed);
+    expect(answer.mathVerified).toBe(true);
+    expect(answer.primaryCauses.some((c) => c.axis === "formula")).toBe(true);
+  });
 });

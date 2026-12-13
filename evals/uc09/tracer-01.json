@@ -2,14 +2,20 @@
   "id": "tracer-01",
   "question": "How many orders do we have per status?",
   "difficulty": "easy",
-  "goldSql": "SELECT status, COUNT(*) AS n FROM public.orders GROUP BY status ORDER BY status",
+  "goldSql": "SELECT status, COUNT(*)::int AS n FROM public.orders o WHERE o.purchase_date >= '2026-07-01'::timestamptz AND o.purchase_date < '2026-10-01'::timestamptz GROUP BY status ORDER BY status",
   "goldRows": [
-    { "status": "canceled", "n": 10410 },
-    { "status": "delivered", "n": 976087 },
+    { "status": "canceled", "n": 840 },
+    { "status": "delivered", "n": 113117 },
     { "status": "returned", "n": 238 },
-    { "status": "shipped", "n": 10930 }
+    { "status": "shipped", "n": 770 }
   ],
   "ordered": true,
   "datasetVersion": "olist-vi-2025-2026-v1",
-  "tags": ["orders-by-status", "uc09", "group-by", "needs_clarification"]
+  "tags": ["orders-by-status", "uc09", "group-by", "needs_clarification"],
+  "clarificationRange": "2026-07-01/2026-10-01",
+  "requiredSqlPatterns": [
+    "\\bpurchase_date\\s*>=\\s*(?:DATE\\s*)?'2026-07-01'",
+    "\\bpurchase_date\\s*<\\s*(?:DATE\\s*)?'2026-10-01'",
+    "\\bGROUP\\s+BY\\b.*\\bstatus\\b"
+  ]
 }

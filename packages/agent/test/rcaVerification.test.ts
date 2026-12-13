@@ -181,7 +181,9 @@ describe("RCA verification regressions", () => {
             const inMatch = /\bIN\s*\(([^)]+)\)/i.exec(sql);
             const labels = inMatch
               ? [...inMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1])
-              : [];
+              : sql.includes("GROUP BY cat.name_vi")
+                ? ["Đồ gia dụng", "Thời trang nữ"]
+                : [];
             rows = labels.map((label) => ({
               dim_val: label,
               val: current ? 200 : 500,

@@ -159,13 +159,19 @@ export const DEFAULT_CANDIDATE_CATEGORIES = [
 ];
 
 const MAX_REPORTED_PRODUCTS = 20;
+const MAX_REPORTED_CATEGORIES = 10;
 const RCA_INTENT_TIME_LIMIT_MS = 15_000;
 
-function productDiscoveryStep(parent?: PlanStep): PlanStep {
+function buildDiscoveryStep(
+  dimension: "category" | "product",
+  hypothesis: string,
+  parent?: PlanStep,
+): PlanStep {
+  const prefix = dimension === "category" ? "step_discover_categories" : "step_discover_products";
   return {
-    stepId: parent ? `step_discover_products_${parent.stepId}` : "step_discover_products",
+    stepId: parent ? `${prefix}_${parent.stepId}` : prefix,
     axis: "dimension",
-    dimensionOrFactor: "product",
+    dimensionOrFactor: dimension,
     dimensionValue: null,
     dimensionPath: parent?.dimensionPath ?? [],
     parentId: parent?.stepId ?? null,
@@ -175,8 +181,24 @@ function productDiscoveryStep(parent?: PlanStep): PlanStep {
     contributionPct: 0,
     sql: null,
     retryCount: 0,
-    hypothesis: "Xác định sản phẩm có biến động lớn nhất từ dữ liệu của hai kỳ trong phạm vi đã chọn.",
+    hypothesis,
   };
+}
+
+function categoryDiscoveryStep(parent?: PlanStep): PlanStep {
+  return buildDiscoveryStep(
+    "category",
+    "Xác định ngành hàng có biến động lớn nhất từ dữ liệu của hai kỳ trong phạm vi đã chọn.",
+    parent,
+  );
+}
+
+function productDiscoveryStep(parent?: PlanStep): PlanStep {
+  return buildDiscoveryStep(
+    "product",
+    "Xác định sản phẩm có biến động lớn nhất từ dữ liệu của hai kỳ trong phạm vi đã chọn.",
+    parent,
+  );
 }
 
 function resetStepMeasurement(step: PlanStep, status: "todo" | "skipped"): PlanStep {
@@ -2241,6 +2263,7 @@ export function createPlan(
     candidateChannels?: string[];
     candidateCategories?: string[];
     candidateProducts?: string[];
+    useDynamicCategoryDiscovery?: boolean;
   },
 ): AnalysisPlan | null {
   if (!baseline.isValidBaseline) {
@@ -2286,6 +2309,8 @@ export function createPlan(
         hypothesis: `Phân rã biến động ${intent.metricName} tại khu vực ${r.name}`,
       });
     }
+  } else if (rootDim === "category" && options?.candidateCategories === undefined && options?.useDynamicCategoryDiscovery) {
+    steps.push(categoryDiscoveryStep());
   } else if (rootDim === "product" && options?.candidateProducts === undefined) {
     steps.push(productDiscoveryStep());
   } else if (rootDim) {
@@ -2409,9 +2434,18 @@ export function collectInheritedFilters(
 
 const DIMENSION_ORDER = RCA_DIMENSIONS;
 
+function isCategoryDiscoveryStep(step: PlanStep): boolean {
+  return step.axis === "dimension" && step.dimensionOrFactor === "category" && step.dimensionValue === null &&
+    step.stepId === (step.parentId ? `step_discover_categories_${step.parentId}` : "step_discover_categories");
+}
+
 function isProductDiscoveryStep(step: PlanStep): boolean {
   return step.axis === "dimension" && step.dimensionOrFactor === "product" && step.dimensionValue === null &&
     step.stepId === (step.parentId ? `step_discover_products_${step.parentId}` : "step_discover_products");
+}
+
+function isDiscoveryStep(step: PlanStep): boolean {
+  return isProductDiscoveryStep(step) || isCategoryDiscoveryStep(step);
 }
 
 export function validateRcaPlanEdit(
@@ -2458,8 +2492,9 @@ export function validateRcaPlanEdit(
       return { ok: false, message: `Chiều ${dimension} đã cố định trong phạm vi phân tích.` };
     }
     const trustedStep = originalSteps.get(step.stepId);
-    const discovery = isProductDiscoveryStep(step) && trustedStep !== undefined &&
-      isProductDiscoveryStep(trustedStep) && trustedStep.parentId === step.parentId;
+    const discovery = isDiscoveryStep(step) && trustedStep !== undefined &&
+      isDiscoveryStep(trustedStep) && trustedStep.dimensionOrFactor === step.dimensionOrFactor &&
+      trustedStep.parentId === step.parentId;
     const segment = step.dimensionValue?.trim();
     if (!segment && !discovery) return { ok: false, message: `Bước ${dimension} cần giá trị phân khúc.` };
     step.dimensionValue = segment || null;
@@ -2468,7 +2503,7 @@ export function validateRcaPlanEdit(
       (!parent || parent.axis !== "dimension" ||
         DIMENSION_ORDER.findIndex((name) => name === parent.dimensionOrFactor) < 0 ||
         DIMENSION_ORDER.findIndex((name) => name === parent.dimensionOrFactor) >= DIMENSION_ORDER.indexOf(dimension) ||
-        isProductDiscoveryStep(parent) || (parent.status === "skipped" && step.status !== "skipped"))) {
+        isDiscoveryStep(parent) || (parent.status === "skipped" && step.status !== "skipped"))) {
       return { ok: false, message: "Bước con cần có nhánh cha hợp lệ, theo thứ tự region → channel → category → product." };
     }
     if (step.status === "skipped") continue;
@@ -2621,7 +2656,7 @@ export function buildGroupedDimensionQuery(
   metricType: MetricType,
   period: TimePeriod,
   dimension: "region" | "channel" | "category" | "product",
-  dimensionValues: readonly string[],
+  dimensionValues?: readonly string[],
   parentFilters: Record<string, string> = {},
   asOf?: string,
 ): string {
@@ -2645,17 +2680,19 @@ export function buildGroupedDimensionQuery(
         : dimension === "category"
           ? "cat.name_vi"
           : "p.name";
-  const normalizedValues = [...new Set(
-    dimensionValues.map((v) => (dimension === "region" ? toRegionGroup(v) : v)),
-  )];
-  const inClause = `${dimCol} IN (${normalizedValues.map((v) => `'${escapeSqlLiteral(v)}'`).join(", ")})`;
+  const normalizedValues = dimensionValues
+    ? [...new Set(dimensionValues.map((v) => (dimension === "region" ? toRegionGroup(v) : v)))]
+    : [];
+  const inClause = normalizedValues.length > 0
+    ? ` AND ${dimCol} IN (${normalizedValues.map((v) => `'${escapeSqlLiteral(v)}'`).join(", ")})`
+    : "";
   if (metricType === "ratio" && metricName === "aov") {
-    return `SELECT ${dimCol} AS dim_val, (COALESCE(SUM(i.price_vnd), 0)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status = 'delivered' AND ${whereStr} AND ${inClause} GROUP BY ${dimCol}`;
+    return `SELECT ${dimCol} AS dim_val, (COALESCE(SUM(i.price_vnd), 0)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status = 'delivered' AND ${whereStr}${inClause} GROUP BY ${dimCol}`;
   }
   if (isReturnRateOnly) {
-    return `SELECT ${dimCol} AS dim_val, (COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.orders o${joinsStr} WHERE ${whereStr} AND ${inClause} GROUP BY ${dimCol}`;
+    return `SELECT ${dimCol} AS dim_val, (COUNT(DISTINCT CASE WHEN o.status = 'returned' THEN o.order_id END)::float / NULLIF(COUNT(DISTINCT o.order_id), 0))::float AS val FROM public.orders o${joinsStr} WHERE ${whereStr}${inClause} GROUP BY ${dimCol}`;
   }
-  return `SELECT ${dimCol} AS dim_val, COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status IN ('delivered', 'returned') AND ${whereStr} AND ${inClause} GROUP BY ${dimCol}`;
+  return `SELECT ${dimCol} AS dim_val, COALESCE(SUM(CASE WHEN o.status = 'delivered' THEN i.price_vnd WHEN o.status = 'returned' THEN -i.price_vnd ELSE 0 END), 0)::float AS val FROM public.order_items i JOIN public.orders o USING (order_id)${joinsStr} WHERE o.status IN ('delivered', 'returned') AND ${whereStr}${inClause} GROUP BY ${dimCol}`;
 }
 
 function pairedSqlEvidence(baselineSql: string, currentSql: string, method: string): string {
@@ -2819,22 +2856,24 @@ export async function executeAnalysis(
     return affectedParents;
   };
 
-  const discoverProducts = async (
-    step: PlanStep,
-    filters: Record<string, string>,
-  ): Promise<{ steps: PlanStep[]; suppressedByPolicy: boolean; sql?: string }> => {
+  const runPairedDiscoveryQueries = async (
+    buildSql: (period: TimePeriod) => string,
+    nameColumn: string,
+    question: string,
+    entityLabelVi: string,
+  ): Promise<{ values: Map<string, { baseline?: number; current?: number }>; sqls: [string, string] }> => {
     const executor = deps.executor;
-    if (!executor) throw new Error("Không có kết nối truy vấn để xác định sản phẩm.");
-    const productValues = new Map<string, { baseline?: number; current?: number }>();
+    if (!executor) throw new Error(`Không có kết nối truy vấn để xác định ${entityLabelVi}.`);
+    const values = new Map<string, { baseline?: number; current?: number }>();
     const sqls: string[] = [];
     deps.setTargetTable?.(targetTable);
     deps.setAllowedDateColumns?.([getMetricDateColumn(plan.metricName)]);
     deps.setMetricContext?.({ metricName: plan.metricName, metricType: plan.metricType, axis: "dimension" });
     for (const [key, period] of [["baseline", plan.baselinePeriod], ["current", plan.currentPeriod]] as const) {
       deps.setActivePeriod?.(period);
-      const sql = buildProductMetricsQuery(plan, period, filters);
+      const sql = buildSql(period);
       const result = await executor.run({
-        question: "Measure the metric for each product in the selected scope and period.",
+        question,
         initialSql: sql,
         candidateTables,
         principal,
@@ -2846,23 +2885,36 @@ export async function executeAnalysis(
         throw new RcaBudgetExceededError(result.tripReason, result.partials);
       }
       if (result.status !== "ok" && result.status !== "no_data") {
-        throw new Error(`Truy vấn sản phẩm thất bại: ${"error" in result ? result.error.message : result.status}`);
+        throw new Error(`Truy vấn ${entityLabelVi} thất bại: ${"error" in result ? result.error.message : result.status}`);
       }
       if (result.status === "ok" && result.truncated) {
-        throw new Error("Kết quả theo sản phẩm bị cắt bớt. Thu hẹp phạm vi để đối soát đầy đủ.");
+        throw new Error(`Kết quả theo ${entityLabelVi} bị cắt bớt. Thu hẹp phạm vi để đối soát đầy đủ.`);
       }
       sqls.push(result.sql);
       for (const row of result.rows) {
-        const name = row["product_name"];
+        const name = row[nameColumn];
         const value = Number(row["val"]);
         if (typeof name !== "string" || !name.trim() || !Number.isFinite(value) || row["val"] == null) {
-          throw new Error("Kết quả theo sản phẩm thiếu tên hoặc giá trị chỉ số hợp lệ.");
+          throw new Error(`Kết quả theo ${entityLabelVi} thiếu tên hoặc giá trị chỉ số hợp lệ.`);
         }
-        const values = productValues.get(name) ?? {};
-        values[key] = value;
-        productValues.set(name, values);
+        const entry = values.get(name) ?? {};
+        entry[key] = value;
+        values.set(name, entry);
       }
     }
+    return { values, sqls: [sqls[0]!, sqls[1]!] };
+  };
+
+  const discoverProducts = async (
+    step: PlanStep,
+    filters: Record<string, string>,
+  ): Promise<{ steps: PlanStep[]; suppressedByPolicy: boolean; sql?: string }> => {
+    const { values: productValues, sqls } = await runPairedDiscoveryQueries(
+      (period) => buildProductMetricsQuery(plan, period, filters),
+      "product_name",
+      "Measure the metric for each product in the selected scope and period.",
+      "sản phẩm",
+    );
     const comparable = [...productValues].flatMap(([name, { baseline, current }]) =>
       baseline === undefined || current === undefined ? [] : [{ name, delta: current - baseline }],
     );
@@ -2873,15 +2925,15 @@ export async function executeAnalysis(
         steps: [],
         suppressedByPolicy: true,
         sql: pairedSqlEvidence(
-          sqls[0]!,
-          sqls[1]!,
+          sqls[0],
+          sqls[1],
           "Chỉ số từng sản phẩm; nhóm dưới ngưỡng tối thiểu bị ẩn theo chính sách dữ liệu",
         ),
       };
     }
     if (ranked.length === 0) throw new Error("Các nhóm sản phẩm so sánh được không có biến động.");
 
-    const evidence = pairedSqlEvidence(sqls[0]!, sqls[1]!, "Chỉ số từng sản phẩm; lấy kỳ phân tích trừ kỳ mốc");
+    const evidence = pairedSqlEvidence(sqls[0], sqls[1], "Chỉ số từng sản phẩm; lấy kỳ phân tích trừ kỳ mốc");
     const children: PlanStep[] = ranked.slice(0, MAX_REPORTED_PRODUCTS).map(({ name, delta }, index) => ({
       ...step,
       stepId: `${step.stepId}_${index + 1}`,
@@ -2918,6 +2970,116 @@ export async function executeAnalysis(
     return { steps: children, suppressedByPolicy: false };
   };
 
+  const discoverCategories = async (
+    step: PlanStep,
+    filters: Record<string, string>,
+  ): Promise<{ steps: PlanStep[]; suppressedByPolicy: boolean; sql?: string }> => {
+    const { values: categoryValues, sqls } = await runPairedDiscoveryQueries(
+      (period) =>
+        buildGroupedDimensionQuery(
+          plan.metricName,
+          plan.metricType,
+          period,
+          "category",
+          undefined,
+          filters,
+          plan.asOf,
+        ),
+      "dim_val",
+      "Measure the metric for each category in the selected scope and period.",
+      "ngành hàng",
+    );
+    const comparable = [...categoryValues].flatMap(([name, { baseline, current }]) =>
+      baseline === undefined || current === undefined ? [] : [{ name, delta: current - baseline }],
+    );
+    if (comparable.length === 0) {
+      return {
+        steps: [],
+        suppressedByPolicy: true,
+        sql: pairedSqlEvidence(
+          sqls[0],
+          sqls[1],
+          "Chỉ số từng ngành hàng; nhóm dưới ngưỡng tối thiểu bị ẩn theo chính sách dữ liệu",
+        ),
+      };
+    }
+
+    const ranked = [...comparable].sort(
+      (a, b) => Math.abs(b.delta) - Math.abs(a.delta) || a.name.localeCompare(b.name, "vi"),
+    );
+    const evidence = pairedSqlEvidence(sqls[0], sqls[1], "Chỉ số phân khúc theo nhóm");
+    const usedIds = new Set(plan.steps.map((s) => s.stepId));
+    const parentSuffix = step.parentId ?? "root";
+    const children: PlanStep[] = [];
+
+    for (const { name, delta } of ranked.slice(0, MAX_REPORTED_CATEGORIES)) {
+      const baseSlug = slugify(name) || "category";
+      const baseId = `step_category_${baseSlug}_${parentSuffix}`;
+      let stepId = baseId;
+      let suffix = 2;
+      while (usedIds.has(stepId)) {
+        stepId = `${baseId}_${suffix}`;
+        suffix += 1;
+      }
+      usedIds.add(stepId);
+
+      const contributionPct = plan.absDelta !== 0 ? (delta / plan.absDelta) * 100 : 0;
+      const roundedPct = Number(contributionPct.toFixed(2));
+      const isSignificant = Math.abs(contributionPct) >= threshold;
+      const parentLabel = step.dimensionPath[step.dimensionPath.length - 1] ?? "root";
+
+      children.push({
+        stepId,
+        axis: "dimension",
+        dimensionOrFactor: "category",
+        dimensionValue: name,
+        dimensionPath: [...step.dimensionPath, name],
+        parentId: step.parentId,
+        depth: step.depth,
+        status: isSignificant ? "done" : "skipped",
+        delta,
+        contributionPct: roundedPct,
+        sql: evidence,
+        retryCount: 0,
+        hypothesis: `Phân rã tiếp theo chiều category: ${name} (từ ${parentLabel})`,
+      });
+
+      if (!isSignificant) {
+        plan.residualOtherAbs += Math.abs(delta);
+        plan.unexploredBranches.push({
+          axis: "dimension",
+          dimensionOrFactor: "category",
+          dimensionValue: name,
+          parentId: step.parentId,
+          reason: "PRUNED_BELOW_THRESHOLD",
+        });
+      }
+    }
+
+    const omitted = ranked.slice(MAX_REPORTED_CATEGORIES);
+    if (plan.metricType === "additive" && omitted.length > 0) {
+      const omittedDelta = omitted.reduce((sum, item) => sum + item.delta, 0);
+      children.push({
+        stepId: `${step.stepId}_other`,
+        axis: "dimension",
+        dimensionOrFactor: "category",
+        dimensionValue: "Ngành hàng còn lại",
+        dimensionPath: [...step.dimensionPath, "Ngành hàng còn lại"],
+        parentId: step.parentId,
+        depth: step.depth,
+        status: "skipped",
+        delta: omittedDelta,
+        contributionPct: 0,
+        sql: evidence,
+        retryCount: 0,
+        hypothesis: `Tổng biến động của ${omitted.length} ngành hàng ngoài top ${MAX_REPORTED_CATEGORIES}.`,
+      });
+      plan.residualOtherAbs += Math.abs(omittedDelta);
+    }
+
+    return { steps: children, suppressedByPolicy: false };
+  };
+
   const expandChildSteps = (parentStep: PlanStep) => {
     if (parentStep.depth >= maxDepth) {
       plan.unexploredBranches.push({
@@ -2937,6 +3099,10 @@ export async function executeAnalysis(
     if (nextDim === "channel") {
       candidates = deps.candidateChannels ?? DEFAULT_CANDIDATE_CHANNELS;
     } else if (nextDim === "category") {
+      if (deps.candidateCategories === undefined && deps.executor && !deps.fetchStepMetrics) {
+        plan.steps.push(categoryDiscoveryStep(parentStep));
+        return;
+      }
       candidates = deps.candidateCategories ?? DEFAULT_CANDIDATE_CATEGORIES;
     } else if (nextDim === "product") {
       if (deps.candidateProducts === undefined && deps.executor && !deps.fetchStepMetrics) {
@@ -3047,7 +3213,7 @@ export async function executeAnalysis(
       plan.steps.some((s) => s.axis === "formula") ||
       !plan.steps.some((s) => s.axis === "dimension" && s.status === "done") ||
       !plan.steps.some(
-        (s) => s.axis === "dimension" && s.parentId === null && !isProductDiscoveryStep(s),
+        (s) => s.axis === "dimension" && s.parentId === null && !isDiscoveryStep(s),
       ) ||
       plan.totalQueriesCount + 6 > drillQueryLimit
     ) {
@@ -3127,7 +3293,7 @@ export async function executeAnalysis(
       (!validDimension ||
         plan.scopedFilters?.[validDimension] ||
         (validDimension === "region" && plan.scopedFilters?.province) ||
-        (!step.dimensionValue?.trim() && !isProductDiscoveryStep(step)))
+        (!step.dimensionValue?.trim() && !isDiscoveryStep(step)))
     ) {
       step.status = "failed";
       step.errorMessage = "Bước dimension không có bộ lọc phân khúc hợp lệ.";
@@ -3139,13 +3305,13 @@ export async function executeAnalysis(
       !deps.fetchStepMetrics &&
       Boolean(deps.executor) &&
       step.axis === "dimension" &&
-      !isProductDiscoveryStep(step);
+      !isDiscoveryStep(step);
     const batchSiblings = canBatchSiblings
       ? plan.steps.filter(
           (s) =>
             s.status === "todo" &&
             s.axis === "dimension" &&
-            !isProductDiscoveryStep(s) &&
+            !isDiscoveryStep(s) &&
             s.parentId === step.parentId &&
             s.dimensionOrFactor === step.dimensionOrFactor &&
             s.depth <= maxDepth &&
@@ -3419,7 +3585,8 @@ export async function executeAnalysis(
     step.status = "doing";
     const combinedFilters = collectInheritedFilters(step, plan.steps, plan.scopedFilters);
 
-    if (isProductDiscoveryStep(step)) {
+    if (isDiscoveryStep(step)) {
+      const isCategoryStep = isCategoryDiscoveryStep(step);
       try {
         if (plan.totalQueriesCount + 2 > drillQueryLimit) {
           step.status = "todo";
@@ -3428,23 +3595,27 @@ export async function executeAnalysis(
             tryRescueSiblingGroup(pid, false);
           }
         } else {
-          const discovery = await discoverProducts(step, combinedFilters);
+          const discovery = isCategoryStep
+            ? await discoverCategories(step, combinedFilters)
+            : await discoverProducts(step, combinedFilters);
           if (discovery.suppressedByPolicy) {
             step.status = "skipped";
             step.delta = 0;
             step.contributionPct = 0;
             step.sql = discovery.sql ?? null;
-            step.hypothesis =
-              "Các nhóm sản phẩm bị ẩn bởi chính sách bảo mật nhóm tối thiểu (minimum-group policy).";
+            step.hypothesis = isCategoryStep
+              ? "Các nhóm ngành hàng bị ẩn bởi chính sách bảo mật nhóm tối thiểu (minimum-group policy)."
+              : "Các nhóm sản phẩm bị ẩn bởi chính sách bảo mật nhóm tối thiểu (minimum-group policy).";
             plan.unexploredBranches.push({
               axis: "dimension",
-              dimensionOrFactor: "product",
+              dimensionOrFactor: isCategoryStep ? "category" : "product",
               dimensionValue: null,
               parentId: step.parentId,
               reason: "PRUNED_BELOW_THRESHOLD",
             });
-            plan.segmentCompletenessNote =
-              "Các nhóm ở cấp sản phẩm bị ẩn do chính sách nhóm tối thiểu (minimum-group policy); đã bổ sung phân tích theo trục công thức (Formula).";
+            plan.segmentCompletenessNote = isCategoryStep
+              ? "Các nhóm ở cấp ngành hàng bị ẩn do chính sách nhóm tối thiểu (minimum-group policy); đã bổ sung phân tích theo trục công thức (Formula)."
+              : "Các nhóm ở cấp sản phẩm bị ẩn do chính sách nhóm tối thiểu (minimum-group policy); đã bổ sung phân tích theo trục công thức (Formula).";
             if (!plan.steps.some((s) => s.axis === "formula")) {
               plan.steps.push(
                 ...buildFormulaStepsForPlan(
@@ -3456,6 +3627,14 @@ export async function executeAnalysis(
             }
           } else {
             plan.steps.splice(plan.steps.indexOf(step), 1, ...discovery.steps);
+            if (isCategoryStep) {
+              for (const child of discovery.steps) {
+                if (child.status === "done") {
+                  expandChildSteps(child);
+                }
+              }
+              tryRescueSiblingGroup(step.parentId);
+            }
           }
         }
       } catch (error) {
@@ -5897,6 +6076,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
           candidateChannels: deps.candidateChannels,
           candidateCategories: deps.candidateCategories,
           candidateProducts: deps.candidateProducts,
+          useDynamicCategoryDiscovery: Boolean(effectiveDeps.executor && !effectiveDeps.fetchStepMetrics),
         },
       );
       if (!plan) {
