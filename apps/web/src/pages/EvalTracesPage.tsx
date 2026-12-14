@@ -31,11 +31,30 @@ import {
   type SessionTraceEntry,
 } from "@/contexts/WorkspaceContext";
 
-function traceStatusTag(status: SessionTraceEntry["status"]): {
-  variant: "success" | "warning" | "danger" | "info";
-  label: string;
-} {
-  switch (status) {
+type TagVariant = "success" | "warning" | "danger" | "info";
+
+const OUTCOME_TAGS: Record<NonNullable<SessionTraceEntry["outcome"]>, TagVariant> = {
+  ok: "success",
+  no_data: "info",
+  restricted: "danger",
+  cannot_answer: "warning",
+  needs_clarification: "warning",
+  false_premise: "warning",
+  error: "danger",
+};
+
+const BLOCKED_OUTCOMES = new Set<SessionTraceEntry["outcome"]>([
+  "restricted",
+  "cannot_answer",
+  "false_premise",
+]);
+
+// A finished stream only means the run ended; the agent's own answer status says whether it was blocked.
+function traceStatusTag(trace: SessionTraceEntry): { variant: TagVariant; label: string } {
+  if (trace.status === "completed" && trace.outcome) {
+    return { variant: OUTCOME_TAGS[trace.outcome], label: trace.outcome };
+  }
+  switch (trace.status) {
     case "completed":
       return { variant: "success", label: "completed" };
     case "waiting":
@@ -56,10 +75,13 @@ export function EvalTracesPage() {
 
   const summary = useMemo(() => {
     let completed = 0;
+    let blocked = 0;
     let waitingOrFailed = 0;
     const uniqueTables = new Set<string>();
     for (const trace of traces) {
-      if (trace.status === "completed") completed += 1;
+      if (trace.status === "completed" && BLOCKED_OUTCOMES.has(trace.outcome)) blocked += 1;
+      else if (trace.status === "completed" && trace.outcome === "error") waitingOrFailed += 1;
+      else if (trace.status === "completed") completed += 1;
       if (trace.status === "waiting" || trace.status === "failed") waitingOrFailed += 1;
       for (const table of trace.tablesUsed) {
         uniqueTables.add(table);
@@ -68,6 +90,7 @@ export function EvalTracesPage() {
     return {
       total: traces.length,
       completed,
+      blocked,
       waitingOrFailed,
       uniqueTablesCount: uniqueTables.size,
     };
@@ -108,7 +131,7 @@ export function EvalTracesPage() {
         </p>
       </header>
 
-      <div className="grid gap-3 @md:grid-cols-2 @3xl:grid-cols-4 @3xl:gap-4">
+      <div className="grid gap-3 @md:grid-cols-2 @3xl:grid-cols-5 @3xl:gap-4">
         <div className="flex items-center gap-3 rounded-xl border border-info/30 bg-info-surface/40 px-4 py-3">
           <span className="text-lg font-bold text-info tabular-nums">{summary.total}</span>
           <span className="text-xs font-medium text-foreground/85">Phiên chạy</span>
@@ -116,6 +139,10 @@ export function EvalTracesPage() {
         <div className="flex items-center gap-3 rounded-xl border border-success/35 bg-success-surface/40 px-4 py-3">
           <span className="text-lg font-bold text-success tabular-nums">{summary.completed}</span>
           <span className="text-xs font-medium text-success">Hoàn tất</span>
+        </div>
+        <div className="flex items-center gap-3 rounded-xl border border-destructive/40 bg-destructive-surface/50 px-4 py-3">
+          <span className="text-lg font-bold text-destructive tabular-nums">{summary.blocked}</span>
+          <span className="text-xs font-medium text-destructive">Bị chặn / Từ chối</span>
         </div>
         <div className="flex items-center gap-3 rounded-xl border border-warning/40 bg-warning-surface/50 px-4 py-3">
           <span className="text-lg font-bold text-warning tabular-nums">{summary.waitingOrFailed}</span>
@@ -165,7 +192,7 @@ export function EvalTracesPage() {
                   </TableHeader>
                   <TableBody>
                     {traces.map((trace) => {
-                      const badge = traceStatusTag(trace.status);
+                      const badge = traceStatusTag(trace);
                       return (
                         <TableRow key={trace.runId}>
                           <TableCell
@@ -242,6 +269,14 @@ export function EvalTracesPage() {
                       </SelectContent>
                     </Select>
                   </div>
+                )}
+
+                {selectedTrace.outcome && BLOCKED_OUTCOMES.has(selectedTrace.outcome) && (
+                  <Callout
+                    variant="warning"
+                    title="Yêu cầu bị chặn"
+                    description={`Trợ lý đã từ chối yêu cầu này (trạng thái: ${selectedTrace.outcome}).`}
+                  />
                 )}
 
                 {selectedTrace.errorCode && (
