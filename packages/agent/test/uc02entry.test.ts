@@ -136,7 +136,8 @@ describe("UC-02 text-to-SQL entry", () => {
     const out = await entry(state, fakeRuntime());
     expect(out.status).toBe("ok");
     expect(out.sql).toBeNull();
-    expect(out.answerText).toMatch(/metric:active_customers/);
+    expect(out.definitionCitations).toContain("metric:active_customers");
+    expect(out.answerText).toBe("");
     expect(executorCalls).toBe(0);
   });
 

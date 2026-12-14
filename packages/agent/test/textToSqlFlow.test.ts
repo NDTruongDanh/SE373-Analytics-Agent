@@ -860,7 +860,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     expect(entityOut.status).toBe("error");
   });
 
-  it("rounds definition scores so long floats never look like a phone number", async () => {
+  it("never emits raw scores or phone-like numbers in definition answers", async () => {
     const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
       semanticChunk({
         chunkId: "metric:net_revenue",
@@ -873,7 +873,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     const graph = buildRootGraph({
       checkpointer: new MemorySaver(),
       retrieve: createRetrieveSemantic({ search: searchFn }),
-      synthesize: createAnswerSynthesizer(),
+      synthesize: createAnswerSynthesizer({ model: null }),
       textToSql: {
         listTables: async () => BASE_CATALOG,
         semanticSearch: searchFn,
@@ -891,12 +891,14 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
       runConfig("t-def-score", "r-def-score"),
     );
     expect(out.status).toBe("ok");
-    expect(out.answerText).toContain("(score: 0.03)");
+    expect(out.definitionCitations).toEqual(["metric:net_revenue"]);
+    expect(out.answerText).toContain("Doanh thu thuần = SUM(price_vnd) trên đơn delivered");
+    expect(out.answerText).not.toMatch(/\(score:/);
     // The API's completed-answer tripwire (apps/api/src/sse.ts PHONE_LIKE).
     expect(out.answerText).not.toMatch(/0\d{9}/);
   });
 
-  it("serves definition_lookup directly with citations and 0 executor calls", async () => {
+  it("serves definition_lookup directly with verified citations and 0 executor calls", async () => {
     let execCalls = 0;
     const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
       semanticChunk({
@@ -910,7 +912,7 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     const graph = buildRootGraph({
       checkpointer: new MemorySaver(),
       retrieve: createRetrieveSemantic({ search: searchFn }),
-      synthesize: createAnswerSynthesizer(),
+      synthesize: createAnswerSynthesizer({ model: null }),
       textToSql: {
         listTables: async () => BASE_CATALOG,
         semanticSearch: searchFn,
@@ -934,7 +936,73 @@ describe("end-to-end UC-01 flow through buildRootGraph", () => {
     );
     expect(out.status).toBe("ok");
     expect(execCalls).toBe(0);
-    expect(out.answerText).toContain("metric:net_revenue");
+    expect(out.definitionCitations).toEqual(["metric:net_revenue"]);
+    expect(out.answerText).toContain("Doanh thu thuần = SUM(price_vnd * quantity) trên đơn completed");
+  });
+
+  it("synthesizes definition_lookup via LLM with narrowed citations and 0 executor calls", async () => {
+    let execCalls = 0;
+    const searchFn = async (): Promise<SearchSemanticLayerChunk[]> => [
+      semanticChunk({
+        chunkId: "metric:active_customers",
+        docType: "metric",
+        metricName: "active_customers",
+        content: "Metric active_customers (Khách hàng hoạt động) counts distinct customers with >= 1 delivered order in the trailing 90-day window.",
+        score: 0.06,
+        aliasMatched: true,
+      }),
+      semanticChunk({
+        chunkId: "metric:new_customers",
+        docType: "metric",
+        metricName: "new_customers",
+        content: "Metric new_customers (Khách hàng mới) counts distinct customers whose first delivered order falls in the target period.",
+        score: 0.03,
+      }),
+    ];
+    const synthesisModel = {
+      invoke: async () => ({ content: "{}" }),
+      async *stream() {
+        yield {
+          content: JSON.stringify({
+            answer:
+              "Khách hàng hoạt động là số khách hàng duy nhất có ít nhất 1 đơn hàng đã giao thành công trong 90 ngày gần nhất.",
+            usedChunkIds: ["metric:active_customers"],
+          }),
+        };
+      },
+    };
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: searchFn }),
+      synthesize: createAnswerSynthesizer({ model: synthesisModel }),
+      textToSql: {
+        listTables: async () => BASE_CATALOG,
+        semanticSearch: searchFn,
+        intentModel: makeIntentModel({
+          metric: "active_customers",
+          requestedMetrics: ["active_customers"],
+          schemaEntities: ["orders", "customers"],
+          queryMode: "definition_lookup",
+        }).model,
+        executor: {
+          run: async () => {
+            execCalls += 1;
+            throw new Error("definition lookup should not query DB");
+          },
+        },
+      },
+    });
+
+    const out = await graph.invoke(
+      { question: "Khách hàng hoạt động được tính thế nào?", route: "text-to-sql" },
+      runConfig("t-def-llm", "r-def-llm"),
+    );
+    expect(out.status).toBe("ok");
+    expect(execCalls).toBe(0);
+    expect(out.definitionCitations).toEqual(["metric:active_customers"]);
+    expect(out.answerText).toBe(
+      "Khách hàng hoạt động là số khách hàng duy nhất có ít nhất 1 đơn hàng đã giao thành công trong 90 ngày gần nhất.",
+    );
   });
 
   it("handles HITL time-range clarification interrupt and resumes to completion", async () => {

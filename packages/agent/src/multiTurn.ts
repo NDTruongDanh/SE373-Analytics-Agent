@@ -290,5 +290,6 @@ export async function compactTurnCheckpoint(
     semanticRetrieveStatus: "unloaded",
     semanticErrorCode: null,
     clarificationAttempts: 0,
+    definitionCitations: undefined,
   }, "answer");
 }

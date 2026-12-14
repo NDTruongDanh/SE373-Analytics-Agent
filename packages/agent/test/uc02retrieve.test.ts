@@ -332,8 +332,9 @@ describe("UC-02 unknown-term gate", () => {
     const out = buildDefinitionAnswer(["khách hàng hoạt động"], retrieved);
     expect(out.status).toBe("ok");
     expect(out.sql).toBeNull();
-    expect(out.answerText).toMatch(/metric:active_customers/);
-    expect(out.answerText).toMatch(/Citations:/);
+    expect(out.definitionCitations).toEqual(["metric:active_customers"]);
+    expect(out.answerText).toContain("Khách hàng hoạt động counts distinct customers with >= 1 delivered order");
+    expect(out.answerText).not.toContain("(score:");
   });
 
   it("fails closed when MCP transport is missing but metrics need grounding", async () => {

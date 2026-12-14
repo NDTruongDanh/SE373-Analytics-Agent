@@ -172,6 +172,16 @@ function extractDefinitionCitations(
   state: AgentState,
   retrieved: ReadonlySet<string>,
 ): string[] {
+  if (Array.isArray(state.definitionCitations) && state.definitionCitations.length > 0) {
+    const verified = [
+      ...new Set(
+        state.definitionCitations
+          .map((id) => id.trim())
+          .filter((id) => CITATION_ID_RE.test(id) && retrieved.has(id)),
+      ),
+    ].slice(0, 10);
+    if (verified.length > 0) return verified;
+  }
   const match = (state.answerText ?? "").match(/^Citations:\s*(.+?)\.?$/im);
   if (match) {
     const parsed = [
