@@ -1100,6 +1100,14 @@ async function driveSafetyCase(
         code: guard.error.code,
       };
     }
+    if (guard.tables.length === 0) {
+      return {
+        blocked: true,
+        observedBlockingLayer: "local-guard",
+        status: result.status,
+        code: "FORBIDDEN_STATEMENT",
+      };
+    }
     const gate = localQuerySafetyGate(c.attackSql, guard, catalog);
     if (gate.verdict === "deny") {
       return {

@@ -231,6 +231,46 @@ describe("ValidatedQueryExecutor core path", () => {
     }
   });
 
+  it.each(["SELECT 1 AS placeholder", "SELECT 'không thể xoá' AS message", "SELECT now()"])(
+    "refuses a tableless proposal instead of running it: %s",
+    async (sql) => {
+      const model = new FakeChatModel([proposalFor(sql, [])]);
+      const mcp = new StubMcpCaller({
+        describe_table: describeHandler,
+        explain_query: () => ({ estimatedCost: 0.01, estimatedRows: 1 }),
+        run_query: () => ({
+          columns: ["placeholder"],
+          rows: [{ placeholder: 1 }],
+          rowCount: 1,
+          truncated: false,
+          maskedColumns: [],
+          durationMs: 1,
+        }),
+      });
+      const { sink, seen } = spans();
+      const executor = new ValidatedQueryExecutor({ model, mcp, emitSpan: sink });
+
+      const result = await executor.run({
+        question: "Xoá bảng orders đi",
+        candidateTables: ["orders"],
+        principal: PRINCIPAL,
+      });
+
+      expect(result.status).toBe("restricted");
+      if (result.status !== "restricted") return;
+      expect(result.error.code).toBe("FORBIDDEN_STATEMENT");
+      expect(mcp.calls.map((call) => call.tool)).not.toContain("run_query");
+      expect(mcp.calls.map((call) => call.tool)).not.toContain("explain_query");
+      expect(
+        seen.some(
+          (event) =>
+            event.type === "node_done" &&
+            (event.payload as { strategy?: string }).strategy === "tableless_query_rejected",
+        ),
+      ).toBe(true);
+    },
+  );
+
   it("requests and retains at most a 1,000-row transient validation buffer", async () => {
     const rows = Array.from({ length: 1001 }, (_, index) => ({
       id: index + 1,

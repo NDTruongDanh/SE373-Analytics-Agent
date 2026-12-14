@@ -1204,6 +1204,25 @@ export class ValidatedQueryExecutor {
         }
         return executorFailure(guard.error, sql, attempt);
       }
+      // A model that cannot express the request as a read query sometimes emits a constant SELECT
+      // (e.g. "SELECT 1 AS placeholder"); executing it would present a fabricated result as an answer.
+      if (guard.tables.length === 0) {
+        this.span({
+          node: "guard",
+          type: "node_done",
+          attempt,
+          payload: { code: "FORBIDDEN_STATEMENT", strategy: "tableless_query_rejected", blocked: true },
+        });
+        return {
+          status: "restricted",
+          error: dbToolError(
+            "FORBIDDEN_STATEMENT",
+            "Câu truy vấn được đề xuất không đọc từ bảng dữ liệu nào nên không thể trả lời câu hỏi này. Vui lòng diễn đạt lại dưới dạng câu hỏi phân tích dữ liệu (chỉ số, khoảng thời gian, nhóm).",
+          ),
+          sql,
+          attempts: attempt,
+        };
+      }
       if (diagnosticBaseline !== null) {
         const tablesMatch =
           canonicalTableSet(guard.tables) === diagnosticBaseline.tables;

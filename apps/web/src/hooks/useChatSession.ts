@@ -1,5 +1,6 @@
 import {
   SQLAnswerSchema,
+  SQLAnswerStatusSchema,
   SseThoughtSummaryDataSchema,
   type EvidencePointer,
   type SQLAnswer,
@@ -296,6 +297,8 @@ export function useChatSession(): ChatSession {
         currentState.viz?.title ||
         "Kết quả phân tích";
 
+      let traceOutcome: SessionTraceEntry["outcome"];
+
       const pushTrace = (status: SessionTraceEntry["status"], errorCode?: string) => {
         const currentWorkspace = workspaceRef.current;
         if (!currentWorkspace || !runId || generation !== runtime.generation) return;
@@ -304,6 +307,7 @@ export function useChatSession(): ChatSession {
           ...(threadId ? { threadId } : {}),
           question: questionTitle,
           status,
+          ...(traceOutcome ? { outcome: traceOutcome } : {}),
           startedAt,
           ...(status === "completed" || status === "failed"
             ? { finishedAt: new Date().toISOString() }
@@ -420,6 +424,10 @@ export function useChatSession(): ChatSession {
                     completedRootCause?.message ??
                     "Không có nội dung trả lời.";
 
+            const rawOutcome = SQLAnswerStatusSchema.safeParse(
+              detail.success ? detail.data.status : data?.["status"],
+            );
+            if (rawOutcome.success) traceOutcome = rawOutcome.data;
             pushTrace("completed");
             appendMessage({
               id: makeMessageId("assistant"),
