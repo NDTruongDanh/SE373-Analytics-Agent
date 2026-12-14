@@ -38,13 +38,26 @@ function todayDateString(): string {
 }
 
 const MAX_RECENT_ALERT_DAYS = 10;
-const MAX_ACTIVE_DATES_TO_SCAN = 90;
+const MAX_ACTIVE_DATES_TO_SCAN = 30;
+const MAX_DAILY_CACHE_ENTRIES = 90;
+const CACHE_TTL_MS = 30 * 60_000;
 
 export interface RecentAlertDay {
   date: string;
   count: number;
   alerts: NonNullable<AlertRunResult["alerts"]>;
   updatedAt: string;
+}
+
+interface DailyCacheEntry {
+  value: AlertRunResult;
+  expiresAt: number;
+}
+
+interface RecentCacheEntry {
+  days: RecentAlertDay[];
+  checkedAt: string;
+  expiresAt: number;
 }
 
 function shiftIsoDate(isoDate: string, deltaDays: number): string {
@@ -56,10 +69,61 @@ function shiftIsoDate(isoDate: string, deltaDays: number): string {
 export function createAlertsRouter(ctx: AppContext): Router {
   const router = Router();
   const fallbackHistoryStore = new InMemoryAlertHistoryStore();
-  const dailyCache = new Map<string, AlertRunResult>();
+  const dailyCache = new Map<string, DailyCacheEntry>();
   const inFlightDaily = new Map<string, Promise<AlertRunResult>>();
-  let recentCache: RecentAlertDay[] | null = null;
-  let inFlightRecent: Promise<RecentAlertDay[]> | null = null;
+  let recentCache: RecentCacheEntry | null = null;
+  let inFlightRecent: Promise<{ days: RecentAlertDay[]; checkedAt: string }> | null = null;
+
+  function getCachedDaily(date: string): AlertRunResult | undefined {
+    const entry = dailyCache.get(date);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= Date.now()) {
+      dailyCache.delete(date);
+      return undefined;
+    }
+    dailyCache.delete(date);
+    dailyCache.set(date, entry);
+    return entry.value;
+  }
+
+  function setCachedDaily(date: string, value: AlertRunResult): void {
+    if (dailyCache.has(date)) {
+      dailyCache.delete(date);
+    } else if (dailyCache.size >= MAX_DAILY_CACHE_ENTRIES) {
+      const oldestKey = dailyCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        dailyCache.delete(oldestKey);
+      }
+    }
+    dailyCache.set(date, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+  }
+
+  function createScannableExecutor(token: string, runId: string, userId: string): {
+    mcpCaller: McpToolCaller;
+    queryExecutor: ValidatedQueryExecutor;
+  } {
+    const mcpCaller: McpToolCaller = {
+      call: async (tool, args) => {
+        const toolArgs = { ...args };
+        delete toolArgs["runId"];
+        delete toolArgs["userId"];
+        const result = await callMcpTool(
+          { mcpUrl: ctx.options.mcpUrl, token, runId, userId },
+          tool,
+          toolArgs,
+        );
+        if (result.isError) {
+          throw new Error(`MCP tool ${tool} error: ${result.text}`);
+        }
+        return JSON.parse(result.text) as unknown;
+      },
+    };
+    const queryExecutor = new ValidatedQueryExecutor({
+      model: createDeterministicAlertModel(),
+      mcp: mcpCaller,
+    });
+    return { mcpCaller, queryExecutor };
+  }
 
   async function executeAlertRun(options: {
     targetDate?: string;
@@ -83,27 +147,7 @@ export function createAlertsRouter(ctx: AppContext): Router {
     }
 
     const runId = randomUUID();
-    const mcpCaller: McpToolCaller = {
-      call: async (tool, args) => {
-        const toolArgs = { ...args };
-        delete toolArgs["runId"];
-        delete toolArgs["userId"];
-        const result = await callMcpTool(
-          { mcpUrl: ctx.options.mcpUrl, token, runId, userId: principal.userId },
-          tool,
-          toolArgs,
-        );
-        if (result.isError) {
-          throw new Error(`MCP tool ${tool} error: ${result.text}`);
-        }
-        return JSON.parse(result.text) as unknown;
-      },
-    };
-
-    const queryExecutor = new ValidatedQueryExecutor({
-      model: createDeterministicAlertModel(),
-      mcp: mcpCaller,
-    });
+    const { queryExecutor } = createScannableExecutor(token, runId, principal.userId);
 
     mkdirSync(ctx.tracesDir, { recursive: true });
     const digestQueue = new JsonlDigestQueue(
@@ -149,25 +193,18 @@ export function createAlertsRouter(ctx: AppContext): Router {
 
     try {
       const { principal, token } = resolveDefaultClient(ctx.registry, ctx.env);
-      const result = await callMcpTool(
-        {
-          mcpUrl: ctx.options.mcpUrl,
-          token,
-          runId: randomUUID(),
-          userId: principal.userId,
-        },
-        "run_query",
-        {
-          sql:
-            `SELECT DISTINCT (purchase_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS d ` +
-            `FROM orders ORDER BY d DESC LIMIT ${MAX_ACTIVE_DATES_TO_SCAN}`,
-          maxRows: MAX_ACTIVE_DATES_TO_SCAN,
-        },
-      );
-      if (!result.isError) {
-        const parsed = JSON.parse(result.text) as { rows?: Array<Record<string, unknown>> };
-        const rows = Array.isArray(parsed.rows) ? parsed.rows : [];
-        const dates = rows
+      const runId = randomUUID();
+      const { queryExecutor } = createScannableExecutor(token, runId, principal.userId);
+      const execResult = await queryExecutor.run({
+        question: "List recent active order dates",
+        initialSql:
+          `SELECT DISTINCT (purchase_date AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS d ` +
+          `FROM orders WHERE purchase_date IS NOT NULL ORDER BY d DESC LIMIT ${MAX_ACTIVE_DATES_TO_SCAN}`,
+        candidateTables: ["orders"],
+        principal: { runId, userId: principal.userId },
+      });
+      if (execResult.status === "ok" && Array.isArray(execResult.rows)) {
+        const dates = execResult.rows
           .map((row) => (typeof row["d"] === "string" ? row["d"].trim() : ""))
           .filter((d) => AlertDateSchema.safeParse(d).success);
         if (dates.length > 0) return dates;
@@ -179,7 +216,7 @@ export function createAlertsRouter(ctx: AppContext): Router {
   }
 
   async function getCachedOrRunDate(targetDate: string): Promise<AlertRunResult> {
-    const cached = dailyCache.get(targetDate);
+    const cached = getCachedDaily(targetDate);
     if (cached) return cached;
 
     let pending = inFlightDaily.get(targetDate);
@@ -194,7 +231,7 @@ export function createAlertsRouter(ctx: AppContext): Router {
       inFlightDaily.set(targetDate, pending);
     }
     const summary = await pending;
-    dailyCache.set(targetDate, summary);
+    setCachedDaily(targetDate, summary);
     return summary;
   }
 
@@ -210,8 +247,8 @@ export function createAlertsRouter(ctx: AppContext): Router {
     }
 
     const forceRefresh = req.query["refresh"] === "1" || req.query["refresh"] === "true";
-    if (!forceRefresh && recentCache) {
-      res.status(200).json({ days: recentCache });
+    if (!forceRefresh && recentCache && recentCache.expiresAt > Date.now()) {
+      res.status(200).json({ days: recentCache.days, checkedAt: recentCache.checkedAt });
       return;
     }
 
@@ -236,15 +273,20 @@ export function createAlertsRouter(ctx: AppContext): Router {
               }
             }
           }
-          recentCache = found;
-          return found;
+          const checkedAt = new Date().toISOString();
+          recentCache = {
+            days: found,
+            checkedAt,
+            expiresAt: Date.now() + CACHE_TTL_MS,
+          };
+          return { days: found, checkedAt };
         })().finally(() => {
           inFlightRecent = null;
         });
       }
 
-      const days = await inFlightRecent;
-      res.status(200).json({ days });
+      const payload = await inFlightRecent;
+      res.status(200).json(payload);
     } catch (error) {
       res
         .status(500)
@@ -270,7 +312,7 @@ export function createAlertsRouter(ctx: AppContext): Router {
 
     const forceRefresh = req.query["refresh"] === "1" || req.query["refresh"] === "true";
     if (!forceRefresh) {
-      const cached = dailyCache.get(targetDate);
+      const cached = getCachedDaily(targetDate);
       if (cached) {
         res.status(200).json(cached);
         return;
@@ -291,7 +333,7 @@ export function createAlertsRouter(ctx: AppContext): Router {
       }
 
       const summary = await pending;
-      dailyCache.set(targetDate, summary);
+      setCachedDaily(targetDate, summary);
       res.status(200).json(summary);
     } catch (error) {
       res
@@ -356,7 +398,7 @@ export function createAlertsRouter(ctx: AppContext): Router {
         manual: true,
       });
       if (summary.date && !subscriptionId) {
-        dailyCache.set(summary.date, summary);
+        setCachedDaily(summary.date, summary);
         recentCache = null;
       }
       res.status(200).json(summary);

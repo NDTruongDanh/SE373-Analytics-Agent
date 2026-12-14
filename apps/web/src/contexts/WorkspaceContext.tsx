@@ -312,8 +312,9 @@ export function WorkspaceProvider({
   const dailyAlertsQuery = useQuery({
     queryKey: ["workspace", "dailyAlerts"],
     enabled: !isTestEnv && apiHealthy === true && initialDailyAlerts === null,
-    refetchInterval: 5 * 60_000,
-    refetchOnWindowFocus: "always",
+    refetchInterval: 30 * 60_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
     retry: 1,
     queryFn: async (): Promise<DailyAlertSummary> => {
       const response = await fetch("/api/alerts/daily", { cache: "no-store" });
@@ -325,7 +326,9 @@ export function WorkspaceProvider({
   const recentAlertsQuery = useQuery({
     queryKey: ["workspace", "recentAlertDays"],
     enabled: !isTestEnv && apiHealthy === true && initialNotificationDays === undefined,
-    refetchInterval: 5 * 60_000,
+    refetchInterval: 30 * 60_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
     retry: 1,
     queryFn: async (): Promise<AlertNotificationDay[]> => {
       const response = await fetch("/api/alerts/recent", { cache: "no-store" });
