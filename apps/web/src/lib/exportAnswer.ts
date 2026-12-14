@@ -7,13 +7,17 @@ import {
   formatDisplayTitle,
 } from "@/lib/vietnameseLabels";
 import {
-  formatContributionPct,
   formatMetricValue,
   formatRcaPathLabel,
   formatSignedDelta,
   formatSignedPct,
   resolveRcaSteps,
 } from "@/rcaPresentation";
+
+function formatContributionPct(value: number): string {
+  if (!Number.isFinite(value)) return "0.0%";
+  return `${value.toFixed(1)}%`;
+}
 
 export type AnswerExportFormat = "pdf" | "doc" | "xlsx" | "csv" | "md";
 
@@ -172,7 +176,7 @@ function extractRootCauseData(rca: ChatRootCauseState | null | undefined): Expor
     pctDelta: rca.pctDelta ?? answer?.pctDelta,
     relativeChangePct: rca.relativeChangePct ?? answer?.relativeChangePct,
     falsePremise: rca.falsePremise,
-    summary: rca.message || answer?.narrativeVi,
+    summary: rca.message || (answer as { narrativeVi?: string } | null)?.narrativeVi,
     factors,
   };
 }

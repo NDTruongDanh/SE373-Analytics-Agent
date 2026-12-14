@@ -85,7 +85,6 @@ const SAMPLE_ANSWER: ExportableAnswer = {
       residualOtherAbs: 25000,
       unexploredBranches: [],
       totalQueriesCount: 2,
-      narrativeVi: "Tăng trưởng chủ yếu đến từ kênh trực tuyến.",
       finalReportMarkdown: "Tăng trưởng chủ yếu đến từ kênh trực tuyến.",
     },
     plan: null,
