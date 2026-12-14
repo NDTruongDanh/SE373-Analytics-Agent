@@ -38,6 +38,7 @@ import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import { DatePicker } from "@/components/DatePicker";
 import { FilterPicker } from "@/components/FilterPicker";
 import { SeverityPicker } from "@/components/SeverityPicker";
+import { useOptionalWorkspace } from "@/contexts/WorkspaceContext";
 
 const ALERT_MIN_DATE = new Date(2020, 0, 1);
 const ALERT_MAX_DATE = new Date(2028, 11, 31);
@@ -280,8 +281,10 @@ export function AlertsView({
   triggerEndpoint = "/api/alerts/run",
   defaultTargetDate = "2026-09-14",
 }: AlertsViewProps) {
+  const workspace = useOptionalWorkspace();
+  const initialDailyAlerts = !alerts ? workspace?.dailyAlertSummary?.alerts : undefined;
   const [items, setItems] = useState<AnomalyAlert[]>(() =>
-    alerts ? [...alerts] : [],
+    alerts ? [...alerts] : initialDailyAlerts ? [...initialDailyAlerts] : [],
   );
   const [severityFilter, setSeverityFilter] = useState<"all" | AlertSeverity>("all");
   const [recipientFilter, setRecipientFilter] = useState<string>("all");
@@ -315,8 +318,17 @@ export function AlertsView({
   useEffect(() => {
     if (alerts) {
       setItems([...alerts]);
+    } else if (!lastRunSummary && workspace?.dailyAlertSummary?.alerts) {
+      setItems([...workspace.dailyAlertSummary.alerts]);
     }
-  }, [alerts]);
+  }, [alerts, lastRunSummary, workspace?.dailyAlertSummary]);
+
+  useEffect(() => {
+    if (workspace?.selectedAlertDate) {
+      setTargetDate(workspace.selectedAlertDate);
+      setLastRunSummary(null);
+    }
+  }, [workspace?.selectedAlertDate]);
 
   const recipientOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -417,6 +429,7 @@ export function AlertsView({
 
       if (summary) {
         setLastRunSummary(summary);
+        workspace?.updateDailyAlertSummary(summary);
         if (Array.isArray(summary.alerts) && summary.alerts.length > 0) {
           const validIncoming = summary.alerts
             .map((raw) => AnomalyAlertSchema.safeParse(raw))

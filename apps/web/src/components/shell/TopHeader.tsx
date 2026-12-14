@@ -1,4 +1,5 @@
 import { Menu, PanelRight } from "lucide-react";
+import { NotificationBell } from "@/components/shell/NotificationBell";
 import { DialogTrigger } from "@/components/ui/dialog";
 import { useWorkspace } from "@/contexts/WorkspaceContext";
 import { cn } from "@/lib/utils";
@@ -25,7 +26,6 @@ export function TopHeader({ overChat }: { overChat: boolean }) {
       className={cn(
         "sticky top-0 z-20 flex min-h-14 shrink-0 items-center justify-between gap-3 px-4 py-1",
         !overChat && "border-b border-border bg-background",
-        !inspectorPayload && "md:hidden",
       )}
     >
       <div className="flex min-w-0 items-center gap-3">
@@ -38,6 +38,7 @@ export function TopHeader({ overChat }: { overChat: boolean }) {
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
+        <NotificationBell />
 
         {inspectorPayload && (
           <button
