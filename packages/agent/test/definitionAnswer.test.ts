@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildDefinitionPromptMessages,
   formatDeterministicDefinitionAnswer,
+  isTechnicalDefinitionQuestion,
   selectDefinitionChunks,
+  verifyDefinitionAnswerDraft,
 } from "../src/answer/definitionAnswer.js";
 import { createAnswerSynthesizer } from "../src/answer/synthesize.js";
 import type { AgentState, AgentStreamEvent, RootRuntime, SpanEvent } from "../src/state.js";
@@ -225,7 +228,7 @@ describe("definitionAnswer", () => {
         yield {
           content: JSON.stringify({
             answer:
-              "Khách hàng hoạt động là số lượng khách hàng duy nhất có ít nhất 1 đơn hàng đã giao thành công (delivered) trong vòng 90 ngày gần nhất. Chỉ số này không cộng dồn qua các kỳ hoặc phân khúc.",
+              "Khách hàng hoạt động là số lượng khách hàng duy nhất có ít nhất 1 đơn hàng đã giao thành công trong vòng 90 ngày gần nhất. Chỉ số này không cộng dồn qua các kỳ hoặc phân khúc.",
             usedChunkIds: ["metric:active_customers", "metric:hallucinated_id"],
           }),
         };
@@ -354,5 +357,102 @@ describe("definitionAnswer", () => {
     expect(llmCalls).toBe(0);
     expect(tripped.status).toBe("error");
     expect(tripped.budgetExceeded).toBe(true);
+  });
+
+  it("classifies business vs technical/schema definition questions accurately", () => {
+    expect(
+      isTechnicalDefinitionQuestion(
+        "Khách hàng hoạt động được tính thế nào?",
+        [TRACE_CHUNKS[0]!],
+      ),
+    ).toBe(false);
+    expect(
+      isTechnicalDefinitionQuestion(
+        "Viết SQL tính khách hàng hoạt động?",
+        [TRACE_CHUNKS[0]!],
+      ),
+    ).toBe(true);
+    expect(
+      isTechnicalDefinitionQuestion(
+        "Khách hàng là gì?",
+        [TRACE_CHUNKS[1]!],
+      ),
+    ).toBe(true);
+  });
+
+  it("builds plain-business Vietnamese prompt without SQL for business questions, and allows SQL for technical ones", () => {
+    const bizPrompt = buildDefinitionPromptMessages(
+      baseState(),
+      [TRACE_CHUNKS[0]!],
+    );
+    expect(bizPrompt.system).toContain("KHÔNG viết khối mã SQL");
+    expect(bizPrompt.system).toContain("Ví dụ giọng văn tự nhiên");
+
+    const techPrompt = buildDefinitionPromptMessages(
+      baseState({ question: "Viết SQL tính khách hàng hoạt động?" }),
+      [TRACE_CHUNKS[0]!],
+    );
+    expect(techPrompt.system).toContain("đoạn SQL ngắn");
+    expect(techPrompt.system).not.toContain("KHÔNG viết khối mã SQL");
+  });
+
+  it("rejects SQL/jargon in business Vietnamese answers and repairs via LLM, while allowing them on technical questions", async () => {
+    const badDraft = {
+      answer:
+        "**Khách hàng hoạt động (active_customers)** là khách hàng khác biệt có status = 'delivered' (non-additive).\n```sql\nSELECT COUNT(DISTINCT o.customer_id) FROM public.orders o;\n```",
+      usedChunkIds: ["metric:active_customers"],
+    };
+    const rejected = verifyDefinitionAnswerDraft(
+      badDraft,
+      ["metric:active_customers"],
+      ["active_customers"],
+      { technical: false, vietnamese: true },
+    );
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) {
+      expect(rejected.reasons.length).toBeGreaterThanOrEqual(4);
+    }
+
+    const techAccepted = verifyDefinitionAnswerDraft(
+      {
+        answer:
+          "Bạn có thể tính `active_customers` từ bảng `orders` bằng câu lệnh:\n```sql\nSELECT COUNT(DISTINCT o.customer_id) FROM public.orders o WHERE o.status = 'delivered';\n```",
+        usedChunkIds: ["metric:active_customers"],
+      },
+      ["metric:active_customers"],
+      ["active_customers"],
+      { technical: true, vietnamese: true },
+    );
+    expect(techAccepted.ok).toBe(true);
+
+    let calls = 0;
+    const repairModel = {
+      invoke: async () => ({ content: "{}" }),
+      async *stream() {
+        calls += 1;
+        if (calls === 1) {
+          yield { content: JSON.stringify(badDraft) };
+          return;
+        }
+        yield {
+          content: JSON.stringify({
+            answer:
+              "Khách hàng hoạt động là số khách hàng duy nhất (không tính trùng) có ít nhất 1 đơn hàng đã giao thành công trong 90 ngày gần nhất.",
+            usedChunkIds: ["metric:active_customers"],
+          }),
+        };
+      },
+    };
+    const repaired = await createAnswerSynthesizer({ model: repairModel })(
+      baseState({
+        semanticChunks: TRACE_CHUNKS,
+        definitionCitations: ["metric:active_customers"],
+      }),
+      { emit: () => "", config: {} },
+    );
+    expect(calls).toBe(2);
+    expect(repaired.answerText).toBe(
+      "Khách hàng hoạt động là số khách hàng duy nhất (không tính trùng) có ít nhất 1 đơn hàng đã giao thành công trong 90 ngày gần nhất.",
+    );
   });
 });
