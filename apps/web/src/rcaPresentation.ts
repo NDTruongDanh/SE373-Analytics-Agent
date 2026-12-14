@@ -6,7 +6,6 @@ import type {
   RootCauseItem,
 } from "@shared/contracts";
 import type { ChatRootCauseState } from "@/chat";
-import { displayColumnLabel } from "@/lib/vietnameseLabels";
 
 export interface InspectorExecution {
   steps: PlanStep[];
@@ -55,6 +54,11 @@ export function formatSignedPct(value: number): string {
   if (!Number.isFinite(value)) return "0.0%";
   const sign = value > 0 ? "+" : "";
   return `${sign}${value.toFixed(1)}%`;
+}
+
+export function formatContributionPct(value: number): string {
+  if (!Number.isFinite(value)) return "0.0%";
+  return `${value.toFixed(1)}%`;
 }
 
 export function unexploredReasonLabel(reason: string): string {
@@ -134,6 +138,40 @@ export function formatRcaSummaryNatural(summaryVi: string): string {
     text = text.charAt(0).toUpperCase() + text.slice(1);
   }
   return text;
+}
+
+const FACTOR_UNITS: Record<string, { label: string; kind: "count" | "vnd" }> = {
+  delivered_orders: { label: "Số lượng đơn giao thành công", kind: "count" },
+  delivered_aov: { label: "Giá trị đơn hàng trung bình", kind: "vnd" },
+  return_deductions: { label: "Khoản khấu trừ do hoàn trả", kind: "vnd" },
+  delivered_revenue: { label: "Doanh thu từ đơn giao thành công", kind: "vnd" },
+  returned_orders: { label: "Số lượng đơn bị hoàn trả", kind: "count" },
+  total_orders: { label: "Tổng số lượng đơn hàng", kind: "count" },
+};
+
+function formatFactorUnitValue(kind: "count" | "vnd", val: number): string {
+  if (!Number.isFinite(val)) return "—";
+  if (kind === "count") return `${Math.round(val).toLocaleString("vi-VN")} đơn`;
+  return formatMetricValue(val, "net_revenue", "additive");
+}
+
+export function formatFactorPeriodSummary(
+  factor: string,
+  periodValues: { baseline: number; current: number },
+): string | null {
+  const meta = FACTOR_UNITS[factor.toLowerCase()];
+  if (!meta) return null;
+  const delta = periodValues.current - periodValues.baseline;
+  const verb = delta > 0 ? "tăng" : delta < 0 ? "giảm" : "giữ nguyên";
+  const baseStr = formatFactorUnitValue(meta.kind, periodValues.baseline);
+  const currStr = formatFactorUnitValue(meta.kind, periodValues.current);
+  if (delta === 0) return `${meta.label} giữ nguyên ở mức ${currStr}`;
+  const moveVerb = delta > 0 ? "lên" : "xuống";
+  const sign = delta > 0 ? "+" : "-";
+  const deltaStr = `${sign}${formatFactorUnitValue(meta.kind, Math.abs(delta))}`;
+  const pct = periodValues.baseline !== 0 ? (delta / Math.abs(periodValues.baseline)) * 100 : null;
+  const pctStr = pct !== null && Number.isFinite(pct) ? `, ${pct > 0 ? "+" : ""}${pct.toFixed(1)}%` : "";
+  return `${meta.label} ${verb} từ ${baseStr} ${moveVerb} ${currStr} (${deltaStr}${pctStr})`;
 }
 
 export function resolveRcaSteps(
@@ -223,6 +261,8 @@ export function buildRcaCausalNarrative(input: {
   baselineVal?: number;
   currentVal?: number;
   absDelta?: number;
+  pctDelta?: number | null;
+  steps?: ReadonlyArray<PlanStep>;
 }): string | null {
   if (input.primaryCauses.length === 0 || input.absDelta === undefined) return null;
 
@@ -231,45 +271,96 @@ export function buildRcaCausalNarrative(input: {
 
   const formulaCauses = input.primaryCauses
     .filter((c) => c.axis === "formula")
-    .sort(sortByImpact)
-    .slice(0, 2);
+    .sort(sortByImpact);
   const dimensionCauses = input.primaryCauses
     .filter((c) => c.axis !== "formula")
     .sort(sortByImpact)
     .slice(0, 3);
 
-  const formatCause = (cause: RootCauseItem) => {
-    const label = formatRcaPathLabel(
-      cause.dimensionPath,
-      cause.dimensionValue ?? cause.dimensionOrFactor,
-    );
-    const delta = formatSignedDelta(cause.delta, input.metricName, input.metricType);
-    const pct = formatSignedPct(cause.contributionPct);
-    return `${label} (${delta}, đóng góp ${pct})`;
-  };
+  if (formulaCauses.length === 0 && dimensionCauses.length === 0) return null;
 
-  const parts: string[] = [];
-  if (formulaCauses.length > 0) {
-    parts.push(joinVietnameseList(formulaCauses.map(formatCause)));
-  }
-  if (dimensionCauses.length > 0) {
-    parts.push(`biến động tập trung tại ${joinVietnameseList(dimensionCauses.map(formatCause))}`);
-  }
-  if (parts.length === 0) return null;
-
-  const metricLabel = displayColumnLabel(input.metricName);
+  const metricLabel = formatRcaSegmentLabel(input.metricName);
   const directionWord = input.absDelta < 0 ? "giảm" : "tăng";
-  const absDeltaText = formatSignedDelta(input.absDelta, input.metricName, input.metricType);
+  const absAmount = formatMetricValue(Math.abs(input.absDelta), input.metricName, input.metricType);
+  const relPct =
+    input.pctDelta !== undefined
+      ? input.pctDelta
+      : input.baselineVal !== undefined && input.baselineVal !== 0
+        ? (input.absDelta / Math.abs(input.baselineVal)) * 100
+        : null;
+  const pctPart =
+    relPct !== null && Number.isFinite(relPct) ? `${formatSignedPct(relPct)}, ` : "";
 
   let rangeDetail = "";
   if (input.baselineVal !== undefined && input.currentVal !== undefined) {
     const baseStr = formatMetricValue(input.baselineVal, input.metricName, input.metricType);
     const currStr = formatMetricValue(input.currentVal, input.metricName, input.metricType);
     const moveVerb = input.absDelta < 0 ? "xuống" : "lên";
-    rangeDetail = ` (từ ${baseStr} ${moveVerb} ${currStr})`;
+    rangeDetail = ` (${pctPart}từ ${baseStr} ${moveVerb} ${currStr})`;
+  } else if (pctPart) {
+    rangeDetail = ` (${pctPart.replace(/, $/, "")})`;
   }
 
-  return `Vì ${parts.join(" và ")}, cho nên ${metricLabel} đã ${directionWord} ${absDeltaText}${rangeDetail}.`;
+  const sentences: string[] = [
+    `${metricLabel} ${directionWord} ${absAmount}${rangeDetail}.`,
+  ];
+
+  if (formulaCauses.length > 0) {
+    const formulaTexts = formulaCauses.map((cause) => {
+      const impactVerb = cause.delta < 0 ? "làm giảm" : "làm tăng";
+      const impactAmt = formatMetricValue(Math.abs(cause.delta), input.metricName, input.metricType);
+      const share = formatContributionPct(Math.abs(cause.contributionPct));
+      if (cause.periodValues) {
+        const mv = formatFactorPeriodSummary(cause.dimensionOrFactor, cause.periodValues);
+        if (mv) return `${mv} (${impactVerb} ${impactAmt}, chiếm ${share})`;
+      }
+      const label = formatRcaPathLabel(
+        cause.dimensionPath,
+        cause.dimensionValue ?? cause.dimensionOrFactor,
+      );
+      return `${label} ${impactVerb} ${impactAmt} (chiếm ${share})`;
+    });
+    sentences.push(`Theo cấu thành chỉ số, ${joinVietnameseList(formulaTexts)}.`);
+  }
+
+  if (dimensionCauses.length > 0) {
+    const causeIds = new Set(input.primaryCauses.map((c) => c.stepId));
+    const leadParent = (input.steps ?? [])
+      .filter(
+        (s) =>
+          s.axis === "dimension" &&
+          s.parentId === null &&
+          s.status === "done" &&
+          !causeIds.has(s.stepId) &&
+          Math.abs(s.contributionPct) >= 30,
+      )
+      .sort((a, b) => Math.abs(b.contributionPct) - Math.abs(a.contributionPct))[0];
+
+    const dimTexts = dimensionCauses.map((cause) => {
+      const label = formatRcaPathLabel(
+        cause.dimensionPath,
+        cause.dimensionValue ?? cause.dimensionOrFactor,
+      );
+      const verb = cause.delta < 0 ? "giảm" : "tăng";
+      const amt = formatMetricValue(Math.abs(cause.delta), input.metricName, input.metricType);
+      const share = formatContributionPct(Math.abs(cause.contributionPct));
+      return `${label} (${verb} ${amt}, chiếm ${share})`;
+    });
+
+    if (leadParent) {
+      const pLabel = formatRcaSegmentLabel(leadParent.dimensionValue ?? leadParent.dimensionOrFactor);
+      const pVerb = leadParent.delta < 0 ? "giảm" : "tăng";
+      const pAmt = formatMetricValue(Math.abs(leadParent.delta), input.metricName, input.metricType);
+      const pShare = formatContributionPct(Math.abs(leadParent.contributionPct));
+      sentences.push(
+        `Xét theo phân khúc, biến động tập trung tại ${pLabel} (${pVerb} ${pAmt}, chiếm ${pShare}), nổi bật ở ${joinVietnameseList(dimTexts)}.`,
+      );
+    } else {
+      sentences.push(`Xét theo phân khúc, biến động chủ yếu đến từ ${joinVietnameseList(dimTexts)}.`);
+    }
+  }
+
+  return sentences.join(" ");
 }
 
 export function buildInspectorExecution(rootCause: ChatRootCauseState): InspectorExecution | undefined {

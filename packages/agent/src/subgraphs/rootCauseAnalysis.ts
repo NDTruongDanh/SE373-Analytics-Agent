@@ -64,6 +64,11 @@ import {
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { loadSkill } from "../skills/loader.js";
 import {
+  buildDeterministicRcaNarrative,
+  formatRcaVnd,
+  formatRootCauseSummaryVi,
+} from "../answer/rcaNarrative.js";
+import {
   estimateCostUsd,
   invokeJsonWithUsage,
   invokeWithUsage,
@@ -1683,13 +1688,7 @@ export function rcaIntentPrompt(
 }
 
 export function formatVnd(val: number): string {
-  if (Math.abs(val) >= 1_000_000_000) {
-    return `${(val / 1_000_000_000).toFixed(2)} tỷ VNĐ`;
-  }
-  if (Math.abs(val) >= 1_000_000) {
-    return `${(val / 1_000_000).toFixed(0)} triệu VNĐ`;
-  }
-  return `${val.toLocaleString("vi-VN")} VNĐ`;
+  return formatRcaVnd(val);
 }
 
 export function buildAsOfCutoffClause(
@@ -2934,17 +2933,40 @@ export async function executeAnalysis(
     if (ranked.length === 0) throw new Error("Các nhóm sản phẩm so sánh được không có biến động.");
 
     const evidence = pairedSqlEvidence(sqls[0], sqls[1], "Chỉ số từng sản phẩm; lấy kỳ phân tích trừ kỳ mốc");
-    const children: PlanStep[] = ranked.slice(0, MAX_REPORTED_PRODUCTS).map(({ name, delta }, index) => ({
-      ...step,
-      stepId: `${step.stepId}_${index + 1}`,
-      dimensionValue: name,
-      dimensionPath: [...step.dimensionPath, name],
-      status: "done",
-      delta,
-      contributionPct: plan.absDelta === 0 ? 0 : Number(((delta / plan.absDelta) * 100).toFixed(2)),
-      sql: evidence,
-      hypothesis: "Chênh lệch được tính từ nhóm sản phẩm tương ứng trong hai truy vấn.",
-    }));
+    const parentStep = step.parentId ? plan.steps.find((s) => s.stepId === step.parentId) : undefined;
+    const parentDelta = parentStep?.delta ?? plan.absDelta;
+    const topProducts = ranked.slice(0, MAX_REPORTED_PRODUCTS);
+    const children: PlanStep[] = topProducts.map(({ name, delta }, index) => {
+      const contributionPct = plan.absDelta === 0 ? 0 : Number(((delta / plan.absDelta) * 100).toFixed(2));
+      const parentShare = parentDelta !== 0 && delta * parentDelta > 0 ? Math.abs(delta) / Math.abs(parentDelta) : 0;
+      const keepDone =
+        plan.metricType !== "additive" ||
+        topProducts.length === 1 ||
+        index === 0 ||
+        parentShare >= 0.25 ||
+        Math.abs(contributionPct) >= 5.0;
+      if (!keepDone) {
+        plan.residualOtherAbs += Math.abs(delta);
+        plan.unexploredBranches.push({
+          axis: "dimension",
+          dimensionOrFactor: "product",
+          dimensionValue: name,
+          parentId: step.parentId,
+          reason: "PRUNED_BELOW_THRESHOLD",
+        });
+      }
+      return {
+        ...step,
+        stepId: `${step.stepId}_${index + 1}`,
+        dimensionValue: name,
+        dimensionPath: [...step.dimensionPath, name],
+        status: keepDone ? "done" : "skipped",
+        delta,
+        contributionPct,
+        sql: evidence,
+        hypothesis: "Chênh lệch được tính từ nhóm sản phẩm tương ứng trong hai truy vấn.",
+      };
+    });
     const omitted = ranked.slice(MAX_REPORTED_PRODUCTS);
     if (plan.metricType === "additive" && omitted.length > 0) {
       const delta = omitted.reduce((sum, product) => sum + product.delta, 0);
@@ -4942,17 +4964,13 @@ function formatMetricValue(metricName: string, value: number, delta = false): st
 
 export function identifyPrimaryRootCauses(leafNodes: PlanStep[], metricName = "net_revenue"): RootCauseItem[] {
   const sorted = [...leafNodes].sort((a, b) => Math.abs(b.contributionPct) - Math.abs(a.contributionPct));
-  const highImpact = sorted.filter((n) => Math.abs(n.contributionPct) >= 50);
-  const selected = highImpact.length > 0 ? highImpact : sorted.slice(0, 3);
+  const significant = sorted.filter((n) => Math.abs(n.contributionPct) >= 2.0);
+  const pool = significant.length > 0 ? significant : sorted.slice(0, 1);
+  const highImpact = pool.filter((n) => Math.abs(n.contributionPct) >= 50);
+  const selected = highImpact.length > 0 ? highImpact : pool.slice(0, 3);
 
   return selected.map((leaf) => {
-    const pathStr =
-      leaf.dimensionPath.length > 0
-        ? leaf.dimensionPath.join(" > ")
-        : (leaf.dimensionValue ?? leaf.dimensionOrFactor);
-    const formattedDelta = formatMetricValue(metricName, leaf.delta, true);
-    const changeVerb = leaf.delta < 0 ? "giảm" : "tăng";
-    const summaryVi = `Tổ hợp [${pathStr}]: ${changeVerb} ${formattedDelta} (${Math.abs(leaf.contributionPct).toFixed(1)}% tổng biến động).`;
+    const summaryVi = formatRootCauseSummaryVi(leaf, metricName);
 
     return {
       stepId: leaf.stepId,
@@ -4963,6 +4981,7 @@ export function identifyPrimaryRootCauses(leafNodes: PlanStep[], metricName = "n
       delta: leaf.delta,
       contributionPct: leaf.contributionPct,
       sql: leaf.sql,
+      ...(leaf.periodValues ? { periodValues: leaf.periodValues } : {}),
       hypothesis: leaf.hypothesis,
       summaryVi,
     };
@@ -5052,6 +5071,7 @@ export function generateMarkdownReport(
       ? "_Không xác định được nguyên nhân chính vượt ngưỡng ý nghĩa._"
       : "_Chưa đủ bằng chứng đã kiểm chứng để xác định nguyên nhân chính._");
   } else {
+    const seenCauseSqls = new Map<string, number>();
     for (let i = 0; i < rca.primaryCauses.length; i++) {
       const cause = rca.primaryCauses[i];
       const pathStr =
@@ -5070,7 +5090,13 @@ export function generateMarkdownReport(
         }
       }
       if (cause.sql) {
-        causeLines.push(`- **SQL bằng chứng:**\n\`\`\`sql\n${cause.sql}\n\`\`\``);
+        const firstIdx = seenCauseSqls.get(cause.sql);
+        if (firstIdx !== undefined) {
+          causeLines.push(`- **SQL bằng chứng:** _(Dùng chung truy vấn ở mục ${firstIdx} phía trên)_`);
+        } else {
+          seenCauseSqls.set(cause.sql, i + 1);
+          causeLines.push(`- **SQL bằng chứng:**\n\`\`\`sql\n${cause.sql}\n\`\`\``);
+        }
       }
     }
   }
@@ -5078,12 +5104,18 @@ export function generateMarkdownReport(
 
   const mathStatusBadge = rca.mathVerified ? "✅ ĐẠT (PASS)" : "⚠️ CẢNH BÁO (WARNING)";
   const diffPct = (rca.mathDiffRatio * 100).toFixed(2);
+  const signedResidual =
+    rca.residualOtherAbs === 0
+      ? 0
+      : plan.absDelta < 0
+        ? -Math.abs(rca.residualOtherAbs)
+        : Math.abs(rca.residualOtherAbs);
   const mathLines = [
     `## 4. Kiểm chứng số học Waterfall (K7 Tolerance ≤ 5%)`,
     `- **Trạng thái kiểm chứng:** ${mathStatusBadge}`,
     `- **Tổng biến động cần giải trình:** ${absStr}`,
     `- **Sai số toán học:** ${diffPct}% (ngưỡng cho phép: ≤ 5.00%)`,
-    `- **Phần dư từ các nhánh cắt tỉa (Residual Other):** ${formatMetricValue(plan.metricName, rca.residualOtherAbs, true)}`,
+    `- **Phần dư từ các nhánh cắt tỉa (Residual Other):** ${formatMetricValue(plan.metricName, signedResidual, true)}`,
   ];
   const hasDoneFormula = plan.steps.some((s) => s.axis === "formula" && s.status === "done");
   const hasDoneDim = plan.steps.some((s) => s.axis === "dimension" && s.status === "done");
@@ -5124,7 +5156,9 @@ export function generateMarkdownReport(
   } else {
     for (const ub of rca.unexploredBranches) {
       const valStr = ub.dimensionValue ? `=${ub.dimensionValue}` : "";
-      unexploredLines.push(`- \`${ub.dimensionOrFactor}${valStr}\`: lý do **${ub.reason}**`);
+      const parentPath = ub.parentId ? stepsById.get(ub.parentId)?.dimensionPath : undefined;
+      const prefix = parentPath && parentPath.length > 0 ? `${parentPath.join(" ➔ ")} ➔ ` : "";
+      unexploredLines.push(`- \`${prefix}${ub.dimensionOrFactor}${valStr}\`: lý do **${ub.reason}**`);
     }
   }
   for (const step of incompleteSteps) {
@@ -5290,10 +5324,12 @@ export function synthesizeReport(plan: AnalysisPlan): RootCauseAnswer {
     totalQueriesCount: plan.totalQueriesCount,
   };
 
+  const narrativeVi = buildDeterministicRcaNarrative(plan, partialAnswer);
   const finalReportMarkdown = generateMarkdownReport(plan, partialAnswer);
 
   return RootCauseAnswerSchema.parse({
     ...partialAnswer,
+    narrativeVi,
     finalReportMarkdown,
   });
 }

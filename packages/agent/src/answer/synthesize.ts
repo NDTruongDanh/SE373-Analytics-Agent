@@ -49,6 +49,10 @@ import type {
   SynthesizeFn,
 } from "../state.js";
 import { cappedLimit } from "../subgraphs/uc03/limitCap.js";
+import {
+  buildDeterministicRcaNarrative,
+  rewriteRcaNarrativeWithLlm,
+} from "./rcaNarrative.js";
 
 export const ANSWER_PREVIEW_ROWS = 5;
 
@@ -489,6 +493,70 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
             }
           }
         }
+      }
+    }
+    if (
+      state.route === "root-cause-analysis" &&
+      state.status === "ok" &&
+      !state.budgetExceeded &&
+      state.rootCauseAnswer !== null
+    ) {
+      const rca = state.rootCauseAnswer;
+      const deterministicNarrative =
+        rca.narrativeVi?.trim() ||
+        buildDeterministicRcaNarrative(state.analysisPlan, rca);
+      const model =
+        deps.model === null
+          ? null
+          : deps.model ??
+            (process.env.AGENT_MODEL_API_KEY ? createChatModel("synthesis") : null);
+      if (model !== null && deterministicNarrative) {
+        const startCalls = state.budget.llmCalls;
+        const startTokens = state.budget.tokensUsed;
+        const budget: BudgetState = {
+          ...state.budget,
+          deadlineMs:
+            state.budget.deadlineMs > 0
+              ? state.budget.deadlineMs
+              : Date.now() + BUDGET_LIMITS.runDeadlineMs,
+        };
+        const rewritten = await rewriteRcaNarrativeWithLlm({
+          state,
+          deterministicNarrative,
+          model,
+          budget,
+          emit: rt.emit,
+          stream: rt.stream,
+        });
+        update = {
+          ...update,
+          rootCauseAnswer: {
+            ...rca,
+            narrativeVi: rewritten.narrative,
+          },
+          ...(rewritten.llmCalls > 0 || budget.tokensUsed > startTokens
+            ? {
+                budget: {
+                  llmCalls: budget.llmCalls - startCalls,
+                  tokensUsed: budget.tokensUsed - startTokens,
+                },
+                telemetry: {
+                  promptTokens: rewritten.inputTokens,
+                  completionTokens: rewritten.outputTokens,
+                  latencyMs: Date.now() - started,
+                },
+              }
+            : {}),
+        };
+        mode = rewritten.mode;
+      } else if (!rca.narrativeVi && deterministicNarrative) {
+        update = {
+          ...update,
+          rootCauseAnswer: {
+            ...rca,
+            narrativeVi: deterministicNarrative,
+          },
+        };
       }
     }
     if (reconciliation && !state.budgetExceeded && !update.status) {
