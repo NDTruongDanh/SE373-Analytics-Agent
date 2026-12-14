@@ -1,4 +1,4 @@
-import type { AnomalyAlert, ApprovalMode, InsightReport } from "@shared/contracts";
+import type { AnomalyAlert, ApprovalMode, InsightReport, SQLAnswer } from "@shared/contracts";
 import { useQuery } from "@tanstack/react-query";
 import {
   createContext,
@@ -71,6 +71,7 @@ export interface SessionTraceEntry {
   threadId?: string;
   question: string;
   status: "streaming" | "waiting" | "completed" | "failed";
+  outcome?: SQLAnswer["status"];
   startedAt: string;
   finishedAt?: string;
   tablesUsed: string[];

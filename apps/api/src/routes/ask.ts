@@ -155,6 +155,7 @@ export function createAskRouter(ctx: AppContext): Router {
           resultPreview: [], columns: [], toolsCalled: [],
           resultTruncated: false, rowCount: null, budgetExceeded: false,
           clarificationAttempts: 0, analysisTopicChanged: false, caveats: [], governed: undefined,
+          definitionCitations: undefined,
           vizSpec: null, pendingClarification: null, analysisPlan: null, rootCauseAnswer: null,
           budget: new Overwrite({ llmCalls: 0, tokensUsed: 0, maxLlmCalls: BUDGET_DEFAULTS.maxLlmCalls, maxTokens: BUDGET_DEFAULTS.maxTokens, deadlineMs: 0 }),
           telemetry: new Overwrite({ promptTokens: 0, completionTokens: 0, latencyMs: 0 }),

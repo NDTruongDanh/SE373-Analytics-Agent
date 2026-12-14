@@ -195,6 +195,7 @@ export function buildRootGraph(deps: RootGraphDeps = {}) {
           budgetExceeded: false,
           caveats: [],
           governed: undefined,
+          definitionCitations: undefined,
         };
       }),
     )

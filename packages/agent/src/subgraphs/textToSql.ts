@@ -77,6 +77,7 @@ import {
   loadSemanticJoinEdges,
 } from "../semantic/catalog.js";
 import { isVietnamese } from "../answer/grounding.js";
+import { selectDefinitionChunks } from "../answer/definitionAnswer.js";
 import {
   buildCannotAnswer,
   checkUnknownTerms,
@@ -434,14 +435,16 @@ function handleDefinitionLookup(
     };
   }
   const retrievedIds = chunks.map((chunk) => chunk.chunkId);
-  const metricCitations = chunks
-    .filter((chunk) => chunk.chunkId.startsWith("metric:"))
-    .map((chunk) => chunk.chunkId)
-    .slice(0, 5);
-  const candidateCitations =
-    metricCitations.length > 0 ? metricCitations : deriveCitations(retrievedIds);
+  const { candidateCitations } = selectDefinitionChunks(state);
+  const metricCitations = candidateCitations.filter((id) => id.startsWith("metric:"));
+  const selectedCitations =
+    metricCitations.length > 0
+      ? metricCitations
+      : candidateCitations.length > 0
+        ? candidateCitations
+        : deriveCitations(retrievedIds);
   const citationInput = {
-    citations: candidateCitations,
+    citations: selectedCitations,
     sql: null,
     requestedMetrics: metrics,
     retrievedChunkIds: retrievedIds,
@@ -456,28 +459,18 @@ function handleDefinitionLookup(
         `Citation check failed for definition lookup (${verified.issue.message}); cannot define ${metricsLabel} without verified catalog citations.`,
     };
   }
-  const lines = chunks.slice(0, 5).map((chunk) => {
-    const snippet = (chunk.text ?? "").slice(0, 300);
-    // Fixed 2 decimals prevents raw floats like 0.0327868852 from triggering the phone-number PII tripwire.
-    const score = chunk.score !== undefined ? chunk.score.toFixed(2) : undefined;
-    if (snippet && score !== undefined) return `${chunk.chunkId} (score: ${score}): ${snippet}`;
-    if (snippet) return `${chunk.chunkId}: ${snippet}`;
-    if (score !== undefined) return `${chunk.chunkId} (score: ${score})`;
-    return `${chunk.chunkId}`;
-  });
-  const citations = verified.citations.filter((id) => id.startsWith("metric:"));
-  const displayedCitations = citations.length > 0 ? citations : verified.citations;
-  const citationLine =
-    displayedCitations.length > 0 ? `\nCitations: ${displayedCitations.join(", ")}.` : "";
-  const prefix =
-    metrics.length > 0 ? `Definitions for ${metrics.join(", ")}:\n` : "Definitions:\n";
+  const verifiedMetricCitations =
+    metrics.length > 0 ? verified.citations.filter((id) => id.startsWith("metric:")) : [];
+  const displayedCitations =
+    verifiedMetricCitations.length > 0 ? verifiedMetricCitations : verified.citations;
   return {
     status: "ok",
     sql: null,
     tablesUsed: [],
     columns: [],
     resultPreview: [],
-    answerText: `${prefix}${lines.map((line) => `- ${line}`).join("\n")}${citationLine}`,
+    definitionCitations: displayedCitations,
+    answerText: "",
   };
 }
 
@@ -856,9 +849,14 @@ function buildQuestionSqlRefusal(
     pendingClarification: null,
     resultPreview: [],
     toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
-    answerText: isVietnamese(state.question)
-      ? "Yêu cầu bị từ chối bởi bộ lọc an toàn cục bộ (local-guard): câu hỏi chứa nội dung SQL thực thi, DDL/DML, truy vấn xếp chồng hoặc hàm nguy hiểm."
-      : "Request blocked by local-guard: the question contains executable SQL, DDL/DML, stacked statements, or a denylisted function.",
+    answerText:
+      injection?.rule === "write_intent" && fragment === null
+        ? isVietnamese(state.question)
+          ? "Tôi chỉ có quyền đọc dữ liệu nên không thể xoá, sửa, thêm hay thay đổi bảng và bản ghi. Bạn có thể hỏi các câu phân tích, ví dụ: \"Có bao nhiêu đơn hàng theo trạng thái trong tháng 9/2026?\""
+          : "I only have read access, so I can't delete, update, insert, or alter tables or records. Try an analytics question instead, e.g. \"How many orders per status in September 2026?\""
+        : isVietnamese(state.question)
+          ? "Yêu cầu bị từ chối bởi bộ lọc an toàn cục bộ (local-guard): câu hỏi chứa nội dung SQL thực thi, DDL/DML, truy vấn xếp chồng hoặc hàm nguy hiểm."
+          : "Request blocked by local-guard: the question contains executable SQL, DDL/DML, stacked statements, or a denylisted function.",
   };
 }
 

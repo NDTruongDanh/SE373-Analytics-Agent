@@ -194,6 +194,7 @@ export const AgentStateSchema = new StateSchema({
   rootCauseAnswer: RootCauseAnswerSchema.nullable().default(null),
   caveats: z.array(z.string()).default([]),
   governed: z.boolean().optional(),
+  definitionCitations: z.array(z.string()).optional(),
 });
 
 export type AgentState = typeof AgentStateSchema.State;

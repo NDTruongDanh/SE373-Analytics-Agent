@@ -5636,4 +5636,58 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
     expect(answer.mathVerified).toBe(true);
     expect(answer.primaryCauses.some((c) => c.axis === "formula")).toBe(true);
   });
+
+  it("prunes tail products under 25% of parent / 5% total while keeping Waterfall math exact", async () => {
+    const question = "Vì sao doanh thu thuần tháng 9/2026 giảm so với tháng 8/2026?";
+    const scopedFilters = { region: "Miền Trung", channel: "Lazada", category: "Chăn ga gối nệm" };
+    const intent = { ...parseRcaIntent(question), scopedFilters };
+    const inputPlan = createPlan(question, intent, {
+      isValidBaseline: true,
+      baselineVal: 1_000_000_000,
+      currentVal: 887_000_000,
+      absDelta: -113_000_000,
+      pctDelta: -11.3,
+      queriesExecuted: 2,
+    })!;
+
+    const executed = await executeAnalysis(
+      inputPlan,
+      intent,
+      {
+        maxQueriesLimit: 4,
+        executor: {
+          run: async ({ initialSql }) => {
+            const sql = initialSql!;
+            const isCurr = sql.includes(">= '2026-09-01");
+            return {
+              status: "ok",
+              sql,
+              tablesUsed: ["orders", "order_items", "products"],
+              columns: ["product_name", "val"],
+              rows: [
+                { product_name: "Mẫu chủ lực", val: isCurr ? 400_000_000 : 509_000_000 },
+                { product_name: "Mẫu nhỏ A", val: isCurr ? 200_000_000 : 203_000_000 },
+                { product_name: "Mẫu nhỏ B", val: isCurr ? 287_000_000 : 288_000_000 },
+              ],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          },
+        },
+      },
+      { runId: "product-prune", userId: "test" },
+    );
+
+    const pMain = executed.steps.find((s) => s.dimensionValue === "Mẫu chủ lực");
+    const pSmallA = executed.steps.find((s) => s.dimensionValue === "Mẫu nhỏ A");
+    const pSmallB = executed.steps.find((s) => s.dimensionValue === "Mẫu nhỏ B");
+    expect(pMain?.status).toBe("done");
+    expect(pSmallA?.status).toBe("skipped");
+    expect(pSmallB?.status).toBe("skipped");
+
+    const answer = synthesizeReport(executed);
+    expect(answer.mathVerified).toBe(true);
+    expect(answer.mathDiffRatio).toBe(0);
+    expect(answer.primaryCauses.map((c) => c.dimensionValue)).toEqual(["Mẫu chủ lực"]);
+  });
 });

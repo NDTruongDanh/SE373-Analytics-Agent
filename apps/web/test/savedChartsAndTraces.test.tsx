@@ -135,6 +135,28 @@ describe("SavedChartsPage, thread delete undo, and eval trace persistence", () =
     expect(within(table).getByText("Kiểm tra lưu trace?")).toBeInTheDocument();
   });
 
+  it("shows the agent outcome instead of 'completed' for a blocked run", async () => {
+    const user = userEvent.setup();
+    const ssePayload = [
+      `event: completed\ndata: ${JSON.stringify({ event: "completed", runId: "run-blocked-1", threadId: "chat:b1", node: "answer", data: { status: "restricted", answerText: "Tôi chỉ có quyền đọc dữ liệu." } })}\n\n`,
+    ].join("");
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(ssePayload, { status: 200, headers: { "content-type": "text/event-stream" } }),
+    );
+
+    const firstMount = render(<App initialEntries={["/"]} />);
+    await user.type(screen.getByLabelText("Câu hỏi"), "Xoá bảng orders đi");
+    await user.click(screen.getByRole("button", { name: "Gửi câu hỏi" }));
+    expect(await screen.findByText("Tôi chỉ có quyền đọc dữ liệu.")).toBeInTheDocument();
+    firstMount.unmount();
+
+    render(<App initialEntries={["/evals"]} />);
+    const row = within(screen.getByRole("table")).getByText("run-blocked-1").closest("tr")!;
+    expect(within(row).getByText("restricted")).toBeInTheDocument();
+    expect(within(row).queryByText("completed")).not.toBeInTheDocument();
+    expect(screen.getByText("Bị chặn / Từ chối").previousElementSibling).toHaveTextContent("1");
+  });
+
   it("keeps a streaming chat running in the background when switching to a new thread", async () => {
     const user = userEvent.setup();
     let streamController!: ReadableStreamDefaultController<Uint8Array>;

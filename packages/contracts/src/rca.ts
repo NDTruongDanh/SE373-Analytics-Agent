@@ -144,6 +144,7 @@ export const RootCauseItemSchema = z.object({
   delta: z.number(),
   contributionPct: z.number(),
   sql: z.string().nullable(),
+  periodValues: z.object({ baseline: z.number(), current: z.number() }).optional(),
   hypothesis: z.string().optional(),
   summaryVi: z.string().optional(),
 });
@@ -167,6 +168,7 @@ export const RootCauseAnswerSchema = z.object({
   residualOtherAbs: z.number(),
   unexploredBranches: z.array(UnexploredBranchSchema),
   totalQueriesCount: z.number().int().nonnegative(),
+  narrativeVi: z.string().min(1).optional(),
   finalReportMarkdown: z.string().min(1),
 });
 

@@ -49,6 +49,15 @@ import type {
   SynthesizeFn,
 } from "../state.js";
 import { cappedLimit } from "../subgraphs/uc03/limitCap.js";
+import {
+  buildDeterministicRcaNarrative,
+  rewriteRcaNarrativeWithLlm,
+} from "./rcaNarrative.js";
+import {
+  formatDeterministicDefinitionAnswer,
+  selectDefinitionChunks,
+  synthesizeDefinitionAnswerWithLlm,
+} from "./definitionAnswer.js";
 
 export const ANSWER_PREVIEW_ROWS = 5;
 
@@ -221,6 +230,10 @@ export function synthesizeAnswer(state: AgentState): AgentUpdate {
     const { redacted, hit } = redactPII(state.answerText);
     return hit ? { answerText: redacted } : {};
   }
+  if (state.intent.queryMode === "definition_lookup") {
+    const formatted = formatDeterministicDefinitionAnswer(state);
+    return { answerText: redactPII(formatted).redacted };
+  }
 
   const report = readVerifiedInsights(state.vizSpec);
   if (report) {
@@ -321,6 +334,65 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
     let streamedText = "";
     let repairedClaims = false;
     let failedClaims: AnswerClaimFailure[] = [];
+    const shouldDraftDefinition =
+      state.route === "text-to-sql" &&
+      state.status === "ok" &&
+      !state.budgetExceeded &&
+      state.intent.queryMode === "definition_lookup" &&
+      state.answerText.trim() === "" &&
+      state.semanticChunks.length > 0;
+    if (shouldDraftDefinition) {
+      const model = deps.model === null ? null : deps.model ??
+        (process.env.AGENT_MODEL_API_KEY ? createChatModel("synthesis") : null);
+      if (model !== null) {
+        const startCalls = state.budget.llmCalls;
+        const startTokens = state.budget.tokensUsed;
+        const budget: BudgetState = {
+          ...state.budget,
+          deadlineMs: state.budget.deadlineMs > 0 ? state.budget.deadlineMs : Date.now() + BUDGET_LIMITS.runDeadlineMs,
+        };
+        const selected = selectDefinitionChunks(state);
+        const allowedCitations =
+          state.definitionCitations && state.definitionCitations.length > 0
+            ? state.definitionCitations
+            : selected.candidateCitations;
+        const allowedSet = new Set(allowedCitations);
+        const preferredChunks = state.semanticChunks.filter((chunk) => allowedSet.has(chunk.chunkId));
+        const selectedChunks = preferredChunks.length > 0 ? preferredChunks : selected.chunks;
+        const deterministicFallback = formatDeterministicDefinitionAnswer(state, selectedChunks);
+        const res = await synthesizeDefinitionAnswerWithLlm({
+          state,
+          selectedChunks,
+          allowedCitations,
+          deterministicFallback,
+          model,
+          budget,
+          emit: rt.emit,
+          stream: rt.stream,
+        });
+        if (res.budgetTripReason) {
+          update = budgetTripUpdate(state, budget, res.budgetTripReason, startCalls, startTokens);
+          mode = "budget_trip";
+        } else {
+          update = {
+            ...update,
+            answerText: res.answerText,
+            definitionCitations: res.definitionCitations,
+            ...(res.llmCalls > 0 || budget.tokensUsed > startTokens
+              ? {
+                  budget: { llmCalls: budget.llmCalls - startCalls, tokensUsed: budget.tokensUsed - startTokens },
+                  telemetry: {
+                    promptTokens: res.inputTokens,
+                    completionTokens: res.outputTokens,
+                    latencyMs: Date.now() - started,
+                  },
+                }
+              : {}),
+          };
+          mode = res.mode;
+        }
+      }
+    }
     const reconciliation = state.status === "ok" &&
       state.columns.includes("net_revenue_vnd") && state.columns.includes("payments_total_vnd") &&
       (state.sql?.split("\n")[0]?.includes("join_rule:orders_items_payments") ?? false);
@@ -489,6 +561,70 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
             }
           }
         }
+      }
+    }
+    if (
+      state.route === "root-cause-analysis" &&
+      state.status === "ok" &&
+      !state.budgetExceeded &&
+      state.rootCauseAnswer !== null
+    ) {
+      const rca = state.rootCauseAnswer;
+      const deterministicNarrative =
+        rca.narrativeVi?.trim() ||
+        buildDeterministicRcaNarrative(state.analysisPlan, rca);
+      const model =
+        deps.model === null
+          ? null
+          : deps.model ??
+            (process.env.AGENT_MODEL_API_KEY ? createChatModel("synthesis") : null);
+      if (model !== null && deterministicNarrative) {
+        const startCalls = state.budget.llmCalls;
+        const startTokens = state.budget.tokensUsed;
+        const budget: BudgetState = {
+          ...state.budget,
+          deadlineMs:
+            state.budget.deadlineMs > 0
+              ? state.budget.deadlineMs
+              : Date.now() + BUDGET_LIMITS.runDeadlineMs,
+        };
+        const rewritten = await rewriteRcaNarrativeWithLlm({
+          state,
+          deterministicNarrative,
+          model,
+          budget,
+          emit: rt.emit,
+          stream: rt.stream,
+        });
+        update = {
+          ...update,
+          rootCauseAnswer: {
+            ...rca,
+            narrativeVi: rewritten.narrative,
+          },
+          ...(rewritten.llmCalls > 0 || budget.tokensUsed > startTokens
+            ? {
+                budget: {
+                  llmCalls: budget.llmCalls - startCalls,
+                  tokensUsed: budget.tokensUsed - startTokens,
+                },
+                telemetry: {
+                  promptTokens: rewritten.inputTokens,
+                  completionTokens: rewritten.outputTokens,
+                  latencyMs: Date.now() - started,
+                },
+              }
+            : {}),
+        };
+        mode = rewritten.mode;
+      } else if (!rca.narrativeVi && deterministicNarrative) {
+        update = {
+          ...update,
+          rootCauseAnswer: {
+            ...rca,
+            narrativeVi: deterministicNarrative,
+          },
+        };
       }
     }
     if (reconciliation && !state.budgetExceeded && !update.status) {

@@ -1,3 +1,4 @@
+import { SQLAnswerStatusSchema } from "@shared/contracts";
 import { z } from "zod";
 import type { SessionTraceEntry } from "@/contexts/WorkspaceContext";
 
@@ -15,6 +16,7 @@ const sessionTraceSchema = z.object({
   threadId: z.string().optional(),
   question: z.string(),
   status: z.enum(["streaming", "waiting", "completed", "failed"]),
+  outcome: SQLAnswerStatusSchema.optional(),
   startedAt: z.string(),
   finishedAt: z.string().optional(),
   tablesUsed: z.array(z.string()),

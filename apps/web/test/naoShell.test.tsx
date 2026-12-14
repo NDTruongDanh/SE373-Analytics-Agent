@@ -644,7 +644,7 @@ describe("nao-style OpenUI workspace shell", () => {
     const table = screen.getByRole("table");
     expect(within(table).getByText("run-trace-99")).toBeInTheDocument();
     expect(within(table).getByText(prompt)).toBeInTheDocument();
-    expect(within(table).getByText("completed")).toBeInTheDocument();
+    expect(within(table).getByText("ok")).toBeInTheDocument();
     expect(within(table).getByText("orders")).toBeInTheDocument();
 
     await user.click(within(table).getByRole("button", { name: /Xem/ }));
