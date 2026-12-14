@@ -35,7 +35,12 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { DatePicker } from "@/components/DatePicker";
+import { FilterPicker } from "@/components/FilterPicker";
 import { SeverityPicker } from "@/components/SeverityPicker";
+
+const ALERT_MIN_DATE = new Date(2020, 0, 1);
+const ALERT_MAX_DATE = new Date(2028, 11, 31);
 
 export interface ManualAlertRunSummary {
   date?: string;
@@ -313,12 +318,18 @@ export function AlertsView({
     }
   }, [alerts]);
 
-  const recipients = useMemo(() => {
+  const recipientOptions = useMemo(() => {
     const seen = new Set<string>();
     for (const item of items) {
       seen.add(item.recipientId);
     }
-    return [...seen].sort();
+    return [
+      { value: "all", label: "Tất cả người nhận" },
+      ...[...seen].sort().map((rec) => ({
+        value: rec,
+        label: formatRecipientLabel(rec),
+      })),
+    ];
   }, [items]);
 
   const filteredAlerts = useMemo(() => {
@@ -465,13 +476,13 @@ export function AlertsView({
               <label htmlFor={dateId} className="block text-xs font-semibold text-foreground">
                 Ngày kiểm tra
               </label>
-              <input
+              <DatePicker
                 id={dateId}
-                type="date"
                 value={targetDate}
-                onChange={(e) => setTargetDate(e.target.value)}
+                onChange={setTargetDate}
                 disabled={running}
-                className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-2 py-3 text-base @md:px-4 font-normal text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                minDate={ALERT_MIN_DATE}
+                maxDate={ALERT_MAX_DATE}
               />
             </div>
 
@@ -542,19 +553,13 @@ export function AlertsView({
             <label htmlFor={recipientId} className="block font-semibold text-foreground">
               Người nhận
             </label>
-            <select
+            <FilterPicker
               id={recipientId}
+              ariaLabel="Người nhận"
               value={recipientFilter}
-              onChange={(e) => setRecipientFilter(e.target.value)}
-              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base font-normal text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="all">Tất cả người nhận</option>
-              {recipients.map((rec) => (
-                <option key={rec} value={rec}>
-                  {formatRecipientLabel(rec)}
-                </option>
-              ))}
-            </select>
+              options={recipientOptions}
+              onValueChange={setRecipientFilter}
+            />
           </div>
 
           <div className="flex min-w-0 flex-col gap-2">

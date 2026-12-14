@@ -1,0 +1,391 @@
+.u431-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-block-size: 2.75rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding: 0.75rem 0.75rem 0.75rem 1rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+  font-size: var(--text-base);
+  font-weight: 400;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-xs);
+  transition: border-color .2s, box-shadow .2s;
+}
+
+.u431-trigger:hover:not(:disabled) {
+  border-color: var(--muted-foreground);
+}
+
+.u431-trigger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.u431-trigger:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.u431 {
+  --ux-surface: var(--popover);
+  --ux-surface-2: var(--muted);
+  --ux-surface-3: var(--accent);
+  --ux-ink: var(--popover-foreground);
+  --ux-ink-2: var(--muted-foreground);
+  --ux-ink-3: color-mix(in srgb, var(--muted-foreground) 72%, transparent);
+  --ux-line: rgba(22, 21, 27, .09);
+  --ux-line-2: rgba(22, 21, 27, .17);
+  --ux-accent: var(--primary);
+  --ux-accent-ink: var(--primary-foreground);
+  --ux-shadow: rgba(40, 30, 80, .14);
+  --ux-shadow-strong: rgba(40, 30, 80, .3);
+  --ux-ease: cubic-bezier(.2, .8, .2, 1);
+  --ux-spring: cubic-bezier(.34, 1.45, .64, 1);
+  z-index: 50;
+  color: var(--ux-ink);
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: -.01em;
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+}
+
+:is(.dark, [data-openui-theme="dark"]) .u431 {
+  --ux-surface: var(--popover);
+  --ux-surface-2: var(--card);
+  --ux-surface-3: var(--accent);
+  --ux-line: rgba(255, 255, 255, .08);
+  --ux-line-2: rgba(255, 255, 255, .16);
+  --ux-shadow: rgba(0, 0, 0, .45);
+  --ux-shadow-strong: rgba(0, 0, 0, .72);
+}
+
+.u431,
+.u431 *,
+.u431 *::before,
+.u431 *::after {
+  box-sizing: border-box;
+}
+
+.u431-c {
+  width: 292px;
+  max-width: calc(100vw - 2rem);
+  padding: 12px 12px 10px;
+  border-radius: 20px;
+  background: var(--ux-surface);
+  box-shadow: 0 0 0 1px var(--ux-line-2), 0 20px 44px -22px var(--ux-shadow-strong);
+}
+
+:is(.dark, [data-openui-theme="dark"]) .u431-c {
+  background: var(--ux-surface-2);
+}
+
+.u431-hd {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 2px 0 8px;
+}
+
+.u431-title {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.u431-yr {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color .15s, color .15s;
+}
+
+.u431-yr:hover {
+  background: var(--ux-surface-2);
+}
+
+:is(.dark, [data-openui-theme="dark"]) .u431-yr:hover {
+  background: var(--ux-surface-3);
+}
+
+.u431-yr svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform .25s var(--ux-spring);
+}
+
+.u431-yr[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.u431-nav {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: none;
+  color: var(--ux-ink-2);
+  cursor: pointer;
+  transform: scale(var(--k, 1));
+  transition: background-color .15s, color .15s, opacity .15s, transform .4s cubic-bezier(.34, 1.7, .5, 1);
+}
+
+.u431-nav:hover:not(:disabled) {
+  background: var(--ux-surface-2);
+  color: var(--ux-ink);
+}
+
+:is(.dark, [data-openui-theme="dark"]) .u431-nav:hover:not(:disabled) {
+  background: var(--ux-surface-3);
+}
+
+.u431-nav:active:not(:disabled) {
+  --k: .86;
+  transition: transform .1s var(--ux-ease);
+}
+
+.u431-nav:disabled {
+  opacity: .25;
+  cursor: default;
+}
+
+.u431-nav svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.u431-wk,
+.u431-g {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+}
+
+.u431-wk {
+  margin-top: 4px;
+}
+
+.u431-wk span {
+  height: 24px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ux-ink-3);
+}
+
+.u431-gw {
+  position: relative;
+  overflow: hidden;
+}
+
+.u431-g {
+  position: relative;
+  grid-template-rows: repeat(6, 32px);
+}
+
+.u431-g.is-l {
+  animation: u431-l .42s cubic-bezier(.25, 1, .4, 1);
+}
+
+.u431-g.is-r {
+  animation: u431-r .42s cubic-bezier(.25, 1, .4, 1);
+}
+
+@keyframes u431-l {
+  from {
+    opacity: 0;
+    transform: translateX(44px);
+  }
+}
+
+@keyframes u431-r {
+  from {
+    opacity: 0;
+    transform: translateX(-44px);
+  }
+}
+
+.u431-yg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 12px 4px 8px;
+  min-height: 216px;
+  align-content: start;
+  animation: u431-y-in .28s var(--ux-spring);
+}
+
+@keyframes u431-y-in {
+  from {
+    opacity: 0;
+    transform: scale(.96);
+  }
+}
+
+.u431-yb {
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ux-ink);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color .15s, color .15s, transform .25s var(--ux-spring);
+}
+
+.u431-yb:hover:not(:disabled):not([aria-selected="true"]) {
+  background: color-mix(in srgb, var(--ux-ink) 7%, transparent);
+}
+
+.u431-yb:active:not(:disabled) {
+  transform: scale(.94);
+}
+
+.u431-yb[aria-selected="true"] {
+  background: var(--ux-accent);
+  color: var(--ux-accent-ink);
+  box-shadow: 0 6px 14px -6px var(--ux-accent);
+}
+
+.u431-yb:disabled {
+  color: var(--ux-ink-3);
+  opacity: .4;
+  cursor: default;
+}
+
+.u431-sel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--ux-accent);
+  box-shadow: 0 6px 14px -6px var(--ux-accent);
+  transform: translate(var(--sx, 0px), var(--sy, 0px)) scale(var(--ss, 0));
+  transition: transform .5s cubic-bezier(.3, 1.45, .5, 1);
+  pointer-events: none;
+}
+
+.u431-sel.is-jump {
+  transition: none;
+}
+
+.u431-d {
+  position: relative;
+  z-index: 1;
+  justify-self: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ux-ink);
+  cursor: pointer;
+  transition: color .2s var(--ux-ease), background-color .15s;
+}
+
+.u431-d:hover:not(:disabled):not([aria-selected="true"]) {
+  background: color-mix(in srgb, var(--ux-ink) 7%, transparent);
+}
+
+.u431-d:disabled {
+  color: var(--ux-ink-3);
+  opacity: .5;
+  cursor: default;
+}
+
+.u431-d[aria-selected="true"] {
+  color: var(--ux-accent-ink);
+  font-weight: 700;
+  transition: color .2s var(--ux-ease) .12s;
+}
+
+.u431-d[aria-current="date"] {
+  font-weight: 700;
+  color: var(--ux-accent);
+}
+
+.u431-d[aria-current="date"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.u431-d[aria-current="date"][aria-selected="true"] {
+  color: var(--ux-accent-ink);
+}
+
+.u431 .u431-d:focus-visible,
+.u431 .u431-nav:focus-visible,
+.u431 .u431-yr:focus-visible,
+.u431 .u431-yb:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 1px;
+}
+
+.u431-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .u431,
+  .u431 *,
+  .u431 *::before,
+  .u431 *::after,
+  .u431-trigger {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
