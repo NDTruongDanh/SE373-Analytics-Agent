@@ -34,6 +34,7 @@ import { InsightPanel } from "@/components/InsightPanel";
 import { PlanReviewPanel, type PlanResumeSubmission } from "@/components/PlanReviewPanel";
 import { RootCauseView } from "@/components/RootCauseView";
 import { ChatInsightResult } from "@/components/chat/ChatInsightResult";
+import { ExportAnswerMenu } from "@/components/chat/ExportAnswerMenu";
 import { OpenInspectorButton } from "@/components/chat/OpenInspectorButton";
 import { SafeMarkdown } from "@/components/chat/SafeMarkdown";
 import { ThoughtSummaryPanel } from "@/components/chat/ThoughtSummaryPanel";
@@ -543,6 +544,18 @@ export function MessageThread({
                       </>
                     )}
                   </button>
+                  <ExportAnswerMenu
+                    answer={{
+                      title: turnViz?.title ?? precedingUser?.text,
+                      question: precedingUser?.text,
+                      text: message.text,
+                      createdAt: message.createdAt,
+                      viz: turnViz,
+                      rootCause: turnRootCause,
+                      resultPreview: turnPreview,
+                      answerDetail: turnAnswerDetail,
+                    }}
+                  />
                 </div>
               </article>
             );
