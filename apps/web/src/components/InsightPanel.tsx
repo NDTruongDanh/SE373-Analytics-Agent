@@ -9,14 +9,12 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-  Tag,
 } from "@openuidev/react-ui";
 import { Link2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   displayCellValue,
   displayColumnLabel,
-  displayDerivationLabel,
 } from "@/lib/vietnameseLabels";
 
 export interface InsightPanelProps {
@@ -275,18 +273,9 @@ export function InsightPanel({
               key={claimIndex}
               className="space-y-2 rounded-xl border border-border/80 bg-background/75 p-3 shadow-xs transition-all duration-200 hover:border-border hover:bg-card hover:shadow-sm motion-reduce:transition-none"
             >
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <p className="m-0 flex-1 text-sm font-medium leading-relaxed text-foreground">
-                  {item.claim}
-                </p>
-                {item.derivation && (
-                  <Tag
-                    variant="neutral"
-                    size="sm"
-                    text={displayDerivationLabel(item.derivation)}
-                  />
-                )}
-              </div>
+              <p className="m-0 text-sm font-medium leading-relaxed text-foreground">
+                {item.claim}
+              </p>
               <div className="flex flex-wrap items-center gap-2">
                 {item.evidence.map((ev, evIndex) => {
                   const isSelected = sameEvidence(selectedEvidence, ev);

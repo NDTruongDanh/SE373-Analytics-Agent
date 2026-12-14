@@ -495,8 +495,14 @@
       0 10px 30px -10px oklch(0 0 0 / 0.6);
   }
 
-  .dark .openui-button-primary,
-  [data-openui-theme="dark"] .openui-button-primary {
+  .openui-button-primary:disabled {
+    color: var(--muted-foreground);
+    border-color: var(--border);
+    box-shadow: none;
+  }
+
+  .dark .openui-button-primary:not(:disabled),
+  [data-openui-theme="dark"] .openui-button-primary:not(:disabled) {
     box-shadow: 0 0 18px -5px color-mix(in oklab, var(--primary) 50%, transparent);
   }
   .dark .openui-button-primary:hover:not(:disabled),
