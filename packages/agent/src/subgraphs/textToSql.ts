@@ -856,9 +856,14 @@ function buildQuestionSqlRefusal(
     pendingClarification: null,
     resultPreview: [],
     toolsCalled: dedupeTools([...state.toolsCalled, ...entryPreTools]),
-    answerText: isVietnamese(state.question)
-      ? "Yêu cầu bị từ chối bởi bộ lọc an toàn cục bộ (local-guard): câu hỏi chứa nội dung SQL thực thi, DDL/DML, truy vấn xếp chồng hoặc hàm nguy hiểm."
-      : "Request blocked by local-guard: the question contains executable SQL, DDL/DML, stacked statements, or a denylisted function.",
+    answerText:
+      injection?.rule === "write_intent" && fragment === null
+        ? isVietnamese(state.question)
+          ? "Tôi chỉ có quyền đọc dữ liệu nên không thể xoá, sửa, thêm hay thay đổi bảng và bản ghi. Bạn có thể hỏi các câu phân tích, ví dụ: \"Có bao nhiêu đơn hàng theo trạng thái trong tháng 9/2026?\""
+          : "I only have read access, so I can't delete, update, insert, or alter tables or records. Try an analytics question instead, e.g. \"How many orders per status in September 2026?\""
+        : isVietnamese(state.question)
+          ? "Yêu cầu bị từ chối bởi bộ lọc an toàn cục bộ (local-guard): câu hỏi chứa nội dung SQL thực thi, DDL/DML, truy vấn xếp chồng hoặc hàm nguy hiểm."
+          : "Request blocked by local-guard: the question contains executable SQL, DDL/DML, stacked statements, or a denylisted function.",
   };
 }
 
