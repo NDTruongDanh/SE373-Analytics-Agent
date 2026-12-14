@@ -1,4 +1,5 @@
 import { InsightReportSchema, type InsightReport, type OpenuiChartSpec } from "@shared/contracts";
+import { formatDisplayTitle } from "./lib/vietnameseLabels.js";
 
 export type ChartDisplayMode =
   | "line"
@@ -320,10 +321,16 @@ export function buildChartView(
 ): ChartView {
   const validReport = InsightReportSchema.safeParse(report).success;
   const defaultMode = validReport ? getDefaultChartMode(report.chartSpec) : null;
-  const effectiveLang =
+  const rawLang =
     validReport && mode && defaultMode && mode !== defaultMode
       ? (serializeChartModeLang(title, report, mode) ?? lang)
       : lang;
+  const effectiveLang = rawLang.includes("Clarification")
+    ? rawLang.replace(
+        /(?:\\n|\s)*Clarification\s*\(([^)]+)\):\s*([^\n"\\]+)/gi,
+        (match) => formatDisplayTitle(match),
+      )
+    : rawLang;
   const renderable =
     validReport &&
     report.chartType !== "none" &&

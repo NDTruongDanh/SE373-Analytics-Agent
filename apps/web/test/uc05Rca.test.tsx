@@ -169,10 +169,10 @@ describe("PlanReviewPanel (UC-05 HITL plan review & editor)", () => {
     expect(within(baseline).getByText("2.50 tỷ VNĐ")).toBeInTheDocument();
     expect(within(baseline).getByText("2.04 tỷ VNĐ")).toBeInTheDocument();
     expect(within(baseline).getByText(/-460 triệu VNĐ \(-18\.4%\)/)).toBeInTheDocument();
-    expect(screen.getByTestId("plan-review-asof").textContent).toContain("2026-10-01T07:00:00Z");
+    expect(screen.getByTestId("plan-review-asof").textContent).toContain("01/10/2026");
     expect(screen.queryByTestId("plan-review-checkpoint")).not.toBeInTheDocument();
-    expect(screen.getByText(/Region → Channel → Category → Product/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Orders × AOV/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Khu vực → Kênh bán hàng → Ngành hàng → Sản phẩm/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Số đơn hàng × Giá trị đơn trung bình/).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByTestId("plan-approve-btn"));
 
@@ -211,17 +211,18 @@ describe("PlanReviewPanel (UC-05 HITL plan review & editor)", () => {
     // Add a new custom dimension via the form
     expect(screen.queryByRole("option", { name: /payment/i })).not.toBeInTheDocument();
     expect(screen.getByTestId("plan-add-step-btn")).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Chiều / Nhân tử"), {
-      target: { value: "channel" },
-    });
-    fireEvent.change(screen.getByLabelText("Nhánh cha"), {
-      target: { value: "step_region_central" },
-    });
+    const dimSelect = screen.getByRole("combobox", { name: "Tiêu chí phân tích" });
+    fireEvent.keyDown(dimSelect, { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("option", { name: "Kênh bán hàng" }));
+
+    const parentSelect = screen.getByRole("combobox", { name: "Nhánh cha" });
+    fireEvent.keyDown(parentSelect, { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("option", { name: "Miền Trung" }));
     fireEvent.change(screen.getByLabelText("Giá trị phân khúc"), {
       target: { value: "Shopee" },
     });
     fireEvent.click(screen.getByTestId("plan-add-step-btn"));
-    expect(screen.getByText("channel: Shopee")).toBeInTheDocument();
+    expect(screen.getByText("Kênh bán hàng: Shopee")).toBeInTheDocument();
 
     // Submit modified plan
     fireEvent.click(screen.getByTestId("plan-approve-btn"));
@@ -362,6 +363,8 @@ describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL dr
     expect(chartEl).toBeVisible();
     expect(screen.queryByTestId("insight-preview-table")).not.toBeInTheDocument();
     expect(screen.getByTestId("rca-attribution-list")).toBeVisible();
+    const causalNarrative = screen.getByTestId("rca-causal-narrative");
+    expect(causalNarrative.textContent).toMatch(/Vì .* cho nên /);
     expect(screen.queryByText("Chi tiết kỹ thuật")).not.toBeInTheDocument();
     expect(screen.queryByTestId("rca-steps-tree")).not.toBeInTheDocument();
     expect(screen.queryByTestId("rca-unexplored-branches")).not.toBeInTheDocument();
@@ -550,7 +553,7 @@ describe("App end-to-end UC-05 HITL flow", () => {
 
     // Interrupt panel appears
     await screen.findByTestId("plan-review-panel");
-    expect(screen.getByTestId("plan-review-asof").textContent).toContain("2026-10-01T07:00:00Z");
+    expect(screen.getByTestId("plan-review-asof").textContent).toContain("01/10/2026");
 
     // Edit plan: skip north region
     fireEvent.click(screen.getByTestId("plan-step-toggle-step_region_north"));

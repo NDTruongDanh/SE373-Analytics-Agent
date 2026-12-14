@@ -42,13 +42,18 @@
   transition: border-color .2s, box-shadow .2s, transform .4s var(--u448-spring);
 }
 
-.u448 .u448-b:hover {
+.u448 .u448-b:hover:not(:disabled) {
   border-color: var(--muted-foreground);
   box-shadow: 0 8px 18px -10px var(--u448-shadow-strong);
 }
 
-.u448 .u448-b:active {
+.u448 .u448-b:active:not(:disabled) {
   transform: scale(.96);
+}
+
+.u448 .u448-b:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .u448 .u448-b:focus-visible {
@@ -179,6 +184,12 @@
 .u448 .u448-o[data-highlighted] {
   background: var(--u448-highlight);
   color: var(--accent-foreground);
+}
+
+.u448 .u448-o[data-disabled] {
+  opacity: 0.45;
+  cursor: default;
+  pointer-events: none;
 }
 
 .u448 .u448-check {

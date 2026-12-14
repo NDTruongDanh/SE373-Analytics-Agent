@@ -78,7 +78,7 @@ describe("out-of-domain entity gate", () => {
     );
     expect(result.status).toBe("cannot_answer");
     expect(result.sql).toBeNull();
-    expect(result.answerText).toMatch(/bảng hoặc chỉ số/);
+    expect(result.answerText).toMatch(/dữ liệu hoặc chỉ số/);
     expect(result.answerText).toContain("chi phí quảng cáo");
     expect(executorCalls).toBe(0);
   });

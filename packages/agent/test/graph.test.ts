@@ -712,7 +712,7 @@ describe("root graph seam", () => {
     );
 
     expect(out.status).toBe("needs_clarification");
-    expect(out.answerText).toContain("could not be disambiguated");
+    expect(out.answerText).toContain("Chưa xác định được chỉ số");
     expect(executorCalled).toBe(false);
   });
 
@@ -769,7 +769,7 @@ describe("root graph seam", () => {
     expect((stopped as { __interrupt__?: unknown[] }).__interrupt__).toBeUndefined();
     expect(stopped.status).toBe("needs_clarification");
     expect(stopped.pendingClarification).toBeNull();
-    expect(stopped.answerText).toContain("two responses");
+    expect(stopped.answerText).toContain("hai lần làm rõ");
   });
 
   it("does not ask for metric clarification when distinct metrics are explicitly co-requested", async () => {

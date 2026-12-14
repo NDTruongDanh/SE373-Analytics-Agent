@@ -5995,7 +5995,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
     if (isResume && !plan) {
       return withBudget({
         status: "error",
-        answerText: "Lỗi phục hồi state: Không thể khôi phục kế hoạch phân tích từ checkpoint của thread.",
+        answerText: "Không thể khôi phục kế hoạch phân tích trước đó. Vui lòng bắt đầu lại.",
       });
     }
 
@@ -6221,7 +6221,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
         outcome: "return",
         update: {
           status: "error",
-          answerText: `Quyết định duyệt kế hoạch không hợp lệ: '${decisionAction || JSON.stringify(feedback)}'. Chỉ chấp nhận 'approve', 'modify', hoặc 'reject'.`,
+          answerText: "Lựa chọn duyệt kế hoạch không hợp lệ. Vui lòng chọn duyệt, chỉnh sửa hoặc từ chối kế hoạch.",
         },
       };
     };
@@ -6348,7 +6348,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
       return withBudget({
         status: "ok",
         analysisPlan: plan,
-        answerText: `${baseline.message} Đã lập kế hoạch phân rã 2 trục MECE với ${plan.steps.length} nhánh công việc sơ khởi.`,
+        answerText: `${baseline.message} Đã lập kế hoạch phân tích với ${plan.steps.length} bước kiểm tra ban đầu.`,
         sql: baseline.lastSql,
         tablesUsed: baseline.tablesUsed,
         toolsCalled: [...state.toolsCalled, ...baseline.actualToolsCalled],

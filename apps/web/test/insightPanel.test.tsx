@@ -327,4 +327,23 @@ describe("InsightPanel (verified claims, evidence badges & caveats)", () => {
     expect(within(table).getByText("Doanh thu thuần (VNĐ)")).toBeInTheDocument();
     expect(within(table).getByText("2.340.681.000")).toBeInTheDocument();
   });
+
+  it("renders interactive ProportionMeterChart (#472) when switching to Thanh tỷ trọng", () => {
+    render(
+      <InsightChart
+        title="Tỷ trọng doanh thu theo khu vực"
+        report={BAR_REPORT}
+        lang={BAR_LANG}
+        saveable
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Thanh tỷ trọng" }));
+    expect(screen.getByRole("heading", { name: "Tỷ trọng doanh thu theo khu vực" })).toBeInTheDocument();
+
+    const namBtn = screen.getByRole("button", { name: /Nam/i });
+    fireEvent.click(namBtn);
+    expect(namBtn).toHaveAttribute("aria-pressed", "true");
+    expect(namBtn.className).toContain("is-on");
+  });
 });

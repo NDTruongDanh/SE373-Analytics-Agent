@@ -274,7 +274,7 @@ async function loadCatalogForRun(
         ok: false,
         catalogStatus: "error",
         status: "error",
-        answerText: "text-to-SQL MCP transport identity is incomplete.",
+        answerText: "Thiếu thông tin phiên làm việc để thực hiện truy vấn. Vui lòng thử lại.",
       };
     }
     return { ok: true, tables: [], calledTool: false };
@@ -320,7 +320,7 @@ async function loadCatalogForRun(
         err.code === "SCOPE_DENIED" || err.code === "UNAUTHORIZED"
           ? "restricted"
           : "error",
-      answerText: `Schema catalog lookup failed (${err.code}): ${err.message}`,
+      answerText: "Không thể tra cứu danh sách bảng dữ liệu hiện có. Vui lòng thử lại sau.",
     };
   }
 }
@@ -425,12 +425,12 @@ function handleDefinitionLookup(
 ): AgentUpdate | null {
   if (state.intent.queryMode !== "definition_lookup") return null;
   const metrics = state.intent.requestedMetrics;
-  const metricsLabel = metrics.length > 0 ? metrics.join(", ") : "the requested term";
+  const metricsLabel = metrics.length > 0 ? metrics.join(", ") : "thuật ngữ được hỏi";
   const chunks = state.semanticChunks;
   if (chunks.length === 0) {
     return {
       status: "cannot_answer",
-      answerText: `No semantic definitions were retrieved for this question; cannot define ${metricsLabel}.`,
+      answerText: `Chưa tìm thấy định nghĩa cho ${metricsLabel} trong dữ liệu hiện có.`,
     };
   }
   const retrievedIds = chunks.map((chunk) => chunk.chunkId);
@@ -570,11 +570,15 @@ function scopedOrderCountSql(scope: NonNullable<ReturnType<typeof orderCountScop
 }
 
 function clarificationForLargeQuery(table: string | undefined, options: string[], attempts: number) {
+  const tableLabel =
+    table === "order_items"
+      ? "chi tiết đơn hàng"
+      : table === "orders"
+        ? "đơn hàng"
+        : (table ?? "này");
   return requestClarification({
     field: "timeRange",
-    question:
-      `Truy vấn bảng lớn ${table ?? "này"} cần một khoảng thời gian theo orders.purchase_date. ` +
-      "Bạn muốn xem khoảng nào? Mỗi lựa chọn có dạng [bắt_đầu/kết_thúc).",
+    question: `Dữ liệu ${tableLabel} khá lớn. Bạn muốn xem theo khoảng thời gian đặt hàng nào?`,
     options,
     attempts,
     ...(table ? { table } : {}),
@@ -965,13 +969,9 @@ function clarificationForUnmappedTable(
   attempts: number,
 ) {
   const target = unresolved.unmappedEntities[0];
-  const prefix =
-    unresolved.partialTables.length > 0
-      ? `Đã xác định bảng ${unresolved.partialTables.join(", ")}, `
-      : "";
   const question = target
-    ? `${prefix}chưa xác định được bảng dữ liệu cho "${target}". Bạn muốn truy vấn bảng nào cho phần này?`
-    : `${prefix}chưa xác định được bảng dữ liệu phù hợp cho câu hỏi. Bạn muốn truy vấn bảng nào?`;
+    ? `Chưa xác định được dữ liệu phù hợp cho "${target}". Bạn muốn xem thông tin về phần nào?`
+    : "Chưa xác định được dữ liệu phù hợp cho câu hỏi. Bạn muốn xem thông tin về phần nào?";
   return requestClarification({
     field: "table",
     question,
@@ -1167,7 +1167,7 @@ async function searchForUnmappedEntities(
             : "error",
         errorCode: normalized.code,
         calledTool,
-        answerText: `Semantic lookup failed (${normalized.code}): ${normalized.message}`,
+        answerText: "Không thể tra cứu ngữ nghĩa dữ liệu cho câu hỏi này. Vui lòng thử lại sau.",
       };
     }
   }
@@ -1452,7 +1452,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       if (error instanceof SyntaxError || error instanceof z.ZodError) {
         return {
           status: "error",
-          answerText: "The model returned an invalid intent response; please try again.",
+          answerText: "Hệ thống chưa hiểu rõ ý định câu hỏi, vui lòng thử lại hoặc diễn đạt cụ thể hơn.",
           budget: {
             llmCalls: budget.llmCalls - startCalls,
             tokensUsed: budget.tokensUsed - startTokens,
@@ -1509,7 +1509,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
             status: "restricted" as const,
             sql: null,
             pendingClarification: null,
-            answerText: `Truy vấn này cần quyền truy cập cột nhạy cảm ${restrictedColumn}; không thể trả lời bằng dữ liệu khác.`,
+            answerText: `Thông tin này thuộc dữ liệu nhạy cảm (${restrictedColumn}) không được phép truy cập; không thể trả lời bằng dữ liệu khác.`,
           }
         : resolvedIntent.kind === "intent"
         ? {
@@ -1620,7 +1620,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
             status: "error",
             errorCode: "HITL_APPROVAL_TIMEOUT",
             pendingClarification: null,
-            answerText: "Clarification request timed out (HITL_APPROVAL_TIMEOUT).",
+            answerText: "Yêu cầu làm rõ đã hết thời gian chờ. Vui lòng gửi lại câu hỏi.",
           };
         }
         return {
@@ -1648,7 +1648,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       return {
         status: "needs_clarification",
         pendingClarification: null,
-        answerText: "The requested KPI could not be disambiguated after two responses.",
+        answerText: "Chưa xác định được chỉ số cụ thể sau hai lần làm rõ. Vui lòng đặt lại câu hỏi với tên chỉ số rõ hơn.",
       };
     }
     if (ambiguousMetric) {
@@ -1659,13 +1659,13 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
             status: "error",
             errorCode: "HITL_APPROVAL_TIMEOUT",
             pendingClarification: null,
-            answerText: "Clarification request timed out (HITL_APPROVAL_TIMEOUT).",
+            answerText: "Yêu cầu làm rõ đã hết thời gian chờ. Vui lòng gửi lại câu hỏi.",
           };
         }
         return {
           status: "needs_clarification",
           pendingClarification: null,
-          answerText: "The requested KPI could not be disambiguated after two responses.",
+          answerText: "Chưa xác định được chỉ số cụ thể sau hai lần làm rõ. Vui lòng đặt lại câu hỏi với tên chỉ số rõ hơn.",
         };
       }
       const applied = applyClarification(activeState, ambiguousMetric, selected.value);
@@ -1685,13 +1685,13 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     if (!deps.executor && !transport) {
       return {
         status: "error",
-        answerText: "text-to-SQL MCP transport identity is incomplete.",
+        answerText: "Thiếu thông tin phiên làm việc để thực hiện truy vấn. Vui lòng thử lại.",
       };
     }
     if (!identity) {
       return {
         status: "error",
-        answerText: "text-to-SQL run identity is incomplete.",
+        answerText: "Thiếu thông tin phiên làm việc để thực hiện truy vấn. Vui lòng thử lại.",
       };
     }
     let effectiveCatalogTables = activeState.catalogTables;
@@ -1765,14 +1765,14 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           entryPreTools.push("search_semantic_layer");
         } else if (activeState.intent.requestedMetrics.length > 0 || !deps.executor) {
           return { ...clarificationUpdate, status: "error",
-            answerText: "Semantic grounding is unavailable after clarification." };
+            answerText: "Không thể tra cứu ngữ nghĩa dữ liệu sau khi làm rõ. Vui lòng thử lại." };
         }
       } catch (error) {
         const normalized = toNormalizedMcpError("search_semantic_layer", error);
         return { ...clarificationUpdate,
           status: normalized.code === "SCOPE_DENIED" || normalized.code === "UNAUTHORIZED" ? "restricted" : "error",
           semanticRetrieveStatus: "error", semanticErrorCode: normalized.code,
-          answerText: `Semantic grounding failed (${normalized.code}).` };
+          answerText: "Không thể tra cứu ngữ nghĩa dữ liệu cho câu hỏi này. Vui lòng thử lại sau." };
       }
       const unknownTerm = handleUnknownTerm(activeState, catalogIds);
       if (unknownTerm) return { ...clarificationUpdate, ...unknownTerm };
@@ -1795,7 +1795,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
             code === "SCOPE_DENIED" || code === "UNAUTHORIZED"
               ? "restricted"
               : "error",
-          answerText: `Semantic retrieval failed (${code}); cannot determine candidate tables safely.`,
+          answerText: "Không thể xác định dữ liệu phù hợp cho câu hỏi này. Vui lòng thử lại sau.",
         };
       }
       if (resolved.reason !== "too_many_required_tables" && resolved.unmappedEntities.length > 0) {
@@ -1874,9 +1874,6 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         const missingAdMetric = /\bngan sach quang cao\b/.test(question)
           ? "ngân sách quảng cáo"
           : /\bchi phi quang cao\b/.test(question) ? "chi phí quảng cáo" : null;
-        const missingDetails = resolved.unmappedEntities.length > 0
-          ? ` cho: ${resolved.unmappedEntities.join(", ")}`
-          : " trong dữ liệu hiện có để trả lời câu hỏi";
         rt.emit({
           node: "describe",
           type: "node_done",
@@ -1891,9 +1888,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           sql: null,
           pendingClarification: null,
           toolsCalled: dedupeTools([...activeState.toolsCalled, ...entryPreTools]),
-          answerText: (missingAdMetric ? `Không tìm thấy bảng hoặc chỉ số ${missingAdMetric} trong dữ liệu hiện có. ` :
-            `Không tìm thấy bảng hoặc chỉ số phù hợp${missingDetails}. `) +
-            `Các bảng hiện có: ${effectiveCatalogTables.slice(0, 8).map((table) => table.name).join(", ")}.`,
+          answerText: missingAdMetric
+            ? `Không tìm thấy dữ liệu hoặc chỉ số "${missingAdMetric}" trong hệ thống.`
+            : "Không tìm thấy dữ liệu hoặc chỉ số phù hợp trong hệ thống.",
         };
       }
       if (resolved.reason === "too_many_required_tables") {
@@ -1932,8 +1929,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           sql: null,
           pendingClarification: null,
           toolsCalled: dedupeTools([...activeState.toolsCalled, ...entryPreTools]),
-          answerText: `Không tìm thấy đường nối dữ liệu được xác thực giữa các bảng ${resolved.requiredTables.join(", ")}. ` +
-            "Vui lòng thu hẹp câu hỏi hoặc chỉ rõ mối liên hệ cần dùng.",
+          answerText: "Không thể kết hợp các nhóm dữ liệu được hỏi một cách hợp lệ. Vui lòng đặt câu hỏi tách riêng hoặc rõ hơn.",
         };
       }
 
@@ -2027,7 +2023,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
             errorCode: "HITL_APPROVAL_TIMEOUT",
             pendingClarification: null,
             toolsCalled: dedupeTools([...activeState.toolsCalled, ...entryPreTools]),
-            answerText: "Clarification request timed out (HITL_APPROVAL_TIMEOUT).",
+            answerText: "Yêu cầu làm rõ đã hết thời gian chờ. Vui lòng gửi lại câu hỏi.",
           };
         }
         rt.emit({
@@ -2268,7 +2264,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           ...clarificationUpdate,
           ...updateFromExecutor(result, activeState, catalogIds),
           pendingClarification: null,
-          answerText: "The query still needs clarification after two responses.",
+          answerText: "Chưa xác định được phạm vi câu hỏi sau hai lần làm rõ. Vui lòng đặt lại câu hỏi cụ thể hơn.",
         };
       }
       if (activeState.intent.timeRange !== null) {
@@ -2286,7 +2282,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           ...clarificationUpdate,
           ...updateFromExecutor(result, state, catalogIds),
           pendingClarification: null,
-          answerText: "A valid time range could not be derived from the available data.",
+          answerText: "Không tìm thấy khoảng thời gian hợp lệ trong dữ liệu hiện có.",
         };
       }
       const clarification = clarificationForLargeQuery(
@@ -2310,13 +2306,13 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
             status: "error",
             errorCode: "HITL_APPROVAL_TIMEOUT",
             pendingClarification: null,
-            answerText: "Clarification request timed out (HITL_APPROVAL_TIMEOUT).",
+            answerText: "Yêu cầu làm rõ đã hết thời gian chờ. Vui lòng gửi lại câu hỏi.",
           };
         }
         return {
           status: "needs_clarification",
           pendingClarification: null,
-          answerText: "The time range could not be resolved after two responses.",
+          answerText: "Chưa xác định được khoảng thời gian phù hợp sau hai lần làm rõ. Vui lòng nêu rõ khoảng thời gian bạn muốn xem.",
         };
       }
       const applied = applyClarification(activeState, clarification.pendingClarification, selected.value);
@@ -2328,7 +2324,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
           ...clarificationUpdate,
           status: "needs_clarification",
           pendingClarification: null,
-          answerText: "A valid time range could not be derived from the available data.",
+          answerText: "Không tìm thấy khoảng thời gian hợp lệ trong dữ liệu hiện có.",
         };
       }
       result = await runQuery(initialSql);

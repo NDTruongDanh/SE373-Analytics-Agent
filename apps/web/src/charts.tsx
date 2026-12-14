@@ -8,6 +8,7 @@ import {
   getDefaultChartMode,
   type ChartDisplayMode,
 } from "./chartView.js";
+import { ProportionMeterChart } from "./components/ProportionMeterChart.js";
 import { SaveChartButton } from "./components/SaveChartButton.js";
 
 export interface InsightChartProps {
@@ -99,6 +100,23 @@ export function InsightChart({ title, report, lang, streaming = false, saveable 
     ((report.chartSpec.chart === "BarChart" || report.chartSpec.chart === "LineChart")
       ? report.chartSpec.series.length === 1
       : report.chartSpec.chart === "PieChart");
+  const proportionSpec =
+    activeMode !== "singleStackedBar"
+      ? null
+      : report.chartSpec.chart === "BarChart" && report.chartSpec.series[0]
+        ? {
+            labels: report.chartSpec.labels,
+            values: report.chartSpec.series[0].values,
+            metricName: report.chartSpec.series[0].category,
+          }
+        : report.chartSpec.chart === "PieChart"
+          ? {
+              labels: report.chartSpec.labels,
+              values: report.chartSpec.values,
+              metricName: undefined,
+            }
+          : null;
+
   return (
     <div
       ref={chartRef}
@@ -160,11 +178,20 @@ export function InsightChart({ title, report, lang, streaming = false, saveable 
           <SaveChartButton key={`${activeMode ?? "default"}-${view.lang}`} chart={{ title, report, lang: view.lang }} />
         </div>
       )}
-      <Renderer
-        response={view.lang}
-        library={openuiChatLibrary}
-        isStreaming={streaming}
-      />
+      {proportionSpec ? (
+        <ProportionMeterChart
+          title={title}
+          labels={proportionSpec.labels}
+          values={proportionSpec.values}
+          metricName={proportionSpec.metricName}
+        />
+      ) : (
+        <Renderer
+          response={view.lang}
+          library={openuiChatLibrary}
+          isStreaming={streaming}
+        />
+      )}
     </div>
   );
 }

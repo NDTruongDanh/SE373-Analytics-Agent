@@ -85,9 +85,9 @@ describe("AlertsView (UC-10)", () => {
 
     fireEvent.keyDown(severity, { key: "Enter" });
     fireEvent.click(screen.getByRole("option", { name: "Tất cả mức độ" }));
-    fireEvent.change(screen.getByLabelText("Người nhận"), {
-      target: { value: "ops_lead" },
-    });
+    const recipient = screen.getByRole("combobox", { name: "Người nhận" });
+    fireEvent.keyDown(recipient, { key: "ArrowDown" });
+    fireEvent.click(screen.getByRole("option", { name: "Trưởng bộ phận Vận hành" }));
     expect(screen.getByText("metric:return_rate")).toBeTruthy();
     expect(screen.queryByText("metric:review_score_avg")).toBeNull();
 
@@ -190,5 +190,47 @@ describe("AlertsView (UC-10)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Chạy kiểm tra bất thường" }));
     const alertBox = await screen.findByRole("alert");
     expect(alertBox.textContent).toContain("503");
+  });
+
+  it("opens custom DatePicker, supports day click, month navigation, and keyboard arrows", () => {
+    const onTriggerManualRun = vi.fn().mockResolvedValueOnce({
+      date: "2026-09-16",
+      anomaliesDetected: 0,
+      alertsSent: 0,
+      alertsQueued: 0,
+      alertsSkippedDuplicate: 0,
+    });
+
+    render(
+      <AlertsView
+        alerts={SAMPLE_ALERTS}
+        defaultTargetDate="2026-09-14"
+        onTriggerManualRun={onTriggerManualRun}
+      />,
+    );
+
+    const trigger = screen.getByLabelText("Ngày kiểm tra");
+    expect(trigger.textContent).toContain("14/09/2026");
+
+    fireEvent.click(trigger);
+    const day15 = screen.getByRole("gridcell", { name: /15 Tháng 9 2026/ });
+    fireEvent.click(day15);
+    expect(trigger.textContent).toContain("15/09/2026");
+
+    fireEvent.keyDown(day15, { key: "ArrowRight" });
+    expect(trigger.textContent).toContain("16/09/2026");
+
+    fireEvent.click(screen.getByRole("button", { name: "Tháng sau" }));
+    expect(screen.getByText("Tháng 10")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Chọn năm" }));
+    fireEvent.click(screen.getByRole("option", { name: "2027" }));
+    expect(screen.getByRole("button", { name: "Chọn năm" }).textContent).toContain("2027");
+
+    fireEvent.click(screen.getByRole("button", { name: "Chạy kiểm tra bất thường" }));
+    expect(onTriggerManualRun).toHaveBeenCalledWith({
+      targetDate: "2026-09-16",
+      flushDigest: false,
+    });
   });
 });

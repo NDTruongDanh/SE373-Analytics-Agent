@@ -2235,7 +2235,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     )) as AgentState;
 
     expect(resumed.status).toBe("error");
-    expect(resumed.answerText).toContain("Quyết định duyệt kế hoạch không hợp lệ");
+    expect(resumed.answerText).toContain("Lựa chọn duyệt kế hoạch không hợp lệ");
     expect(stepsExecuted).toBe(0);
   });
 
@@ -2296,7 +2296,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
       { configurable: { thread_id: threadId3 } },
     )) as AgentState;
     expect(resumed3.status).toBe("error");
-    expect(resumed3.answerText).toContain("Quyết định duyệt kế hoạch không hợp lệ");
+    expect(resumed3.answerText).toContain("Lựa chọn duyệt kế hoạch không hợp lệ");
     expect(stepsExecuted).toBe(0);
   });
 
@@ -2351,7 +2351,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
 
     const out = await rcaRuntime.entry(mockState, mockRt);
     expect(out.status).toBe("error");
-    expect(out.answerText).toContain("Lỗi phục hồi state: Không thể khôi phục kế hoạch phân tích");
+    expect(out.answerText).toContain("Không thể khôi phục kế hoạch phân tích");
     expect(baselineQueryCalls).toBe(0); // ZERO baseline queries executed!
   });
 
