@@ -29,6 +29,7 @@ import { SaveChartButton } from "@/components/SaveChartButton";
 import { InsightPreviewTable } from "@/components/InsightPanel";
 import { cn } from "@/lib/utils";
 import {
+  buildRcaCausalNarrative,
   detectPremiseContradiction,
   formatMetricValue,
   formatRcaPathLabel,
@@ -203,6 +204,17 @@ function buildPeriodChart(title: string, baseline: number, current: number) {
     'scope = TextContent("Mỗi điểm là một giá trị tổng hợp của cả kỳ.", "default")',
   ].join("\n");
   return { title, report, lang, streaming: false };
+}
+
+function formatPeriodDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!match) return iso;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+function formatPeriodRange(period: TimePeriod | null | undefined): string | undefined {
+  if (!period) return undefined;
+  return `${formatPeriodDate(period.start)} → ${formatPeriodDate(period.end)}`;
 }
 
 export function RootCauseView({
@@ -475,11 +487,7 @@ export function RootCauseView({
                     ? formatMetricValue(effectiveBaselineVal, effectiveMetric, effectiveMetricType)
                     : "—"
                 }
-                subtext={
-                  effectiveBaselinePeriod
-                    ? `${effectiveBaselinePeriod.start} → ${effectiveBaselinePeriod.end}`
-                    : undefined
-                }
+                subtext={formatPeriodRange(effectiveBaselinePeriod)}
               />
             </Card>
             <Card variant="sunk" width="full" className="gap-1 p-3">
@@ -492,11 +500,7 @@ export function RootCauseView({
                     ? formatMetricValue(effectiveCurrentVal, effectiveMetric, effectiveMetricType)
                     : "—"
                 }
-                subtext={
-                  effectiveCurrentPeriod
-                    ? `${effectiveCurrentPeriod.start} → ${effectiveCurrentPeriod.end}`
-                    : undefined
-                }
+                subtext={formatPeriodRange(effectiveCurrentPeriod)}
               />
             </Card>
             <Card variant="sunk" width="full" className="gap-1 p-3">
@@ -587,11 +591,7 @@ export function RootCauseView({
                   ? formatMetricValue(effectiveBaselineVal, effectiveMetric, effectiveMetricType)
                   : "—"
               }
-              subtext={
-                effectiveBaselinePeriod
-                  ? `${effectiveBaselinePeriod.start} → ${effectiveBaselinePeriod.end}`
-                  : undefined
-              }
+              subtext={formatPeriodRange(effectiveBaselinePeriod)}
             />
           </Card>
           <Card variant="sunk" width="full" className="gap-1 p-3">
@@ -604,11 +604,7 @@ export function RootCauseView({
                   ? formatMetricValue(effectiveCurrentVal, effectiveMetric, effectiveMetricType)
                   : "—"
               }
-              subtext={
-                effectiveCurrentPeriod
-                  ? `${effectiveCurrentPeriod.start} → ${effectiveCurrentPeriod.end}`
-                  : undefined
-              }
+              subtext={formatPeriodRange(effectiveCurrentPeriod)}
             />
           </Card>
           <Card variant="sunk" width="full" className="gap-1 p-3">
@@ -622,6 +618,29 @@ export function RootCauseView({
           </Card>
         </div>
       )}
+
+      {(() => {
+        const narrative =
+          answer &&
+          buildRcaCausalNarrative({
+            primaryCauses: answer.primaryCauses,
+            metricName: effectiveMetric,
+            metricType: effectiveMetricType,
+            baselineVal: effectiveBaselineVal,
+            currentVal: effectiveCurrentVal,
+            absDelta: effectiveAbsDelta,
+          });
+        if (!narrative) return null;
+        return (
+          <div
+            data-testid="rca-causal-narrative"
+            className="space-y-1 rounded-xl border border-primary/25 border-l-[3px] border-l-primary bg-background/80 px-4 py-3"
+          >
+            <div className="text-[20px] font-semibold text-primary">Giải thích nguyên nhân</div>
+            <p className="m-0 text-[16px] leading-relaxed text-foreground">{narrative}</p>
+          </div>
+        );
+      })()}
 
       {offsettingSummary && (
         <Callout

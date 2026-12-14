@@ -30,9 +30,12 @@ import {
   XCircle,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { FilterPicker } from "@/components/FilterPicker";
 import { cn } from "@/lib/utils";
-import { displayColumnLabel } from "@/lib/vietnameseLabels";
+import { displayColumnLabel, formatClarificationQuestion } from "@/lib/vietnameseLabels";
 import { StreamHttpError } from "@/stream";
+
+const ROOT_PARENT_VALUE = "__root__";
 
 export interface PlanResumeSubmission {
   action: "approve" | "modify" | "reject";
@@ -63,12 +66,47 @@ export interface PlanReviewPanelProps {
   onSubmit?: (submission: PlanResumeSubmission) => void | Promise<void>;
 }
 
-const DIMENSION_LABELS = {
-  region: "Region (Khu vực)",
-  channel: "Channel (Kênh bán)",
-  category: "Category (Ngành hàng)",
-  product: "Product (Sản phẩm)",
+const DIMENSION_LABELS: Record<string, string> = {
+  region: "Khu vực",
+  channel: "Kênh bán hàng",
+  category: "Ngành hàng",
+  product: "Sản phẩm",
+  delivered_orders: "Số đơn giao thành công",
+  delivered_aov: "Giá trị đơn giao trung bình (AOV)",
+  return_deductions: "Khoản giảm trừ hoàn trả",
+  delivered_revenue: "Doanh thu đơn giao thành công",
+  returned_orders: "Số đơn bị hoàn trả",
+  total_orders: "Tổng số đơn hàng",
 };
+
+const STEP_STATUS_LABELS: Record<string, string> = {
+  todo: "Chờ chạy",
+  skipped: "Đã bỏ qua",
+  running: "Đang chạy",
+  done: "Hoàn tất",
+  failed: "Lỗi",
+};
+
+function formatPeriodDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!match) return iso;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+function formatAsOfLabel(asOf?: string): string {
+  if (!asOf) return "Theo dữ liệu tại thời điểm khởi chạy";
+  const parsed = new Date(asOf);
+  if (Number.isNaN(parsed.getTime())) return asOf;
+  const dd = String(parsed.getDate()).padStart(2, "0");
+  const mm = String(parsed.getMonth() + 1).padStart(2, "0");
+  const hh = String(parsed.getHours()).padStart(2, "0");
+  const min = String(parsed.getMinutes()).padStart(2, "0");
+  return `${dd}/${mm}/${parsed.getFullYear()} ${hh}:${min}`;
+}
+
+function formatHypothesisText(text: string): string {
+  return formatClarificationQuestion(text).replace(/^Phân rã\s+/i, "Phân tích ");
+}
 
 function branchIds(steps: PlanStep[], rootId: string): Set<string> {
   const ids = new Set([rootId]);
@@ -142,10 +180,13 @@ function slugifyId(text: string): string {
 }
 
 function stepDisplayLabel(step: PlanStep): string {
+  const dimLabel =
+    DIMENSION_LABELS[step.dimensionOrFactor as keyof typeof DIMENSION_LABELS] ??
+    displayColumnLabel(step.dimensionOrFactor);
   if (step.dimensionValue) {
-    return `${step.dimensionOrFactor}: ${step.dimensionValue}`;
+    return `${dimLabel}: ${step.dimensionValue}`;
   }
-  return step.dimensionOrFactor;
+  return dimLabel;
 }
 
 export function PlanReviewPanel({
@@ -442,7 +483,7 @@ export function PlanReviewPanel({
             <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1" data-testid="plan-review-asof">
                 <Clock className="size-3.5" aria-hidden="true" />
-                Dữ liệu tính đến: <strong>{asOf ?? "Theo dữ liệu tại thời điểm khởi chạy"}</strong>
+                Dữ liệu tính đến: <strong>{formatAsOfLabel(asOf)}</strong>
               </span>
             </div>
           }
@@ -457,14 +498,14 @@ export function PlanReviewPanel({
           <span className="text-xs font-semibold text-muted-foreground">Kỳ cơ sở</span>
           <MetricIndicatorInline
             value={formatMetricValue(plan.baselineVal, plan.metricName, plan.metricType)}
-            subtext={`${plan.baselinePeriod.start} → ${plan.baselinePeriod.end}`}
+            subtext={`${formatPeriodDate(plan.baselinePeriod.start)} → ${formatPeriodDate(plan.baselinePeriod.end)}`}
           />
         </Card>
         <Card variant="sunk" width="full" className="flex min-w-0 flex-col gap-2">
           <span className="text-xs font-semibold text-muted-foreground">Kỳ phân tích</span>
           <MetricIndicatorInline
             value={formatMetricValue(plan.currentVal, plan.metricName, plan.metricType)}
-            subtext={`${plan.currentPeriod.start} → ${plan.currentPeriod.end}`}
+            subtext={`${formatPeriodDate(plan.currentPeriod.start)} → ${formatPeriodDate(plan.currentPeriod.end)}`}
           />
         </Card>
         <Card variant="sunk" width="full" className="flex min-w-0 flex-col gap-2">
@@ -483,11 +524,14 @@ export function PlanReviewPanel({
         <div className="flex flex-wrap items-center gap-2">
           <Layers className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span>
-            <strong>Chiều ngang:</strong> Region → Channel → Category → Product
+            <strong>Theo phân khúc:</strong> Khu vực → Kênh bán hàng → Ngành hàng → Sản phẩm
           </span>
           <span className="text-muted-foreground">·</span>
           <span>
-            <strong>Chiều dọc:</strong> {formulaLabel}
+            <strong>Theo công thức:</strong>{" "}
+            {formulaLabel === "Orders × AOV"
+              ? "Số đơn hàng × Giá trị đơn trung bình (AOV)"
+              : formulaLabel}
           </span>
         </div>
         <span className="font-medium tabular-nums text-muted-foreground">
@@ -517,13 +561,13 @@ export function PlanReviewPanel({
 
       <div className="space-y-2">
         <div className="flex items-center justify-between">
-          <strong className="text-foreground">Danh sách nhánh &amp; chiều phân rã</strong>
+          <strong className="text-foreground">Danh sách các bước phân tích</strong>
           <span className="tabular-nums text-muted-foreground">Tổng: {steps.length} bước</span>
         </div>
 
         {steps.length === 0 ? (
           <div className="rounded-lg border border-dashed border-border p-4 text-center text-muted-foreground">
-            Chưa có bước phân rã nào. Thêm chiều phân tích bên dưới hoặc khôi phục kế hoạch mặc định.
+            Chưa có bước phân tích nào. Thêm tiêu chí bên dưới hoặc khôi phục kế hoạch mặc định.
           </div>
         ) : (
           <ul className="m-0 list-none space-y-2 p-0" data-testid="plan-steps-list">
@@ -553,24 +597,34 @@ export function PlanReviewPanel({
                         size="sm"
                         text={
                           step.axis === "formula"
-                            ? "Chiều dọc · Formula"
-                            : "Chiều ngang · Dimension"
+                            ? "Theo công thức"
+                            : "Theo phân khúc"
                         }
                       />
                       <Tag
                         variant={isSkipped ? "neutral" : "success"}
                         size="sm"
-                        text={isSkipped ? "skipped" : step.status}
+                        text={
+                          isSkipped
+                            ? STEP_STATUS_LABELS["skipped"]!
+                            : (STEP_STATUS_LABELS[step.status] ?? step.status)
+                        }
                       />
                       <span className="font-semibold text-foreground">{label}</span>
-                      {step.dimensionPath.length > 0 && (
-                        <span className="text-muted-foreground">
-                          ({step.dimensionPath.join(" → ")})
-                        </span>
-                      )}
+                      {step.dimensionPath.length > 0 &&
+                        !(
+                          step.dimensionPath.length === 1 &&
+                          step.dimensionPath[0] === step.dimensionValue
+                        ) && (
+                          <span className="text-muted-foreground">
+                            ({step.dimensionPath.join(" → ")})
+                          </span>
+                        )}
                     </div>
                     {step.hypothesis && (
-                      <p className="m-0 text-muted-foreground">{step.hypothesis}</p>
+                      <p className="m-0 text-muted-foreground">
+                        {formatHypothesisText(step.hypothesis)}
+                      </p>
                     )}
                   </div>
 
@@ -637,41 +691,46 @@ export function PlanReviewPanel({
         >
           <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={axisSelectId} className="block font-semibold text-foreground">
-              Trục phân rã
+              Cách phân tích
             </label>
-            <select
+            <FilterPicker
               id={axisSelectId}
+              ariaLabel="Cách phân tích"
               value={newAxis}
               disabled={isDisabled}
-              onChange={(event) => {
-                setNewAxis(event.target.value as PlanStepAxis);
+              options={[
+                { value: "dimension", label: "Theo phân khúc" },
+                {
+                  value: "formula",
+                  label: "Theo công thức chỉ số",
+                  disabled: factorOptions.length === 0,
+                },
+              ]}
+              onValueChange={(nextAxis) => {
+                setNewAxis(nextAxis as PlanStepAxis);
                 setNewParentId("");
               }}
-              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base font-normal text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="dimension">Chiều ngang (dimension)</option>
-              <option value="formula" disabled={factorOptions.length === 0}>Chiều dọc (formula)</option>
-            </select>
+            />
           </div>
 
           <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={dimInputId} className="block font-semibold text-foreground">
-              Chiều / Nhân tử
+              Tiêu chí phân tích
             </label>
-            <select
+            <FilterPicker
               id={dimInputId}
+              ariaLabel="Tiêu chí phân tích"
               value={selectedStep}
               disabled={isDisabled || stepOptions.length === 0}
-              onChange={(event) => {
-                setNewDimension(event.target.value);
+              options={stepOptions.map((option) => ({
+                value: option,
+                label: DIMENSION_LABELS[option] ?? displayColumnLabel(option),
+              }))}
+              onValueChange={(nextDim) => {
+                setNewDimension(nextDim);
                 setNewParentId("");
               }}
-              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {stepOptions.map((option) => (
-                <option key={option} value={option}>{DIMENSION_LABELS[option as keyof typeof DIMENSION_LABELS] ?? option}</option>
-              ))}
-            </select>
+            />
           </div>
 
           {newAxis === "dimension" && <div className="flex min-w-0 flex-col gap-2">
@@ -691,18 +750,22 @@ export function PlanReviewPanel({
 
           {possibleParents.length > 0 && <div className="flex min-w-0 flex-col gap-2">
             <label htmlFor={parentInputId} className="block font-semibold text-foreground">Nhánh cha</label>
-            <select
+            <FilterPicker
               id={parentInputId}
-              value={selectedParent?.stepId ?? ""}
+              ariaLabel="Nhánh cha"
+              value={selectedParent?.stepId ?? ROOT_PARENT_VALUE}
               disabled={isDisabled}
-              onChange={(event) => setNewParentId(event.target.value)}
-              className="min-h-11 w-full min-w-0 rounded-lg border border-input bg-card px-4 py-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="">Cấp gốc</option>
-              {possibleParents.map((parent) => (
-                <option key={parent.stepId} value={parent.stepId}>{parent.dimensionPath.join(" → ")}</option>
-              ))}
-            </select>
+              options={[
+                { value: ROOT_PARENT_VALUE, label: "Cấp gốc" },
+                ...possibleParents.map((parent) => ({
+                  value: parent.stepId,
+                  label: parent.dimensionPath.join(" → "),
+                })),
+              ]}
+              onValueChange={(nextParent) =>
+                setNewParentId(nextParent === ROOT_PARENT_VALUE ? "" : nextParent)
+              }
+            />
           </div>}
 
           <div className="flex min-w-0 flex-col gap-2">
@@ -715,7 +778,7 @@ export function PlanReviewPanel({
               iconLeft={<Plus className="size-3.5" aria-hidden="true" />}
               className="w-full"
             >
-              Thêm chiều phân tích
+              Thêm bước phân tích
             </Button>
           </div>
         </form>

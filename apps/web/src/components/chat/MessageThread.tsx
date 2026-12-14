@@ -40,6 +40,11 @@ import { ThoughtSummaryPanel } from "@/components/chat/ThoughtSummaryPanel";
 import type { InspectorPayload, InspectorTab } from "@/contexts/WorkspaceContext";
 import type { ChatMessageItem } from "@/hooks/useChatSession";
 import { cn } from "@/lib/utils";
+import {
+  formatClarificationOption,
+  formatClarificationQuestion,
+  formatDisplayTitle,
+} from "@/lib/vietnameseLabels";
 import { hasFalseRcaPremise } from "@/rcaPresentation";
 
 export interface TurnInspectorInput {
@@ -176,6 +181,7 @@ export function MessageThread({
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [customClarification, setCustomClarification] = useState("");
+  const [selectedClarification, setSelectedClarification] = useState<string | null>(null);
   const [previewRequest, setPreviewRequest] = useState<{ turnId: string; revision: number }>();
 
   const busy = state.phase === "streaming";
@@ -198,6 +204,7 @@ export function MessageThread({
   useEffect(() => {
     if (!state.clarification) {
       setCustomClarification("");
+      setSelectedClarification(null);
     }
   }, [state.clarification]);
 
@@ -273,6 +280,7 @@ export function MessageThread({
     event.preventDefault();
     const trimmed = customClarification.trim();
     if (!trimmed || busy) return;
+    setSelectedClarification(trimmed);
     setCustomClarification("");
     onChooseClarification(trimmed);
   }
@@ -291,7 +299,7 @@ export function MessageThread({
     () =>
       buildInspectorForTurn({
         turnId: state.runId ?? "active-run",
-        title: state.viz?.title ?? lastUserTitle,
+        title: formatDisplayTitle(state.viz?.title ?? lastUserTitle),
         events: state.events,
         answerDetail: state.answerDetail,
         rootCause: state.rootCause,
@@ -628,7 +636,7 @@ export function MessageThread({
                 )}
               </div>
               <InsightChart
-                title={state.viz.title}
+                title={formatDisplayTitle(state.viz.title)}
                 report={state.viz.report}
                 lang={state.viz.openuiLang}
                 streaming={true}
@@ -648,21 +656,33 @@ export function MessageThread({
               <Callout
                 variant="info"
                 title="Cần làm rõ trước khi truy vấn"
-                description={state.clarification.question}
+                description={formatClarificationQuestion(state.clarification.question)}
               />
               <div className="flex flex-wrap gap-2">
-                {state.clarification.options.map((option) => (
-                  <Button
-                    key={option}
-                    type="button"
-                    variant="secondary"
-                    size="small"
-                    disabled={busy}
-                    onClick={() => onChooseClarification(option)}
-                  >
-                    {option}
-                  </Button>
-                ))}
+                {state.clarification.options.map((option) => {
+                  const isSelected = selectedClarification === option;
+                  return (
+                    <Button
+                      key={option}
+                      type="button"
+                      variant="secondary"
+                      size="small"
+                      disabled={busy}
+                      aria-pressed={isSelected}
+                      iconLeft={isSelected ? <Check className="size-3.5" aria-hidden="true" /> : undefined}
+                      className={cn(
+                        isSelected &&
+                          "border-primary! bg-primary/15! text-primary! font-semibold opacity-100!",
+                      )}
+                      onClick={() => {
+                        setSelectedClarification(option);
+                        onChooseClarification(option);
+                      }}
+                    >
+                      {formatClarificationOption(option)}
+                    </Button>
+                  );
+                })}
               </div>
               <form
                 onSubmit={handleClarificationFormSubmit}

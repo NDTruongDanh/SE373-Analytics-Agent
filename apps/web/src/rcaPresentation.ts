@@ -1,5 +1,12 @@
-import type { AnalysisPlan, PlanStep, RootCauseAnswer } from "@shared/contracts";
+import type {
+  AnalysisPlan,
+  MetricType,
+  PlanStep,
+  RootCauseAnswer,
+  RootCauseItem,
+} from "@shared/contracts";
 import type { ChatRootCauseState } from "@/chat";
+import { displayColumnLabel } from "@/lib/vietnameseLabels";
 
 export interface InspectorExecution {
   steps: PlanStep[];
@@ -68,6 +75,8 @@ const RCA_SEGMENT_LABELS: Record<string, string> = {
   delivered_aov: "Giá trị đơn hàng trung bình",
   aov: "Giá trị đơn hàng trung bình",
   delivered_orders: "Số lượng đơn giao thành công",
+  returned_orders: "Số lượng đơn bị hoàn trả",
+  total_orders: "Tổng số lượng đơn hàng",
   orders: "Số lượng đơn hàng",
   delivered_revenue: "Doanh thu từ đơn giao thành công",
   return_deductions: "Khoản khấu trừ do hoàn trả",
@@ -116,6 +125,10 @@ export function formatRcaSummaryNatural(summaryVi: string): string {
   if (!trimmed) return "";
   let text = trimmed.replace(/^Tổ hợp\s*\[[^\]]+\]\s*:\s*/i, "");
   text = text.replace(/\b(giảm|tăng)\s+-(\d)/gi, "$1 $2");
+  text = text.replace(/(\d+\.\d{3,})\s*(điểm phần trăm|%)/gi, (_, num: string, unit: string) => {
+    const parsed = Number(num);
+    return Number.isFinite(parsed) ? `${parsed.toFixed(2)} ${unit}` : `${num} ${unit}`;
+  });
   text = text.replace(/\(([\d.,]+%)\s+tổng biến động\)\.?$/i, "— chiếm $1 tổng biến động.");
   if (text.length > 0) {
     text = text.charAt(0).toUpperCase() + text.slice(1);
@@ -195,6 +208,68 @@ export function hasFalseRcaPremise(rootCause: ChatRootCauseState): boolean {
       rootCause.absDelta ?? answer?.absDelta ?? plan?.absDelta,
     )
   );
+}
+
+function joinVietnameseList(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  if (items.length === 2) return `${items[0]} và ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")} và ${items[items.length - 1]}`;
+}
+
+export function buildRcaCausalNarrative(input: {
+  primaryCauses: ReadonlyArray<RootCauseItem>;
+  metricName: string;
+  metricType: MetricType;
+  baselineVal?: number;
+  currentVal?: number;
+  absDelta?: number;
+}): string | null {
+  if (input.primaryCauses.length === 0 || input.absDelta === undefined) return null;
+
+  const sortByImpact = (a: RootCauseItem, b: RootCauseItem) =>
+    Math.abs(b.delta) - Math.abs(a.delta);
+
+  const formulaCauses = input.primaryCauses
+    .filter((c) => c.axis === "formula")
+    .sort(sortByImpact)
+    .slice(0, 2);
+  const dimensionCauses = input.primaryCauses
+    .filter((c) => c.axis !== "formula")
+    .sort(sortByImpact)
+    .slice(0, 3);
+
+  const formatCause = (cause: RootCauseItem) => {
+    const label = formatRcaPathLabel(
+      cause.dimensionPath,
+      cause.dimensionValue ?? cause.dimensionOrFactor,
+    );
+    const delta = formatSignedDelta(cause.delta, input.metricName, input.metricType);
+    const pct = formatSignedPct(cause.contributionPct);
+    return `${label} (${delta}, đóng góp ${pct})`;
+  };
+
+  const parts: string[] = [];
+  if (formulaCauses.length > 0) {
+    parts.push(joinVietnameseList(formulaCauses.map(formatCause)));
+  }
+  if (dimensionCauses.length > 0) {
+    parts.push(`biến động tập trung tại ${joinVietnameseList(dimensionCauses.map(formatCause))}`);
+  }
+  if (parts.length === 0) return null;
+
+  const metricLabel = displayColumnLabel(input.metricName);
+  const directionWord = input.absDelta < 0 ? "giảm" : "tăng";
+  const absDeltaText = formatSignedDelta(input.absDelta, input.metricName, input.metricType);
+
+  let rangeDetail = "";
+  if (input.baselineVal !== undefined && input.currentVal !== undefined) {
+    const baseStr = formatMetricValue(input.baselineVal, input.metricName, input.metricType);
+    const currStr = formatMetricValue(input.currentVal, input.metricName, input.metricType);
+    const moveVerb = input.absDelta < 0 ? "xuống" : "lên";
+    rangeDetail = ` (từ ${baseStr} ${moveVerb} ${currStr})`;
+  }
+
+  return `Vì ${parts.join(" và ")}, cho nên ${metricLabel} đã ${directionWord} ${absDeltaText}${rangeDetail}.`;
 }
 
 export function buildInspectorExecution(rootCause: ChatRootCauseState): InspectorExecution | undefined {

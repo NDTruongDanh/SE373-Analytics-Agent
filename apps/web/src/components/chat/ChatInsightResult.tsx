@@ -6,6 +6,7 @@ import { InsightChart, buildChartView } from "@/charts";
 import type { ChatVizState } from "@/chat";
 import { InsightPanel, InsightPreviewTable } from "@/components/InsightPanel";
 import { OpenInspectorButton } from "@/components/chat/OpenInspectorButton";
+import { formatDisplayTitle } from "@/lib/vietnameseLabels";
 
 export function ChatInsightResult({
   viz,
@@ -55,7 +56,7 @@ export function ChatInsightResult({
       {showTable ? (
         <InsightPreviewTable previewRows={rows} activeEvidence={activeEvidence} onClearEvidence={() => onSelectEvidence(null)} />
       ) : (
-        <InsightChart title={title} report={report} lang={openuiLang} saveable />
+        <InsightChart title={formatDisplayTitle(title)} report={report} lang={openuiLang} saveable />
       )}
       <InsightPanel
         report={report}

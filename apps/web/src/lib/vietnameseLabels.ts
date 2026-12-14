@@ -251,3 +251,62 @@ export function displayCellValue(value: unknown, column?: string): string {
 export function displayDerivationLabel(derivation: string): string {
   return DERIVATION_LABELS[derivation] ?? derivation;
 }
+
+const TABLE_LABEL_MAP: Record<string, string> = {
+  orders: "Đơn hàng",
+  order_items: "Chi tiết đơn hàng",
+  customers: "Khách hàng",
+  sellers: "Nhà bán hàng",
+  products: "Sản phẩm",
+  categories: "Ngành hàng",
+  payments: "Thanh toán",
+  reviews: "Đánh giá",
+  channels: "Kênh bán hàng",
+};
+
+const DATE_RANGE_SLASH_RE = /^(\d{4})-(\d{2})-(\d{2})\/(\d{4})-(\d{2})-(\d{2})$/;
+const TECHNICAL_CLARIFICATION_OPTION_RE = /^(?:[a-z]+_[a-z_]+|gmv|aov)$/;
+
+export function formatClarificationOption(option: string): string {
+  const trimmed = option.trim();
+  const rangeMatch = DATE_RANGE_SLASH_RE.exec(trimmed);
+  if (rangeMatch) {
+    return `${rangeMatch[3]}/${rangeMatch[2]}/${rangeMatch[1]} – ${rangeMatch[6]}/${rangeMatch[5]}/${rangeMatch[4]}`;
+  }
+  const lower = trimmed.toLowerCase();
+  if (TABLE_LABEL_MAP[lower]) return TABLE_LABEL_MAP[lower]!;
+  if (TECHNICAL_CLARIFICATION_OPTION_RE.test(trimmed) && COLUMN_LABEL_MAP[lower]) {
+    return COLUMN_LABEL_MAP[lower]!;
+  }
+  return trimmed;
+}
+
+export function formatClarificationQuestion(question: string): string {
+  let text = question.trim();
+  text = text.replace(
+    /Truy vấn bảng lớn\s+(\S+)\s+cần một khoảng thời gian theo\s+[\w.]+\.\s*Bạn muốn xem khoảng nào\?(?:\s*Mỗi lựa chọn có dạng \[bắt_đầu\/kết_thúc\)\.)?/gi,
+    (_, table: string) => {
+      const label = TABLE_LABEL_MAP[table.toLowerCase()]?.toLowerCase() ?? table;
+      return `Dữ liệu ${label} khá lớn. Bạn muốn xem theo khoảng thời gian đặt hàng nào?`;
+    },
+  );
+  text = text.replace(/\borders\.purchase_date\b/gi, "ngày đặt hàng");
+  text = text.replace(/\b(?:public\.)?([a-z_]+)\.([a-z_]+)\b/g, (full, _tbl: string, col: string) => {
+    const mapped = COLUMN_LABEL_MAP[col.toLowerCase()];
+    return mapped ? mapped.toLowerCase() : full;
+  });
+  text = text.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (token) => {
+    const lower = token.toLowerCase();
+    return TABLE_LABEL_MAP[lower]?.toLowerCase() ?? COLUMN_LABEL_MAP[lower] ?? token;
+  });
+  return text;
+}
+
+export function formatDisplayTitle(title: string): string {
+  return title
+    .replace(
+      /(?:\\n|\s)*Clarification\s*\(([^)]+)\):\s*([^\n"\\]+)/gi,
+      (_, _field: string, value: string) => ` (${formatClarificationOption(value.trim())})`,
+    )
+    .trim();
+}
