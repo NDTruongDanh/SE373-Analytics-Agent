@@ -307,6 +307,15 @@ describe("answer artifacts on the SSE boundary", () => {
       "metric:new_customers",
     ]);
 
+    const stateBased = {
+      ...defState,
+      definitionCitations: ["metric:active_customers", "metric:unretrieved_fake", "bad id!"],
+      answerText: "Khách hàng hoạt động là số khách hàng duy nhất có ít nhất 1 đơn đã giao.",
+    } as unknown as AgentState;
+    expect(completionArtifacts(stateBased)?.citations).toEqual([
+      "metric:active_customers",
+    ]);
+
     const nonDefNullSql = {
       ...defState,
       intent: { requestedMetrics: [], queryMode: "standard_query" },

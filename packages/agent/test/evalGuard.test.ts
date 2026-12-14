@@ -458,8 +458,9 @@ describe("buildEvalGraph semantic wiring (#88)", () => {
       );
       expect(defOut.status).toBe("ok");
       expect(defOut.sql).toBeNull();
-      expect(defOut.answerText).toMatch(/metric:active_customers/);
-      expect(defOut.answerText).toMatch(/Citations:/);
+      expect(defOut.definitionCitations).toContain("metric:active_customers");
+      expect(defOut.answerText.length).toBeGreaterThan(20);
+      expect(defOut.answerText).not.toContain("(score:");
       expect(executorCalls).toBe(0);
       expect(searchQueries).toHaveLength(3);
     } finally {

@@ -11,6 +11,10 @@ import {
 } from "../mcpClient.js";
 import type { AgentState, AgentUpdate, RootRuntime } from "../state.js";
 import { loadSemanticCatalogIds, loadSemanticChunkAliases } from "./catalog.js";
+import {
+  formatDeterministicDefinitionAnswer,
+  selectDefinitionChunks,
+} from "../answer/definitionAnswer.js";
 
 export const UNKNOWN_TERM_DENSE_THRESHOLD = 0.6;
 
@@ -333,27 +337,33 @@ export function buildDefinitionAnswer(
       answerText: `No semantic definitions were retrieved; cannot define ${metricsLabel}.`,
     };
   }
-  const lines = chunks.slice(0, 5).map((chunk) => {
-    const snippet = chunk.content.slice(0, 300);
-    return `- ${chunk.chunkId}: ${snippet}`;
+  const stateChunks = chunks.map(toStateChunk);
+  const intent: AgentState["intent"] = {
+    metric: requestedMetrics[0] ?? null,
+    dimensions: [],
+    filters: [],
+    timeRange: null,
+    requestedMetrics,
+    schemaEntities: [],
+    queryMode: "definition_lookup",
+  };
+  const { chunks: selectedChunks, candidateCitations } = selectDefinitionChunks({
+    question: metricsLabel,
+    intent,
+    semanticChunks: stateChunks,
   });
-  const citations = chunks
-    .filter((chunk) => chunk.chunkId.startsWith("metric:"))
-    .map((chunk) => chunk.chunkId)
-    .slice(0, 5);
-  const citationLine =
-    citations.length > 0 ? `\nCitations: ${citations.join(", ")}.` : "";
-  const prefix =
-    requestedMetrics.length > 0
-      ? `Definitions for ${requestedMetrics.join(", ")}:\n`
-      : "Definitions:\n";
+  const answerText = formatDeterministicDefinitionAnswer(
+    { question: metricsLabel, intent, semanticChunks: stateChunks, definitionCitations: candidateCitations },
+    selectedChunks,
+  );
   return {
     status: "ok",
     sql: null,
     tablesUsed: [],
     columns: [],
     resultPreview: [],
-    answerText: `${prefix}${lines.join("\n")}${citationLine}`,
+    definitionCitations: candidateCitations,
+    answerText,
   };
 }
 
