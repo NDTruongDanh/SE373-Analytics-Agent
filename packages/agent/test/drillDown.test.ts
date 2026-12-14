@@ -450,6 +450,24 @@ describe("1–2 Dim Drill-Down Analyzer (UC-10 §5, F10.3)", () => {
       expect(accepted.explanation).toContain("50 đơn");
     });
 
+    it("does not attribute a sliced anomaly's aggregate change to a narrower segment", async () => {
+      const model = {
+        invoke: async () => ({ content: "Đà Nẵng qua Thực phẩm tăng 340.0% WoW do lỗi hệ thống." }),
+      };
+      const result = await runDrillDownAnalysis({
+        subscription: sampleSubscription,
+        dimensionKey: "2026-09-12",
+        date: "2026-09-12",
+        anomaly: sampleAnomaly,
+        queryExecutor: fakeQueryExecutor([{ province: "Đà Nẵng", name_vi: "Thực phẩm", total_orders: 50, return_rate: 0.185 }]),
+        queryPrincipal: QUERY_PRINCIPAL,
+        sliceFilter: { dimension: "regions.province", value: "Đà Nẵng" },
+        model,
+      });
+      expect(result.explanation).toContain("Phát hiện metric:return_rate");
+      expect(result.explanation).not.toContain("do lỗi hệ thống");
+    });
+
     it("enforces sign matching so reversed drop/spike claims fail numeric grounding", () => {
       const dropEvidence = [
         [{ region_group: "Nam", channel_id: 1, total_orders: 92, revenue: 89_000_000 }],
