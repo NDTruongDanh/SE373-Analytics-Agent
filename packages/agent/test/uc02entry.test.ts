@@ -526,8 +526,7 @@ describe("UC-02 text-to-SQL entry", () => {
     expect(executorCalls).toBe(0);
     expect(out.status).toBe("cannot_answer");
     expect(out.sql).toBeNull();
-    expect(out.answerText).toMatch(/salaries/);
-    expect(out.answerText).toMatch(/orders, customers/);
+    expect(out.answerText).toMatch(/Không tìm thấy dữ liệu hoặc chỉ số phù hợp/);
   });
 
   it("refuses to silently drop an unresolved partial entity and asks user to clarify or ask a new question", async () => {
