@@ -31,6 +31,8 @@ import { cn } from "@/lib/utils";
 import {
   buildRcaCausalNarrative,
   detectPremiseContradiction,
+  formatContributionPct,
+  formatFactorPeriodSummary,
   formatMetricValue,
   formatRcaPathLabel,
   formatRcaSummaryNatural,
@@ -621,23 +623,36 @@ export function RootCauseView({
 
       {(() => {
         const narrative =
-          answer &&
-          buildRcaCausalNarrative({
-            primaryCauses: answer.primaryCauses,
-            metricName: effectiveMetric,
-            metricType: effectiveMetricType,
-            baselineVal: effectiveBaselineVal,
-            currentVal: effectiveCurrentVal,
-            absDelta: effectiveAbsDelta,
-          });
+          answer?.narrativeVi?.trim() ||
+          (answer &&
+            buildRcaCausalNarrative({
+              primaryCauses: answer.primaryCauses,
+              metricName: effectiveMetric,
+              metricType: effectiveMetricType,
+              baselineVal: effectiveBaselineVal,
+              currentVal: effectiveCurrentVal,
+              absDelta: effectiveAbsDelta,
+              pctDelta: effectivePctDelta,
+              steps: effectiveSteps,
+            }));
         if (!narrative) return null;
+        const paragraphs = narrative
+          .split(/\n{2,}/)
+          .map((p) => p.trim())
+          .filter(Boolean);
         return (
           <div
             data-testid="rca-causal-narrative"
-            className="space-y-1 rounded-xl border border-primary/25 border-l-[3px] border-l-primary bg-background/80 px-4 py-3"
+            className="space-y-1.5 rounded-xl border border-primary/25 border-l-[3px] border-l-primary bg-background/80 px-4 py-3"
           >
             <div className="text-[20px] font-semibold text-primary">Giải thích nguyên nhân</div>
-            <p className="m-0 text-[16px] leading-relaxed text-foreground">{narrative}</p>
+            <div className="space-y-2">
+              {paragraphs.map((paragraph, idx) => (
+                <p key={idx} className="m-0 text-[16px] leading-relaxed text-foreground">
+                  {paragraph}
+                </p>
+              ))}
+            </div>
           </div>
         );
       })()}
@@ -763,6 +778,12 @@ export function RootCauseView({
                 const naturalSummary = cause.summaryVi
                   ? formatRcaSummaryNatural(cause.summaryVi)
                   : "";
+                const factorMovement =
+                  cause.axis === "formula" &&
+                  cause.periodValues &&
+                  !naturalSummary.includes("từ ")
+                    ? formatFactorPeriodSummary(cause.dimensionOrFactor, cause.periodValues)
+                    : null;
                 const barWidth = Math.min(100, Math.max(4, Math.abs(cause.contributionPct)));
                 const grossShare =
                   offsettingSummary && offsettingSummary.grossMovement > 0
@@ -785,7 +806,17 @@ export function RootCauseView({
                             {index + 1}
                           </span>
                           <strong className="text-sm text-foreground">{pathLabel}</strong>
+                          {mixedCauseAxes && (
+                            <Tag
+                              size="sm"
+                              variant="neutral"
+                              text={cause.axis === "formula" ? "Yếu tố cấu thành" : "Phân khúc"}
+                            />
+                          )}
                         </div>
+                        {factorMovement && (
+                          <p className="m-0 text-xs text-muted-foreground">{factorMovement}</p>
+                        )}
                         {naturalSummary && (
                           <p className="m-0 leading-relaxed text-foreground">{naturalSummary}</p>
                         )}
@@ -800,10 +831,11 @@ export function RootCauseView({
                             cause.delta < 0 ? "text-destructive" : "text-primary",
                           )}
                         >
+                          {cause.axis === "formula" ? "Tác động: " : ""}
                           {formatSignedDelta(cause.delta, effectiveMetric, effectiveMetricType)}
                         </div>
                         <div className="font-semibold text-foreground">
-                          Đóng góp: {formatSignedPct(cause.contributionPct)}
+                          Đóng góp: {formatContributionPct(cause.contributionPct)}
                         </div>
                         {grossShare !== null && (
                           <div className="text-muted-foreground">

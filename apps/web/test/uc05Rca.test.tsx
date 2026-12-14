@@ -364,7 +364,10 @@ describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL dr
     expect(screen.queryByTestId("insight-preview-table")).not.toBeInTheDocument();
     expect(screen.getByTestId("rca-attribution-list")).toBeVisible();
     const causalNarrative = screen.getByTestId("rca-causal-narrative");
-    expect(causalNarrative.textContent).toMatch(/Vì .* cho nên /);
+    expect(causalNarrative.textContent).toContain("Doanh thu thuần giảm 460 triệu VNĐ (-18.4%, từ 2.50 tỷ VNĐ xuống 2.04 tỷ VNĐ).");
+    expect(causalNarrative.textContent).not.toContain("giảm -");
+    expect(causalNarrative.textContent).not.toContain("+85.9%");
+    expect(screen.getByText("Đóng góp: 85.9%")).toBeInTheDocument();
     expect(screen.queryByText("Chi tiết kỹ thuật")).not.toBeInTheDocument();
     expect(screen.queryByTestId("rca-steps-tree")).not.toBeInTheDocument();
     expect(screen.queryByTestId("rca-unexplored-branches")).not.toBeInTheDocument();
@@ -469,6 +472,72 @@ describe("RootCauseView (UC-05 attribution, OpenUI chart, false_premise & SQL dr
     render(<RootCauseView answer={answer} />);
 
     expect(screen.getByTestId("rca-offsetting-warning")).toBeInTheDocument();
+  });
+
+  it("prefers answer.narrativeVi when provided and formats formula factors with native units and axis tags", () => {
+    const answer = makeSampleRootCause({
+      baselineVal: 10_088_170_000,
+      currentVal: 8_475_650_000,
+      absDelta: -1_612_520_000,
+      pctDelta: -15.98,
+      narrativeVi: "Bản tóm tắt tự nhiên đã được xác minh.\n\nĐoạn giải thích thứ hai.",
+      primaryCauses: [
+        {
+          stepId: "step_factor_delivered_orders",
+          axis: "formula",
+          dimensionOrFactor: "delivered_orders",
+          dimensionValue: null,
+          dimensionPath: ["formula", "delivered_orders"],
+          delta: -689_248_718,
+          contributionPct: 42.74,
+          periodValues: { baseline: 16_519, current: 15_348 },
+          sql: "SELECT 1",
+          summaryVi: "Số lượng đơn giao thành công giảm từ 16.519 đơn xuống 15.348 đơn (-1.171 đơn, -7.1%), làm giảm 689.2 triệu VNĐ (chiếm 42.7% tổng biến động).",
+        },
+        {
+          stepId: "step_factor_return_deductions",
+          axis: "formula",
+          dimensionOrFactor: "return_deductions",
+          dimensionValue: null,
+          dimensionPath: ["formula", "return_deductions"],
+          delta: -219_107_000,
+          contributionPct: 13.59,
+          periodValues: { baseline: 0, current: 219_107_000 },
+          sql: "SELECT 2",
+          summaryVi: "Khoản khấu trừ do hoàn trả tăng từ 0 VNĐ lên 219.1 triệu VNĐ (+219.1 triệu VNĐ), làm giảm 219.1 triệu VNĐ (chiếm 13.6% tổng biến động).",
+        },
+        {
+          stepId: "step_channel_cua_hang",
+          axis: "dimension",
+          dimensionOrFactor: "channel",
+          dimensionValue: "Cửa hàng",
+          dimensionPath: ["Miền Trung", "Cửa hàng"],
+          delta: -245_369_000,
+          contributionPct: 15.22,
+          sql: "SELECT 3",
+          summaryVi: "Tổ hợp [Miền Trung > Cửa hàng]: giảm 245.4 triệu VNĐ (15.2% tổng biến động).",
+        },
+      ],
+    });
+
+    render(<RootCauseView answer={answer} />);
+
+    const narrative = screen.getByTestId("rca-causal-narrative");
+    expect(narrative).toHaveTextContent("Bản tóm tắt tự nhiên đã được xác minh.");
+    expect(narrative).toHaveTextContent("Đoạn giải thích thứ hai.");
+
+    const ordersCard = screen.getByTestId("rca-cause-card-step_factor_delivered_orders");
+    expect(ordersCard).toHaveTextContent("Yếu tố cấu thành");
+    expect(ordersCard).toHaveTextContent("Tác động: -689.2 triệu VNĐ");
+    expect(ordersCard).toHaveTextContent("Đóng góp: 42.7%");
+    expect(ordersCard).toHaveTextContent("16.519 đơn xuống 15.348 đơn");
+
+    const returnCard = screen.getByTestId("rca-cause-card-step_factor_return_deductions");
+    expect(returnCard).toHaveTextContent("tăng từ 0 VNĐ lên 219.1 triệu VNĐ");
+    expect(returnCard).not.toHaveTextContent("Giảm 219");
+
+    const dimCard = screen.getByTestId("rca-cause-card-step_channel_cua_hang");
+    expect(dimCard).toHaveTextContent("Phân khúc");
   });
 
   it("renders false_premise callout when actual delta contradicts the user's premise", () => {
