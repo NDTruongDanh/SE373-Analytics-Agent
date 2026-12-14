@@ -386,7 +386,18 @@ describe("definitionAnswer", () => {
       [TRACE_CHUNKS[0]!],
     );
     expect(bizPrompt.system).toContain("KHÔNG viết khối mã SQL");
-    expect(bizPrompt.system).toContain("Ví dụ giọng văn tự nhiên");
+    expect(bizPrompt.system).toContain("Ví dụ JSON đầu ra đúng định dạng và giọng văn tự nhiên:");
+    const examplePrefix = "Ví dụ JSON đầu ra đúng định dạng và giọng văn tự nhiên: ";
+    const exampleLine = bizPrompt.system
+      .split("\n")
+      .find((line) => line.startsWith(examplePrefix));
+    expect(exampleLine).toBeDefined();
+    const parsedExample = JSON.parse(exampleLine!.slice(examplePrefix.length)) as {
+      answer?: unknown;
+      usedChunkIds?: unknown;
+    };
+    expect(typeof parsedExample.answer).toBe("string");
+    expect(Array.isArray(parsedExample.usedChunkIds)).toBe(true);
 
     const techPrompt = buildDefinitionPromptMessages(
       baseState({ question: "Viết SQL tính khách hàng hoạt động?" }),
