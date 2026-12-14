@@ -179,7 +179,7 @@ export function resolveMultiTurnIntent(state: AgentState, proposal: MultiTurnPro
     const pendingClarification = options.length >= 2 && state.clarificationAttempts < 2
       ? {
           field: "metric" as const,
-          question: `Bạn muốn nói đến chỉ số nào: ${options.join(", ")}?`,
+          question: "Bạn muốn xem chỉ số nào?",
           options,
           attempts: state.clarificationAttempts,
         }
