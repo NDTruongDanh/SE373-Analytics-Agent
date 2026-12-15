@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
+  createTracedAlertSynthesisModel,
   InMemoryAlertHistoryStore,
   runAnomalyRunner,
   loadSubscriptionsConfigFile,
@@ -16,17 +17,9 @@ import {
   createLangSmithTracer,
   createSpanEmitter,
   flushLangSmith,
-  type AgentSpanEmitter,
 } from "@shared/agent/telemetry";
 import { callMcpTool, type TracerRunConfig } from "../packages/agent/src/mcpClient.js";
-import { createChatModel } from "../packages/agent/src/models/factory.js";
 import { loadSkill } from "../packages/agent/src/skills/loader.js";
-import {
-  estimateCostUsd,
-  modelFromMessage,
-  usageFromMessage,
-} from "../packages/agent/src/telemetry/usage.js";
-import type { ChatModelLike } from "../packages/agent/src/alerts/drillDown.js";
 import { AppStateStore } from "../apps/api/src/store/alertStore.js";
 
 try {
@@ -113,50 +106,6 @@ function createWebhookTransport(webhookUrl: string): SendAlertTransport {
   };
 }
 
-function createTracedSynthesisModel(
-  emit: AgentSpanEmitter,
-  callbacks?: unknown[],
-): ChatModelLike | undefined {
-  if (!process.env.AGENT_MODEL_API_KEY) {
-    return undefined;
-  }
-  const baseModel = createChatModel("synthesis");
-  const baseRecord = baseModel as unknown as { model?: string; modelName?: string };
-  const defaultModelId =
-    baseRecord.model ?? baseRecord.modelName ?? process.env.AGENT_MODEL_ID_SYNTHESIS;
-
-  const wrap = (target: ChatModelLike): ChatModelLike => ({
-    invoke: async (messages, options) => {
-      const startedAt = Date.now();
-      const invokeOpts =
-        callbacks && callbacks.length > 0
-          ? { ...(options ?? {}), callbacks }
-          : options;
-      const response = await target.invoke(messages, invokeOpts);
-      const usage = usageFromMessage(response);
-      const modelId = modelFromMessage(response) ?? defaultModelId;
-      const priced = estimateCostUsd(modelId, usage.inputTokens, usage.outputTokens);
-      emit.emitLlmCall("drilldown_synthesis", {
-        model: modelId,
-        inputTokens: usage.inputTokens,
-        outputTokens: usage.outputTokens,
-        estimatedCostUsd: priced.estimatedCostUsd,
-        pricingKnown: priced.pricingKnown,
-        durationMs: Date.now() - startedAt,
-      });
-      return response;
-    },
-    bindTools: (tools) => {
-      if (typeof target.bindTools === "function") {
-        return wrap(target.bindTools(tools) as unknown as ChatModelLike);
-      }
-      return wrap(target);
-    },
-  });
-
-  return wrap(baseModel as unknown as ChatModelLike);
-}
-
 function createMcpToolCaller(transport: TracerRunConfig): McpToolCaller {
   return {
     call: async (tool, args) => {
@@ -223,7 +172,7 @@ async function main(): Promise<void> {
     userId,
   });
   const callbacks = langsmithTracer ? [langsmithTracer] : undefined;
-  const synthesisModel = createTracedSynthesisModel(emit, callbacks);
+  const synthesisModel = createTracedAlertSynthesisModel(emit, callbacks);
 
   const transport: TracerRunConfig = {
     mcpUrl,

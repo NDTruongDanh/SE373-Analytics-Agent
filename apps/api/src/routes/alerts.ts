@@ -4,6 +4,7 @@ import path from "node:path";
 import { Router, type Request, type Response } from "express";
 import {
   AlertDateSchema,
+  createTracedAlertSynthesisModel,
   InMemoryAlertHistoryStore,
   JsonlDigestQueue,
   runAnomalyRunner,
@@ -13,6 +14,12 @@ import {
   ValidatedQueryExecutor,
   type McpToolCaller,
 } from "@shared/agent/queryExecutor";
+import {
+  createLangSmithTracer,
+  createSpanEmitter,
+  flushLangSmith,
+  type AgentSpanEmitter,
+} from "@shared/agent/telemetry";
 import { dbToolError } from "@shared/contracts";
 import { resolveDefaultClient } from "../principals.js";
 import type { AlertRunResult, AppContext } from "../types.js";
@@ -98,7 +105,12 @@ export function createAlertsRouter(ctx: AppContext): Router {
     dailyCache.set(date, { value, expiresAt: Date.now() + CACHE_TTL_MS });
   }
 
-  function createScannableExecutor(token: string, runId: string, userId: string): {
+  function createScannableExecutor(
+    token: string,
+    runId: string,
+    userId: string,
+    emit?: AgentSpanEmitter,
+  ): {
     mcpCaller: McpToolCaller;
     queryExecutor: ValidatedQueryExecutor;
   } {
@@ -121,6 +133,18 @@ export function createAlertsRouter(ctx: AppContext): Router {
     const queryExecutor = new ValidatedQueryExecutor({
       model: createDeterministicAlertModel(),
       mcp: mcpCaller,
+      ...(emit
+        ? {
+            emitSpan: (event) =>
+              emit({
+                node: event.node,
+                type: event.type,
+                durationMs: event.durationMs ?? 0,
+                payload: event.payload,
+                attempt: event.attempt,
+              }),
+          }
+        : {}),
     });
     return { mcpCaller, queryExecutor };
   }
@@ -147,39 +171,67 @@ export function createAlertsRouter(ctx: AppContext): Router {
     }
 
     const runId = randomUUID();
-    const { queryExecutor } = createScannableExecutor(token, runId, principal.userId);
-
+    const threadId = `alert:${principal.userId}:${runId}`;
     mkdirSync(ctx.tracesDir, { recursive: true });
+    const emit = createSpanEmitter({
+      runId,
+      threadId,
+      userId: principal.userId,
+      tracesDir: ctx.tracesDir,
+    });
+    const langsmithTracer = createLangSmithTracer({
+      runId,
+      threadId,
+      userId: principal.userId,
+    });
+    const callbacks = langsmithTracer ? [langsmithTracer] : undefined;
+    const synthesisModel = createTracedAlertSynthesisModel(emit, callbacks);
+    const { queryExecutor } = createScannableExecutor(token, runId, principal.userId, emit);
+
     const digestQueue = new JsonlDigestQueue(
       path.join(ctx.tracesDir, "pending_alert_digests.jsonl"),
     );
 
-    const result = await runAnomalyRunner({
-      ...(options.targetDate ? { targetDate: options.targetDate } : {}),
-      manual: options.manual,
-      flushDigest: options.flushDigest,
-      ...(options.subscriptionId ? { subscriptionId: options.subscriptionId } : {}),
-      queryExecutor,
-      queryPrincipal: { runId, userId: principal.userId },
-      historyStore: ctx.options.store ?? fallbackHistoryStore,
-      digestQueue,
-    });
+    let runStatus: "ok" | "error" = "ok";
+    try {
+      const result = await runAnomalyRunner({
+        ...(options.targetDate ? { targetDate: options.targetDate } : {}),
+        manual: options.manual,
+        flushDigest: options.flushDigest,
+        ...(options.subscriptionId ? { subscriptionId: options.subscriptionId } : {}),
+        queryExecutor,
+        queryPrincipal: { runId, userId: principal.userId },
+        historyStore: ctx.options.store ?? fallbackHistoryStore,
+        digestQueue,
+        ...(synthesisModel ? { model: synthesisModel } : {}),
+      });
 
-    return {
-      date: result.date,
-      checkedAt: new Date().toISOString(),
-      totalSubscriptions: result.totalSubscriptions,
-      evaluatedSubscriptions: result.evaluatedSubscriptions,
-      anomaliesDetected: result.anomaliesDetected,
-      alertsSent: result.alertsSent,
-      alertsQueued: result.alertsQueued,
-      alertsSkippedDuplicate: result.alertsSkippedDuplicate,
-      alertsBlocked: result.alertsBlocked,
-      ...(result.flushedDigestCount !== undefined
-        ? { flushedDigestCount: result.flushedDigestCount }
-        : {}),
-      alerts: result.sliceResults.flatMap((slice) => (slice.alert ? [slice.alert] : [])),
-    };
+      if (result.failures.length > 0) {
+        runStatus = "error";
+      }
+
+      return {
+        date: result.date,
+        checkedAt: new Date().toISOString(),
+        totalSubscriptions: result.totalSubscriptions,
+        evaluatedSubscriptions: result.evaluatedSubscriptions,
+        anomaliesDetected: result.anomaliesDetected,
+        alertsSent: result.alertsSent,
+        alertsQueued: result.alertsQueued,
+        alertsSkippedDuplicate: result.alertsSkippedDuplicate,
+        alertsBlocked: result.alertsBlocked,
+        ...(result.flushedDigestCount !== undefined
+          ? { flushedDigestCount: result.flushedDigestCount }
+          : {}),
+        alerts: result.sliceResults.flatMap((slice) => (slice.alert ? [slice.alert] : [])),
+      };
+    } catch (err) {
+      runStatus = "error";
+      throw err;
+    } finally {
+      emit.emitRunDone(runStatus);
+      await flushLangSmith().catch(() => {});
+    }
   }
 
   async function fetchCandidateDates(anchorDate: string): Promise<string[]> {

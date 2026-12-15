@@ -8,5 +8,6 @@ export * from "./drillDown.js";
 export * from "./dispatcher.js";
 export * from "./sendAlert.js";
 export * from "./runner.js";
+export * from "./synthesisModel.js";
 
 
