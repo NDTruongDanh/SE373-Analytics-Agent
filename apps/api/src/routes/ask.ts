@@ -4,7 +4,6 @@ import {
   BUDGET_DEFAULTS,
   compactTurnCheckpoint,
   createVizCancelledError,
-  routeQuestion,
   type AgentState,
 } from "@shared/agent";
 import {
@@ -134,7 +133,7 @@ export function createAskRouter(ctx: AppContext): Router {
             runId,
             threadId,
             userId: principal.userId,
-            route: routeQuestion(question),
+            route: "auto",
             maskedColumns: [],
           })
         : undefined;

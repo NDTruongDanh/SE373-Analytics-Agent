@@ -44,6 +44,8 @@ export interface BuildAppOptions {
   acquireThreadLock?: ThreadLockAcquirer;
   allowInMemoryLockForTests?: boolean;
   routes?: RootGraphDeps["routes"];
+  router?: RootGraphDeps["router"];
+  routerDeps?: RootGraphDeps["routerDeps"];
   textToSql?: RootGraphDeps["textToSql"];
   retrieve?: RetrieveFn;
   viz?: VizFn;

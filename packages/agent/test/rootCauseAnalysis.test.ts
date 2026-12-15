@@ -1,3 +1,4 @@
+import { FakeListChatModel } from "@langchain/core/utils/testing";
 import { describe, expect, it, vi } from "vitest";
 import { MemorySaver, StateGraph, START, END, type BaseCheckpointSaver } from "@langchain/langgraph";
 import {
@@ -42,7 +43,7 @@ import {
 } from "../src/subgraphs/rootCauseAnalysis.js";
 import { DEFAULT_ANOMALY_CATALOG } from "../src/alerts/catalog.js";
 import { RCA_ROUTE, TEXT_TO_SQL_ROUTE } from "../src/constants.js";
-import { routeQuestion } from "../src/router.js";
+import { buildRouterPromptMessages, routeQuestion } from "../src/router.js";
 import { createChatModel } from "../src/models/factory.js";
 import { buildRootGraph } from "../src/graph.js";
 import { pauseForApproval, resumeDecision, makeThreadId } from "../src/hitl.js";
@@ -56,13 +57,25 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
     userId: "user_analyst",
   };
 
-  it("routes Why/Variance questions to the RCA route via routeQuestion", () => {
-    expect(routeQuestion("Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?")).toBe(
-      RCA_ROUTE,
-    );
-    expect(routeQuestion("Tại sao giá trị đơn hàng trung bình (AOV) miền Nam tuần 39/2026 giảm?")).toBe(
-      RCA_ROUTE,
-    );
+  it("routes Why/Variance questions to the RCA route via routeQuestion", async () => {
+    const rcaModel = () =>
+      new FakeListChatModel({
+        responses: [JSON.stringify({ route: RCA_ROUTE, reason: "variance question" })],
+      });
+    expect(
+      await routeQuestion(
+        "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?",
+        null,
+        { model: rcaModel() },
+      ),
+    ).toBe(RCA_ROUTE);
+    expect(
+      await routeQuestion(
+        "Tại sao giá trị đơn hàng trung bình (AOV) miền Nam tuần 39/2026 giảm?",
+        null,
+        { model: rcaModel() },
+      ),
+    ).toBe(RCA_ROUTE);
   });
 
   it("loads root-cause-analysis skill and emits skill_call span at entry (AC1)", async () => {
@@ -1179,6 +1192,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
 
     const rootGraph = buildRootGraph({
       checkpointer: new MemorySaver(),
+      router: async () => ({ route: RCA_ROUTE }),
       routes: {
         [RCA_ROUTE]: rcaRuntime.entry,
       },
@@ -2114,26 +2128,55 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
   });
 
   it("T36-T13: routeQuestion classifies Why/Variance questions and integrates with rootGraph with no routing field", async () => {
-    expect(routeQuestion("Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?")).toBe(RCA_ROUTE);
-    expect(routeQuestion("Tại sao giá trị đơn hàng trung bình (AOV) miền Nam tuần 39/2026 giảm?")).toBe(RCA_ROUTE);
-    expect(routeQuestion("Nguyên nhân sụt giảm doanh thu Shopee là gì?")).toBe(RCA_ROUTE);
-    expect(routeQuestion("Why did revenue decrease in September?")).toBe(RCA_ROUTE);
-    expect(routeQuestion("Root cause of return rate variance")).toBe(RCA_ROUTE);
+    const modelFor = (route: typeof RCA_ROUTE | typeof TEXT_TO_SQL_ROUTE) =>
+      new FakeListChatModel({
+        responses: [JSON.stringify({ route, reason: "test classification" })],
+      });
 
-    // Standard queries use the text-to-sql route.
-    expect(routeQuestion("Tổng doanh thu tháng hiện tại")).toBe(TEXT_TO_SQL_ROUTE);
-    expect(routeQuestion("Top 5 sản phẩm bán chạy nhất tháng 8")).toBe(TEXT_TO_SQL_ROUTE);
+    expect(
+      await routeQuestion(
+        "Vì sao doanh thu thuần tháng 09/2026 giảm so với tháng 08/2026?",
+        null,
+        { model: modelFor(RCA_ROUTE) },
+      ),
+    ).toBe(RCA_ROUTE);
+    expect(
+      await routeQuestion(
+        "Tại sao giá trị đơn hàng trung bình (AOV) miền Nam tuần 39/2026 giảm?",
+        null,
+        { model: modelFor(RCA_ROUTE) },
+      ),
+    ).toBe(RCA_ROUTE);
+    expect(
+      await routeQuestion("Nguyên nhân sụt giảm doanh thu Shopee là gì?", null, {
+        model: modelFor(RCA_ROUTE),
+      }),
+    ).toBe(RCA_ROUTE);
+    expect(
+      await routeQuestion("Why did revenue decrease in September?", null, {
+        model: modelFor(RCA_ROUTE),
+      }),
+    ).toBe(RCA_ROUTE);
+    expect(
+      await routeQuestion("Root cause of return rate variance", null, {
+        model: modelFor(RCA_ROUTE),
+      }),
+    ).toBe(RCA_ROUTE);
 
-    // Definitions and column-level reasons belong to text-to-sql, not RCA.
-    expect(routeQuestion("Giải thích định nghĩa doanh thu thuần")).toBe(TEXT_TO_SQL_ROUTE);
-    expect(routeQuestion("Giải thích công thức tính AOV")).toBe(TEXT_TO_SQL_ROUTE);
-    expect(routeQuestion("Khách hàng hoạt động nghĩa là gì?")).toBe(TEXT_TO_SQL_ROUTE);
-    expect(routeQuestion("Khách hàng hoạt động được tính thế nào?")).toBe(TEXT_TO_SQL_ROUTE);
-    expect(routeQuestion("Lý do hủy đơn hàng phổ biến nhất trong quý 3 là gì?")).toBe(TEXT_TO_SQL_ROUTE);
-    expect(routeQuestion("Top 3 lý do khách hàng đổi trả hàng")).toBe(TEXT_TO_SQL_ROUTE);
-    expect(routeQuestion("Explain net revenue definition")).toBe(TEXT_TO_SQL_ROUTE);
-    expect(routeQuestion("Reason for cancelled orders in Q3")).toBe(TEXT_TO_SQL_ROUTE);
-    expect(routeQuestion("What is the formula for customer lifetime value?")).toBe(TEXT_TO_SQL_ROUTE);
+    // Standard queries and definitions use the text-to-sql route; verify prompt rules cover them.
+    const prompt = buildRouterPromptMessages("Giải thích định nghĩa doanh thu thuần");
+    expect(prompt.system).toContain("định nghĩa");
+    expect(prompt.system).toContain("lý do hủy đơn");
+    expect(
+      await routeQuestion("Tổng doanh thu tháng hiện tại", null, {
+        model: modelFor(TEXT_TO_SQL_ROUTE),
+      }),
+    ).toBe(TEXT_TO_SQL_ROUTE);
+    expect(
+      await routeQuestion("Giải thích định nghĩa doanh thu thuần", null, {
+        model: modelFor(TEXT_TO_SQL_ROUTE),
+      }),
+    ).toBe(TEXT_TO_SQL_ROUTE);
 
     // Root graph routes the question to the RCA handler with no routing field set by the caller.
     let rcaCalled = false;
@@ -2144,6 +2187,7 @@ describe("UC-05 Root Cause Analysis Subgraph (Issue #35)", () => {
 
     const rootGraph = buildRootGraph({
       checkpointer: new MemorySaver(),
+      routerDeps: { model: modelFor(RCA_ROUTE) },
       routes: {
         [RCA_ROUTE]: mockRcaEntry,
       },

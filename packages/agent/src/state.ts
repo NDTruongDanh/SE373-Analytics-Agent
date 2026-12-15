@@ -226,6 +226,11 @@ export interface RootRuntime {
   vizSignal?: AbortSignal;
 }
 
+export type RouterFn = (
+  state: AgentState,
+  rt: RootRuntime,
+) => Promise<AgentUpdate>;
+
 export type RetrieveFn = (
   state: AgentState,
   rt: RootRuntime,
