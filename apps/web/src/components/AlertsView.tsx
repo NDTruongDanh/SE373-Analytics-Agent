@@ -106,7 +106,8 @@ function formatAlertMessage(alert: AnomalyAlert): string {
     const abs = Math.abs(num).toFixed(1).replace(".", ",");
     return num >= 0 ? ` (tăng ${abs}% so với tuần trước)` : ` (giảm ${abs}% so với tuần trước)`;
   });
-  text = text.replace(/Vùng ảnh hưởng chính:\s*([^.]+)\.?/i, (_, seg: string) => {
+  text = text.replace(/\s*\(z=[^)]+\)/gi, "");
+  text = text.replace(/Vùng ảnh hưởng chính:\s*(.+?)\.?$/i, (_, seg: string) => {
     const natural = formatSegmentNatural(seg);
     return natural ? `Tập trung tại ${natural}.` : "";
   });
