@@ -3039,3 +3039,338 @@ describe("question-level SQL-fragment and repeat-after-denial refusals", () => {
     ).toBe(false);
   });
 });
+
+describe("explicit large-data confirmation flow", () => {
+  const netRevenueSearch = async (): Promise<SearchSemanticLayerChunk[]> => [
+    semanticChunk({
+      chunkId: "metric:net_revenue",
+      docType: "metric",
+      table: "order_items",
+      tables: ["order_items", "orders"],
+      metricName: "net_revenue",
+      content: "Metric net_revenue (Doanh thu thuần)",
+      score: 0.95,
+    }),
+    semanticChunk({
+      chunkId: "table:regions",
+      docType: "table",
+      table: "regions",
+      tables: ["regions"],
+      content: "Table regions",
+      score: 0.9,
+    }),
+    semanticChunk({
+      chunkId: "table:customers",
+      docType: "table",
+      table: "customers",
+      tables: ["customers"],
+      content: "Table customers",
+      score: 0.85,
+    }),
+    semanticChunk({
+      chunkId: "join_rule:orders_order_items",
+      docType: "join_rule",
+      table: "orders",
+      tables: ["orders", "order_items"],
+      content: "orders join order_items",
+      score: 0.8,
+    }),
+    semanticChunk({
+      chunkId: "join_rule:orders_customers_regions",
+      docType: "join_rule",
+      table: "orders",
+      tables: ["orders", "customers", "regions"],
+      content: "orders join customers join regions",
+      score: 0.8,
+    }),
+  ];
+
+  const catalogWithLargeFlags: CatalogTable[] = [
+    { name: "orders", schema: "public", description: "Orders" },
+    { name: "order_items", schema: "public", description: "Order items" },
+    { name: "customers", schema: "public", description: "Customers" },
+    { name: "regions", schema: "public", description: "Regions" },
+  ];
+
+  const unboundedNetRevenueSql =
+    "SELECT c.region_group, DATE_TRUNC('month', o.purchase_date) AS month, SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) JOIN public.customers c USING (customer_id) WHERE o.status IN ('delivered', 'returned') GROUP BY c.region_group, DATE_TRUNC('month', o.purchase_date)";
+
+  function makeLargeExecutor(boundedSql: string, runQueryCalls: string[], unboundedFirst = true) {
+    const mcp: McpToolCaller = {
+      call: async (tool, args) => {
+        if (tool === "describe_table") {
+          const table = String(args["table"]);
+          const isLarge = table === "orders" || table === "order_items";
+          const columns =
+            table === "orders"
+              ? [
+                  { name: "order_id", type: "text", nullable: false, sensitive: false, large: isLarge },
+                  { name: "customer_id", type: "text", nullable: false, sensitive: false, large: isLarge },
+                  { name: "status", type: "text", nullable: false, sensitive: false, large: isLarge },
+                  { name: "purchase_date", type: "timestamptz", nullable: false, sensitive: false, large: isLarge },
+                ]
+              : table === "order_items"
+                ? [
+                    { name: "order_item_id", type: "bigint", nullable: false, sensitive: false, large: isLarge },
+                    { name: "order_id", type: "text", nullable: false, sensitive: false, large: isLarge },
+                    { name: "price_vnd", type: "integer", nullable: false, sensitive: false, large: isLarge },
+                  ]
+                : [
+                    { name: "customer_id", type: "text", nullable: false, sensitive: false, large: false },
+                    { name: "province", type: "text", nullable: true, sensitive: false, large: false },
+                    { name: "region_group", type: "text", nullable: false, sensitive: false, large: false },
+                  ];
+          return { table, columns, primaryKey: [], foreignKeys: [] };
+        }
+        if (tool === "explain_query") {
+          return { estimatedCost: 300, estimatedRows: 100 };
+        }
+        if (tool === "run_query") {
+          runQueryCalls.push(String(args["sql"] ?? ""));
+          return {
+            columns: ["region_group", "month", "net_revenue_vnd"],
+            rows: [{ region_group: "Bắc", month: "2026-01-01", net_revenue_vnd: 1000 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 4,
+          };
+        }
+        throw new Error(`unexpected MCP tool: ${tool}`);
+      },
+    };
+    const pickPayload = (prompt: ModelInput) => {
+      const text = promptText(prompt);
+      const hasSelectedRange = text.includes("<user-selected-time-range>");
+      const sql = unboundedFirst && !hasSelectedRange ? unboundedNetRevenueSql : boundedSql;
+      return JSON.stringify({ sql, tablesUsed: ["order_items", "orders", "customers"] });
+    };
+    const sqlModel: ChatModelLike = {
+      invoke: async (prompt) => ({ content: pickPayload(prompt) }),
+      async *stream(prompt) {
+        yield { content: pickPayload(prompt) };
+      },
+      withStructuredOutput: () => ({
+        invoke: async (prompt) => JSON.parse(pickPayload(prompt)) as { sql: string; tablesUsed: string[] },
+      }),
+    };
+    const real = new ValidatedQueryExecutor({
+      model: sqlModel,
+      mcp,
+    });
+    return {
+      run: (input: Parameters<ValidatedQueryExecutor["run"]>[0]) => real.run(input),
+      timeRangeOptions: async () => ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"],
+    };
+  }
+
+  it("accepts 'cả năm 2026' in timeRange clarification, warns about long execution, and runs on approve", async () => {
+    const runQueryCalls: string[] = [];
+    const proposedSql =
+      "SELECT c.region_group, DATE_TRUNC('month', o.purchase_date) AS month, SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) JOIN public.customers c USING (customer_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= '2026-01-01' AND o.purchase_date < '2027-01-01' GROUP BY c.region_group, DATE_TRUNC('month', o.purchase_date)";
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: netRevenueSearch }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => catalogWithLargeFlags,
+        semanticSearch: netRevenueSearch,
+        intentModel: makeIntentModel({
+          metric: "net_revenue",
+          dimensions: ["region_group", "month"],
+          filters: [],
+          timeRange: null,
+          requestedMetrics: ["net_revenue"],
+          schemaEntities: ["order_items", "orders", "regions"],
+          queryMode: "standard_query",
+        }).model,
+        executor: makeLargeExecutor(proposedSql, runQueryCalls),
+      },
+    });
+
+    const cfg = runConfig("t-whole-2026-approve", "r-whole-2026-approve", "default");
+    const first = (await graph.invoke(
+      {
+        question: "So sánh tổng doanh thu thuần giữa các khu vực Bắc, Trung, Nam theo tháng?",
+        route: "text-to-sql",
+      },
+      cfg,
+    )) as { __interrupt__?: Array<{ value: Record<string, unknown> }> };
+    expect(first.__interrupt__?.[0]?.value["action"]).toBe("clarify_then_query");
+
+    const second = (await graph.invoke(new Command({ resume: "cả năm 2026" }), cfg)) as {
+      __interrupt__?: Array<{ value: Record<string, unknown> }>;
+    };
+    expect(second.__interrupt__?.[0]?.value["action"]).toBe("confirm_large_query");
+    expect(String(second.__interrupt__?.[0]?.value["reason"] ?? "")).toMatch(/mất nhiều thời gian/i);
+    expect(runQueryCalls).toHaveLength(0);
+
+    const done = await graph.invoke(new Command({ resume: "approve" }), cfg);
+    expect(done.status).toBe("ok");
+    expect(done.intent.timeRange).toBe("2026-01-01/2027-01-01");
+    expect(runQueryCalls).toHaveLength(1);
+    expect(runQueryCalls[0]).toContain("2026-01-01");
+    expect(runQueryCalls[0]).toContain("2027-01-01");
+  });
+
+  it("cancels cleanly without calling run_query when user rejects confirm_large_query after 'cả năm 2026'", async () => {
+    const runQueryCalls: string[] = [];
+    const proposedSql =
+      "SELECT c.region_group, DATE_TRUNC('month', o.purchase_date) AS month, SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) JOIN public.customers c USING (customer_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= '2026-01-01' AND o.purchase_date < '2027-01-01' GROUP BY c.region_group, DATE_TRUNC('month', o.purchase_date)";
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: netRevenueSearch }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => catalogWithLargeFlags,
+        semanticSearch: netRevenueSearch,
+        intentModel: makeIntentModel({
+          metric: "net_revenue",
+          dimensions: ["region_group", "month"],
+          filters: [],
+          timeRange: null,
+          requestedMetrics: ["net_revenue"],
+          schemaEntities: ["order_items", "orders", "regions"],
+          queryMode: "standard_query",
+        }).model,
+        executor: makeLargeExecutor(proposedSql, runQueryCalls),
+      },
+    });
+
+    const cfg = runConfig("t-whole-2026-reject", "r-whole-2026-reject", "default");
+    await graph.invoke(
+      {
+        question: "So sánh tổng doanh thu thuần giữa các khu vực Bắc, Trung, Nam theo tháng?",
+        route: "text-to-sql",
+      },
+      cfg,
+    );
+    const second = (await graph.invoke(new Command({ resume: "cả năm 2026" }), cfg)) as {
+      __interrupt__?: Array<{ value: Record<string, unknown> }>;
+    };
+    expect(second.__interrupt__?.[0]?.value["action"]).toBe("confirm_large_query");
+
+    const cancelled = await graph.invoke(new Command({ resume: "reject" }), cfg);
+    expect(cancelled.status).toBe("needs_clarification");
+    expect(cancelled.answerText).toMatch(/hủy/i);
+    expect(runQueryCalls).toHaveLength(0);
+  });
+
+  it("warns and waits for approval when the initial question directly asks for whole 2026 or all data", async () => {
+    const runQueryCalls: string[] = [];
+    const wideSql =
+      "SELECT c.region_group, DATE_TRUNC('month', o.purchase_date) AS month, SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) JOIN public.customers c USING (customer_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= '2026-01-01' AND o.purchase_date < '2027-01-01' GROUP BY c.region_group, DATE_TRUNC('month', o.purchase_date)";
+    const graphWide = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: netRevenueSearch }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => catalogWithLargeFlags,
+        semanticSearch: netRevenueSearch,
+        intentModel: makeIntentModel({
+          metric: "net_revenue",
+          dimensions: ["region_group", "month"],
+          filters: [],
+          timeRange: "2026-01-01/2027-01-01",
+          requestedMetrics: ["net_revenue"],
+          schemaEntities: ["order_items", "orders", "regions"],
+          queryMode: "standard_query",
+        }).model,
+        executor: makeLargeExecutor(wideSql, runQueryCalls, false),
+      },
+    });
+    const wideCfg = runConfig("t-direct-wide", "r-direct-wide", "default");
+    const widePaused = (await graphWide.invoke(
+      {
+        question: "So sánh tổng doanh thu thuần giữa các khu vực Bắc, Trung, Nam theo tháng cả năm 2026?",
+        route: "text-to-sql",
+      },
+      wideCfg,
+    )) as { __interrupt__?: Array<{ value: Record<string, unknown> }> };
+    expect(widePaused.__interrupt__?.[0]?.value["action"]).toBe("confirm_large_query");
+    expect(runQueryCalls).toHaveLength(0);
+
+    const wideDone = await graphWide.invoke(new Command({ resume: "approve" }), wideCfg);
+    expect(wideDone.status).toBe("ok");
+    expect(runQueryCalls).toHaveLength(1);
+    expect(wideDone.budget.deadlineMs).toBeGreaterThan(Date.now() + 180_000);
+
+    const allTimeRuns: string[] = [];
+    const allTimeSql =
+      "SELECT c.region_group, SUM(oi.price_vnd) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) JOIN public.customers c USING (customer_id) GROUP BY c.region_group";
+    const graphAll = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: netRevenueSearch }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => catalogWithLargeFlags,
+        semanticSearch: netRevenueSearch,
+        intentModel: makeIntentModel({
+          metric: "net_revenue",
+          dimensions: ["region_group"],
+          filters: [],
+          timeRange: null,
+          requestedMetrics: ["net_revenue"],
+          schemaEntities: ["order_items", "orders", "regions"],
+          queryMode: "standard_query",
+        }).model,
+        executor: makeLargeExecutor(allTimeSql, allTimeRuns, false),
+      },
+    });
+    const allCfg = runConfig("t-direct-all", "r-direct-all", "default");
+    const allPaused = (await graphAll.invoke(
+      {
+        question: "Tổng doanh thu thuần theo khu vực trên toàn bộ dữ liệu?",
+        route: "text-to-sql",
+      },
+      allCfg,
+    )) as { __interrupt__?: Array<{ value: Record<string, unknown> }> };
+    expect(allPaused.__interrupt__?.[0]?.value["action"]).toBe("confirm_large_query");
+    expect(allTimeRuns).toHaveLength(0);
+
+    const allDone = await graphAll.invoke(new Command({ resume: "approve" }), allCfg);
+    expect(allDone.status).toBe("ok");
+    expect(allTimeRuns).toHaveLength(1);
+  });
+
+  it("runs a custom narrow clarification reply like 'quý 2/2026' without extra large-query confirmation", async () => {
+    const runQueryCalls: string[] = [];
+    const q2Sql =
+      "SELECT c.region_group, DATE_TRUNC('month', o.purchase_date) AS month, SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) JOIN public.customers c USING (customer_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= '2026-04-01' AND o.purchase_date < '2026-07-01' GROUP BY c.region_group, DATE_TRUNC('month', o.purchase_date)";
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search: netRevenueSearch }),
+      synthesize: createAnswerSynthesizer(),
+      textToSql: {
+        listTables: async () => catalogWithLargeFlags,
+        semanticSearch: netRevenueSearch,
+        intentModel: makeIntentModel({
+          metric: "net_revenue",
+          dimensions: ["region_group", "month"],
+          filters: [],
+          timeRange: null,
+          requestedMetrics: ["net_revenue"],
+          schemaEntities: ["order_items", "orders", "regions"],
+          queryMode: "standard_query",
+        }).model,
+        executor: makeLargeExecutor(q2Sql, runQueryCalls),
+      },
+    });
+
+    const cfg = runConfig("t-narrow-q2", "r-narrow-q2", "default");
+    const first = (await graph.invoke(
+      {
+        question: "So sánh tổng doanh thu thuần giữa các khu vực Bắc, Trung, Nam theo tháng?",
+        route: "text-to-sql",
+      },
+      cfg,
+    )) as { __interrupt__?: Array<{ value: Record<string, unknown> }> };
+    expect(first.__interrupt__?.[0]?.value["action"]).toBe("clarify_then_query");
+
+    const done = await graph.invoke(new Command({ resume: "quý 2/2026" }), cfg);
+    expect((done as { __interrupt__?: unknown[] })["__interrupt__"]).toBeUndefined();
+    expect(done.status).toBe("ok");
+    expect(done.intent.timeRange).toBe("2026-04-01/2026-07-01");
+    expect(runQueryCalls).toHaveLength(1);
+  });
+});

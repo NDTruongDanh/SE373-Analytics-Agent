@@ -603,7 +603,7 @@ export function localQuerySafetyGate(
   guard: GuardSuccess,
   catalog: SchemaCatalog,
   joinRules?: readonly SemanticJoinRuleMeta[],
-  options?: { userTimeRange?: string | null },
+  options?: { userTimeRange?: string | null; allowUnboundedLargeAggregate?: boolean },
 ): SafetyGateResult {
   const badJoin = unconditionedJoin(guard.ast, sql);
   if (badJoin) {
@@ -677,6 +677,9 @@ export function localQuerySafetyGate(
           `Không được trích xuất dòng thô của bảng lớn "${table}" khi thiếu bộ lọc purchase_date theo khoảng thời gian. Hãy yêu cầu một chỉ số tổng hợp hoặc bổ sung khoảng thời gian cụ thể.`,
         ),
       };
+    }
+    if (options?.allowUnboundedLargeAggregate) {
+      return { verdict: "pass", sql };
     }
     return {
       verdict: "needs_clarification",

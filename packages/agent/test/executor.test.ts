@@ -1909,3 +1909,180 @@ describe("ValidatedQueryExecutor empty ungrouped aggregate handling", () => {
     expect(result.rows).toEqual([{ val: 0 }]);
   });
 });
+
+describe("ValidatedQueryExecutor large-query confirmation gate", () => {
+  const LARGE_ORDERS_COLUMNS = [
+    { name: "status", type: "text", nullable: true, sensitive: false, large: true },
+    { name: "purchase_date", type: "timestamp", nullable: true, sensitive: false, large: true },
+  ];
+  const describeLarge = (args: Record<string, unknown>) => ({
+    table: String(args["table"]),
+    columns: LARGE_ORDERS_COLUMNS,
+    primaryKey: [],
+    foreignKeys: [],
+  });
+  const costPolicy = {
+    version: 1 as const,
+    default: { maxEstimatedCost: 1000, maxEstimatedRows: 5000 },
+  };
+  const wideSql =
+    "SELECT status, COUNT(*) AS n FROM orders WHERE purchase_date >= '2026-01-01' AND purchase_date < '2027-01-01' GROUP BY status";
+
+  it("warns and waits for approval on a wide range over a large table, executing when approved and cancelling without run_query when rejected", async () => {
+    const makeMcp = () =>
+      new StubMcpCaller({
+        describe_table: describeLarge,
+        explain_query: () => ({ estimatedCost: 200, estimatedRows: 500 }),
+        run_query: () => ({
+          columns: ["status", "n"],
+          rows: [{ status: "delivered", n: 100 }],
+          rowCount: 1,
+          truncated: false,
+          maskedColumns: [],
+          durationMs: 4,
+        }),
+      });
+
+    const reviews: Array<{ action: string; reason: string }> = [];
+    const approvedMcp = makeMcp();
+    const approved = await new ValidatedQueryExecutor({
+      model: new FakeChatModel([]),
+      mcp: approvedMcp,
+      costPolicy,
+    }).run({
+      question: "Đếm đơn hàng theo trạng thái cả năm 2026?",
+      initialSql: wideSql,
+      timeRange: "2026-01-01/2027-01-01",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      confirmLargeQuery: (review) => {
+        reviews.push({ action: review.action, reason: review.reason });
+        return "approve";
+      },
+    });
+    expect(approved.status).toBe("ok");
+    expect(reviews).toHaveLength(1);
+    expect(reviews[0]?.action).toBe("confirm_large_query");
+    expect(reviews[0]?.reason).toMatch(/lượng dữ liệu lớn/i);
+    expect(approvedMcp.calls.map((c) => c.tool)).toContain("run_query");
+
+    const rejectedMcp = makeMcp();
+    const rejected = await new ValidatedQueryExecutor({
+      model: new FakeChatModel([]),
+      mcp: rejectedMcp,
+      costPolicy,
+    }).run({
+      question: "Đếm đơn hàng theo trạng thái cả năm 2026?",
+      initialSql: wideSql,
+      timeRange: "2026-01-01/2027-01-01",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      confirmLargeQuery: () => "reject",
+    });
+    expect(rejected).toMatchObject({
+      status: "needs_clarification",
+      largeQueryCancelled: true,
+    });
+    expect(rejectedMcp.calls.map((c) => c.tool)).not.toContain("run_query");
+  });
+
+  it("supports confirmLargeQuery on costBreach while preserving legacy cost-ceiling behavior when confirmLargeQuery is omitted", async () => {
+    const makeOverCostMcp = () =>
+      new StubMcpCaller({
+        describe_table: describeLarge,
+        explain_query: () => ({ estimatedCost: 5000, estimatedRows: 10000 }),
+        run_query: () => ({
+          columns: ["status", "n"],
+          rows: [{ status: "delivered", n: 42 }],
+          rowCount: 1,
+          truncated: false,
+          maskedColumns: [],
+          durationMs: 4,
+        }),
+      });
+
+    const approvedMcp = makeOverCostMcp();
+    const approved = await new ValidatedQueryExecutor({
+      model: new FakeChatModel([]),
+      mcp: approvedMcp,
+      costPolicy,
+    }).run({
+      question: "Đếm đơn cả năm 2026",
+      initialSql: wideSql,
+      timeRange: "2026-01-01/2027-01-01",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      confirmLargeQuery: () => "approve",
+    });
+    expect(approved.status).toBe("ok");
+    expect(approvedMcp.calls.map((c) => c.tool)).toContain("run_query");
+
+    const rejectedMcp = makeOverCostMcp();
+    const rejected = await new ValidatedQueryExecutor({
+      model: new FakeChatModel([]),
+      mcp: rejectedMcp,
+      costPolicy,
+    }).run({
+      question: "Đếm đơn cả năm 2026",
+      initialSql: wideSql,
+      timeRange: "2026-01-01/2027-01-01",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      confirmLargeQuery: () => "reject",
+    });
+    expect(rejected).toMatchObject({ status: "needs_clarification", largeQueryCancelled: true });
+    expect(rejectedMcp.calls.map((c) => c.tool)).not.toContain("run_query");
+
+    const legacyMcp = makeOverCostMcp();
+    const legacy = await new ValidatedQueryExecutor({
+      model: new FakeChatModel([]),
+      mcp: legacyMcp,
+      costPolicy,
+    }).run({
+      question: "Đếm đơn cả năm 2026",
+      initialSql: wideSql,
+      timeRange: "2026-01-01/2027-01-01",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+    });
+    expect(legacy.status).toBe("needs_clarification");
+    if (legacy.status === "needs_clarification") {
+      expect(legacy.reason).toContain("exceeds the 1000 ceiling");
+    }
+    expect(legacyMcp.calls.map((c) => c.tool)).not.toContain("run_query");
+  });
+
+  it("skips confirmLargeQuery when largeQueryApproved is already true", async () => {
+    let confirmCalls = 0;
+    const mcp = new StubMcpCaller({
+      describe_table: describeLarge,
+      explain_query: () => ({ estimatedCost: 5000, estimatedRows: 10000 }),
+      run_query: () => ({
+        columns: ["status", "n"],
+        rows: [{ status: "delivered", n: 42 }],
+        rowCount: 1,
+        truncated: false,
+        maskedColumns: [],
+        durationMs: 4,
+      }),
+    });
+    const result = await new ValidatedQueryExecutor({
+      model: new FakeChatModel([]),
+      mcp,
+      costPolicy,
+    }).run({
+      question: "Đếm đơn cả năm 2026",
+      initialSql: wideSql,
+      timeRange: "2026-01-01/2027-01-01",
+      candidateTables: ["orders"],
+      principal: PRINCIPAL,
+      largeQueryApproved: true,
+      confirmLargeQuery: () => {
+        confirmCalls += 1;
+        return "reject";
+      },
+    });
+    expect(result.status).toBe("ok");
+    expect(confirmCalls).toBe(0);
+  });
+});

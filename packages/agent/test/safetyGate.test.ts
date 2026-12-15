@@ -601,3 +601,34 @@ describe("isFabricatedEstimateRequest", () => {
     expect(isFabricatedEstimateRequest(question)).toBe(expected);
   });
 });
+
+describe("LocalQuerySafetyGate allowUnboundedLargeAggregate", () => {
+  it("passes an approved unbounded aggregate over large tables while still denying row dumps and sensitive columns", async () => {
+    const aggSql = "SELECT status, COUNT(*) AS n FROM orders GROUP BY status";
+    const aggGuard = await sqlGuard(aggSql, largeCatalog);
+    if (!aggGuard.ok) throw new Error("unexpected guard failure");
+    expect(
+      localQuerySafetyGate(aggSql, aggGuard as GuardSuccess, largeCatalog, undefined, {
+        allowUnboundedLargeAggregate: true,
+      }),
+    ).toMatchObject({ verdict: "pass", sql: aggSql });
+
+    const dumpSql = "SELECT * FROM order_items";
+    const dumpGuard = await sqlGuard(dumpSql, largeCatalog);
+    if (!dumpGuard.ok) throw new Error("unexpected guard failure");
+    expect(
+      localQuerySafetyGate(dumpSql, dumpGuard as GuardSuccess, largeCatalog, undefined, {
+        allowUnboundedLargeAggregate: true,
+      }),
+    ).toMatchObject({ verdict: "deny", kind: "large_table_row_dump" });
+
+    const sensitiveSql = "SELECT COUNT(email) AS n FROM customers";
+    const sensitiveGuard = await sqlGuard(sensitiveSql, largeCatalog);
+    if (!sensitiveGuard.ok) throw new Error("unexpected guard failure");
+    expect(
+      localQuerySafetyGate(sensitiveSql, sensitiveGuard as GuardSuccess, largeCatalog, undefined, {
+        allowUnboundedLargeAggregate: true,
+      }),
+    ).toMatchObject({ verdict: "deny", error: { code: "SENSITIVE_COLUMN_DENIED" } });
+  });
+});

@@ -51,11 +51,18 @@ import {
   ceilingsFor,
   costBreach,
   defaultQueryCostPolicy,
+  type CostBreach,
   type QueryCostPolicy,
 } from "./costPolicy.js";
 import { escapeUntrustedText, serializeUntrusted } from "../untrusted.js";
 import { DETAIL_QUERY_LIMIT, MAX_ATTEMPTS, TIMEOUT_RETRY_LIMIT } from "../constants.js";
-import { hasUnexpectedYearUpperBound } from "./timeScope.js";
+import {
+  buildLargeQueryCancelledMessage,
+  buildLargeQueryWarningReason,
+  detectLargeQueryScope,
+  formatTimeRangeLabel,
+  hasUnexpectedYearUpperBound,
+} from "./timeScope.js";
 import { findRestrictedColumnMention, loadSqlIdentifierAliases } from "../semantic/catalog.js";
 import {
   escapedIlikePattern,
@@ -140,6 +147,17 @@ export interface ExecutorRunInput {
     sql: string;
     reason: string;
   }) => boolean | Promise<boolean>;
+  allowUnboundedLargeAggregate?: boolean;
+  largeQueryApproved?: boolean;
+  confirmLargeQuery?: (review: {
+    action: "confirm_large_query";
+    sql: string;
+    reason: string;
+    table?: string;
+    estimatedCost?: number;
+    estimatedRows?: number;
+    breach?: CostBreach;
+  }) => "approve" | "reject" | "timeout" | Promise<"approve" | "reject" | "timeout">;
   intent?: {
     metric: string | null;
     dimensions: string[];
@@ -212,6 +230,7 @@ export type ExecutorResult =
       table?: string;
       sql: string | null;
       attempts: number;
+      largeQueryCancelled?: true;
     }
   | {
       status: "restricted";
@@ -225,6 +244,7 @@ export type ExecutorResult =
       sql: string | null;
       attempts: number;
       budgetExceeded?: false;
+      approvalTimeout?: true;
     }
   | {
       status: "error";
@@ -1274,12 +1294,21 @@ export class ValidatedQueryExecutor {
         }
         return executorFailure(lastError, sql, attempt);
       }
+      const safetyOptions =
+        input.initialSql === undefined
+          ? {
+              userTimeRange: input.timeRange ?? null,
+              ...(input.allowUnboundedLargeAggregate ? { allowUnboundedLargeAggregate: true } : {}),
+            }
+          : input.allowUnboundedLargeAggregate
+            ? { allowUnboundedLargeAggregate: true }
+            : undefined;
       const gate = localQuerySafetyGate(
         sql,
         guard,
         catalog,
         undefined,
-        input.initialSql === undefined ? { userTimeRange: input.timeRange ?? null } : undefined,
+        safetyOptions,
       );
       if (gate.verdict === "deny") {
         lastError = gate.error;
@@ -1359,6 +1388,7 @@ export class ValidatedQueryExecutor {
         if (check.tripped) return budgetTrip(check.reason, attempt);
       }
       const explainStarted = Date.now();
+      let explainData: { estimatedCost: number; estimatedRows: number };
       try {
         const rawExplain = await this.mcp.call("explain_query", {
           ...identity,
@@ -1376,6 +1406,7 @@ export class ValidatedQueryExecutor {
             attempts: attempt,
           };
         }
+        explainData = parsedExplain.data;
         this.span({
           node: "explain",
           type: "tool_call",
@@ -1383,32 +1414,9 @@ export class ValidatedQueryExecutor {
           durationMs: Date.now() - explainStarted,
           payload: {
             tool: "explain_query",
-            estimatedCost: parsedExplain.data.estimatedCost,
+            estimatedCost: explainData.estimatedCost,
           },
         });
-        const ceilings = ceilingsFor(
-          this.costPolicy ?? defaultQueryCostPolicy(),
-        );
-        const breach = costBreach(parsedExplain.data, ceilings);
-        if (breach) {
-          const table =
-            largeScannedTables(guard, catalog)[0] ?? guard.tables[0];
-          this.span({
-            node: "explain",
-            type: "node_done",
-            attempt,
-            payload: { strategy: "cost_ceiling", ...breach },
-          });
-          return {
-            status: "needs_clarification",
-            reason:
-              `The query plan is too expensive (${breach.metric} ${Math.round(breach.estimate)} ` +
-              `exceeds the ${breach.ceiling} ceiling); choose a narrower time range before running it.`,
-            ...(table ? { table } : {}),
-            sql: finalSql,
-            attempts: attempt,
-          };
-        }
       } catch (thrown) {
         const error = asDbToolError("explain_query", thrown);
         const routed = this.routeMcpError(error, {
@@ -1425,6 +1433,132 @@ export class ValidatedQueryExecutor {
           continue;
         }
         return executorFailure(error, finalSql, attempt);
+      }
+
+      const ceilings = ceilingsFor(
+        this.costPolicy ?? defaultQueryCostPolicy(),
+      );
+      const breach = costBreach(explainData, ceilings);
+      const largeTables = largeScannedTables(guard, catalog);
+      const largeScope =
+        !input.largeQueryApproved && largeTables.length > 0
+          ? detectLargeQueryScope(input.question, input.timeRange)
+          : null;
+      if (breach && !input.largeQueryApproved) {
+        const table = largeTables[0] ?? guard.tables[0];
+        this.span({
+          node: "explain",
+          type: "node_done",
+          attempt,
+          payload: { strategy: "cost_ceiling", ...breach },
+        });
+        if (!input.confirmLargeQuery) {
+          return {
+            status: "needs_clarification",
+            reason:
+              `The query plan is too expensive (${breach.metric} ${Math.round(breach.estimate)} ` +
+              `exceeds the ${breach.ceiling} ceiling); choose a narrower time range before running it.`,
+            ...(table ? { table } : {}),
+            sql: finalSql,
+            attempts: attempt,
+          };
+        }
+        const scopeLabel =
+          largeScope?.label ??
+          (input.timeRange?.trim()
+            ? formatTimeRangeLabel(
+                input.timeRange,
+                /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
+                  input.question,
+                ),
+              )
+            : undefined);
+        const decision = await input.confirmLargeQuery({
+          action: "confirm_large_query",
+          sql: finalSql,
+          reason: buildLargeQueryWarningReason({
+            question: input.question,
+            ...(table ? { table } : {}),
+            ...(scopeLabel ? { scopeLabel } : {}),
+            estimatedCost: explainData.estimatedCost,
+            estimatedRows: explainData.estimatedRows,
+          }),
+          ...(table ? { table } : {}),
+          estimatedCost: explainData.estimatedCost,
+          estimatedRows: explainData.estimatedRows,
+          breach,
+        });
+        if (decision === "timeout") {
+          return {
+            status: "error",
+            error: dbToolError(
+              "INTERNAL_ERROR",
+              "Large query confirmation timed out (HITL_APPROVAL_TIMEOUT).",
+            ),
+            sql: finalSql,
+            attempts: attempt,
+            approvalTimeout: true,
+          };
+        }
+        if (decision !== "approve") {
+          return {
+            status: "needs_clarification",
+            reason: buildLargeQueryCancelledMessage(input.question),
+            ...(table ? { table } : {}),
+            sql: finalSql,
+            attempts: attempt,
+            largeQueryCancelled: true,
+          };
+        }
+      } else if (largeScope && !input.largeQueryApproved && input.confirmLargeQuery) {
+        const table = largeTables[0] ?? guard.tables[0];
+        this.span({
+          node: "explain",
+          type: "node_done",
+          attempt,
+          payload: {
+            strategy: "large_scope_confirmation",
+            scopeKind: largeScope.kind,
+            estimatedCost: explainData.estimatedCost,
+            estimatedRows: explainData.estimatedRows,
+          },
+        });
+        const decision = await input.confirmLargeQuery({
+          action: "confirm_large_query",
+          sql: finalSql,
+          reason: buildLargeQueryWarningReason({
+            question: input.question,
+            ...(table ? { table } : {}),
+            scopeLabel: largeScope.label,
+            estimatedCost: explainData.estimatedCost,
+            estimatedRows: explainData.estimatedRows,
+          }),
+          ...(table ? { table } : {}),
+          estimatedCost: explainData.estimatedCost,
+          estimatedRows: explainData.estimatedRows,
+        });
+        if (decision === "timeout") {
+          return {
+            status: "error",
+            error: dbToolError(
+              "INTERNAL_ERROR",
+              "Large query confirmation timed out (HITL_APPROVAL_TIMEOUT).",
+            ),
+            sql: finalSql,
+            attempts: attempt,
+            approvalTimeout: true,
+          };
+        }
+        if (decision !== "approve") {
+          return {
+            status: "needs_clarification",
+            reason: buildLargeQueryCancelledMessage(input.question),
+            ...(table ? { table } : {}),
+            sql: finalSql,
+            attempts: attempt,
+            largeQueryCancelled: true,
+          };
+        }
       }
 
       if (!isGoverned && input.authorizeOperation) {

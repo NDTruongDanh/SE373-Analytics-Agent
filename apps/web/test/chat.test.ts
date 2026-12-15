@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   chatReducer,
   clarificationFrom,
+  describeSseEvent,
   extractAnswerArtifacts,
   extractRootCausePayload,
   extractVizPayload,
@@ -9,6 +10,7 @@ import {
   operationApprovalFrom,
   planReviewFrom,
 } from "../src/chat.js";
+import { formatClarificationOption } from "../src/lib/vietnameseLabels.js";
 import type { AnalysisPlan, RootCauseAnswer, SseProgressEvent } from "@shared/contracts";
 
 const event = (name: SseProgressEvent["event"], data: unknown, runId = "run-1", threadId = "thread-1"): SseProgressEvent =>
@@ -298,5 +300,51 @@ describe("chat state", () => {
     });
     expect(state.phase).toBe("completed");
     expect(state.operationApproval).toBeNull();
+  });
+
+  it("handles confirm_large_query transition after clarification and formats wide/all-time labels", () => {
+    expect(
+      describeSseEvent(event("interrupt_waiting", { action: "confirm_large_query" })).label,
+    ).toContain("Truy vấn dữ liệu lớn");
+
+    expect(formatClarificationOption("ALL_TIME")).toBe("Toàn bộ dữ liệu");
+    expect(formatClarificationOption(">=2025-01-01")).toBe("Từ 01/01/2025");
+    expect(formatClarificationOption("<2025-01-01")).toBe("Trước 01/01/2025");
+
+    let state = chatReducer(initialChat, { type: "start" });
+    state = chatReducer(state, {
+      type: "event",
+      event: {
+        ...event("interrupt_waiting", {
+          action: "clarify_then_query",
+          pendingClarification: {
+            field: "timeRange",
+            question: "Chọn khoảng thời gian?",
+            options: ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"],
+          },
+        }),
+        checkpointId: "ckpt-clarify-1",
+      },
+    });
+    expect(state.clarification?.field).toBe("timeRange");
+
+    state = chatReducer(state, { type: "resume" });
+    state = chatReducer(state, {
+      type: "event",
+      event: {
+        ...event("interrupt_waiting", {
+          action: "confirm_large_query",
+          reason: "Truy vấn xử lý lượng dữ liệu lớn và có thể mất nhiều thời gian.",
+        }),
+        checkpointId: "ckpt-confirm-2",
+      },
+    });
+    expect(state.phase).toBe("waiting");
+    expect(state.clarification).toBeNull();
+    expect(state.operationApproval).toEqual({
+      action: "confirm_large_query",
+      reason: "Truy vấn xử lý lượng dữ liệu lớn và có thể mất nhiều thời gian.",
+      checkpointId: "ckpt-confirm-2",
+    });
   });
 });

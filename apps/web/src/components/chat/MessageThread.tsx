@@ -706,7 +706,11 @@ export function MessageThread({
                   value={customClarification}
                   disabled={busy}
                   onChange={(event) => setCustomClarification(event.target.value)}
-                  placeholder="Hoặc nhập nội dung làm rõ khác..."
+                  placeholder={
+                    state.clarification.field === "timeRange"
+                      ? "Hoặc nhập khoảng thời gian khác (vd: cả năm 2026, tháng 8/2026, toàn bộ)..."
+                      : "Hoặc nhập nội dung làm rõ khác..."
+                  }
                   aria-label="Phản hồi làm rõ tùy chỉnh"
                   className="min-w-0 flex-[1_1_12rem]"
                 />
@@ -749,14 +753,30 @@ export function MessageThread({
                   variant="warning"
                   size="sm"
                   icon={<ShieldCheck className="size-3" aria-hidden="true" />}
-                  text="Phê duyệt thao tác trong phiên"
+                  text={
+                    state.operationApproval.action === "confirm_large_query"
+                      ? "Cảnh báo truy vấn dữ liệu lớn"
+                      : "Phê duyệt thao tác trong phiên"
+                  }
                 />
-                <Tag variant="neutral" size="sm" text={state.operationApproval.action} />
+                <Tag
+                  variant="neutral"
+                  size="sm"
+                  text={
+                    state.operationApproval.action === "confirm_large_query"
+                      ? "Có thể mất nhiều thời gian"
+                      : state.operationApproval.action
+                  }
+                />
               </div>
 
               <Callout
                 variant="warning"
-                title="Cần phê duyệt trước khi thực thi"
+                title={
+                  state.operationApproval.action === "confirm_large_query"
+                    ? "Truy vấn dữ liệu lớn — có thể mất nhiều thời gian"
+                    : "Cần phê duyệt trước khi thực thi"
+                }
                 description={
                   state.operationApproval.reason ??
                   `Hệ thống yêu cầu bạn xác nhận trước khi thực thi thao tác '${state.operationApproval.action}'.`

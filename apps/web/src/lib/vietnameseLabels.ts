@@ -265,10 +265,23 @@ const TABLE_LABEL_MAP: Record<string, string> = {
 };
 
 const DATE_RANGE_SLASH_RE = /^(\d{4})-(\d{2})-(\d{2})\/(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_OPEN_GTE_RE = /^>=(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_OPEN_LT_RE = /^<(\d{4})-(\d{2})-(\d{2})$/;
 const TECHNICAL_CLARIFICATION_OPTION_RE = /^(?:[a-z]+_[a-z_]+|gmv|aov)$/;
 
 export function formatClarificationOption(option: string): string {
   const trimmed = option.trim();
+  if (trimmed === "ALL_TIME") {
+    return "Toàn bộ dữ liệu";
+  }
+  const openGte = DATE_OPEN_GTE_RE.exec(trimmed);
+  if (openGte) {
+    return `Từ ${openGte[3]}/${openGte[2]}/${openGte[1]}`;
+  }
+  const openLt = DATE_OPEN_LT_RE.exec(trimmed);
+  if (openLt) {
+    return `Trước ${openLt[3]}/${openLt[2]}/${openLt[1]}`;
+  }
   const rangeMatch = DATE_RANGE_SLASH_RE.exec(trimmed);
   if (rangeMatch) {
     return `${rangeMatch[3]}/${rangeMatch[2]}/${rangeMatch[1]} – ${rangeMatch[6]}/${rangeMatch[5]}/${rangeMatch[4]}`;

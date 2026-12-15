@@ -181,6 +181,44 @@ export function getApprovalMode(config?: LangGraphRunnableConfig): ApprovalMode 
   return raw === "yolo" ? "yolo" : "default";
 }
 
+export type ApprovalDecision = "approve" | "reject" | "timeout";
+
+const APPROVE_DECISION_TOKENS = new Set([
+  "approve",
+  "approved",
+  "yes",
+  "y",
+  "ok",
+  "confirm",
+  "accept",
+  "proceed",
+  "dong y",
+  "tiep tuc",
+  "chay",
+  "co",
+]);
+
+export function classifyApprovalDecision(value: unknown): ApprovalDecision {
+  if (typeof value === "object" && value !== null) {
+    const record = value as { action?: unknown; reason?: unknown; approved?: unknown };
+    if (record.action === "timeout" || record.reason === "HITL_APPROVAL_TIMEOUT") {
+      return "timeout";
+    }
+    if (record.approved === true) return "approve";
+    if (typeof record.action === "string") {
+      return APPROVE_DECISION_TOKENS.has(normalizeChoiceText(record.action))
+        ? "approve"
+        : "reject";
+    }
+    return "reject";
+  }
+  if (value === true) return "approve";
+  if (typeof value === "string") {
+    return APPROVE_DECISION_TOKENS.has(normalizeChoiceText(value)) ? "approve" : "reject";
+  }
+  return "reject";
+}
+
 export function pauseForApproval(
   review: ReviewPayload,
   options?: { approvalMode?: ApprovalMode; budget?: Pick<BudgetState, "deadlineMs"> },
