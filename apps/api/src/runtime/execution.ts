@@ -273,6 +273,8 @@ export function buildRunGraph(
       },
       ...(vizSignal ? { vizSignal } : {}),
       ...(options.routes ? { routes: options.routes } : {}),
+      ...(options.router ? { router: options.router } : {}),
+      ...(options.routerDeps ? { routerDeps: options.routerDeps } : {}),
       ...(options.textToSql ? { textToSql: options.textToSql } : {}),
       retrieve:
         options.retrieve ??

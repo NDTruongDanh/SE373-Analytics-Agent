@@ -208,6 +208,7 @@ describe("UC-05 mid-plan crash recovery API handling", () => {
       tracesDir,
       env: stubEnv,
       allowInMemoryLockForTests: true,
+      router: async () => ({ route: "root-cause-analysis" }),
       routes: { "root-cause-analysis": rcaHandler },
     });
     const srv1 = await startServer(appBeforeCrash);
@@ -263,6 +264,7 @@ describe("UC-05 mid-plan crash recovery API handling", () => {
       tracesDir,
       env: stubEnv,
       allowInMemoryLockForTests: true,
+      router: async () => ({ route: "root-cause-analysis" }),
       routes: { "root-cause-analysis": rcaHandler },
     });
     const srv2 = await startServer(appAfterRestart);
@@ -367,6 +369,7 @@ describe("UC-05 mid-plan crash recovery API handling", () => {
       tracesDir,
       env: stubEnv,
       allowInMemoryLockForTests: true,
+      router: async () => ({ route: "root-cause-analysis" }),
       routes: { "root-cause-analysis": rcaHandler },
     });
     const srv1 = await startServer(appBeforeCrash);
@@ -410,6 +413,7 @@ describe("UC-05 mid-plan crash recovery API handling", () => {
       tracesDir,
       env: stubEnv,
       allowInMemoryLockForTests: true,
+      router: async () => ({ route: "root-cause-analysis" }),
       routes: { "root-cause-analysis": rcaHandler },
     });
     const srv2 = await startServer(appAfterRestart);

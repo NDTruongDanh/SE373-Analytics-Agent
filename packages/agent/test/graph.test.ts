@@ -59,6 +59,7 @@ describe("root graph seam", () => {
     const order: string[] = [];
     const rcaCalled: string[] = [];
     const graph = buildRootGraph({
+      router: async () => ({ route: RCA_ROUTE }),
       retrieve: async () => {
         order.push("retrieve");
         return { semanticChunks: [{ chunkId: "chunk-1" }] };
@@ -333,7 +334,7 @@ describe("root graph seam", () => {
     }
     // The route is decided once, before the budget guard: the router node
     // reads the question and overwrites any caller-supplied route.
-    expect(source).toContain("routeQuestion");
+    expect(source).toContain("createRouter");
     expect(source).toContain("\"router\"");
   });
 
@@ -1069,6 +1070,7 @@ describe("root graph seam", () => {
     let retrieveCalled = false;
     let handlerCalled = false;
     const graph = buildRootGraph({
+      router: async () => ({ route: RCA_ROUTE }),
       retrieve: async () => {
         retrieveCalled = true;
         return {};
@@ -1233,7 +1235,13 @@ describe("root graph seam", () => {
 });
 
 describe("router decides the route from the question (issue #98)", () => {
-  function routedDoubles() {
+  function fakeRouterModel(route: "text-to-sql" | "root-cause-analysis") {
+    return new FakeListChatModel({
+      responses: [JSON.stringify({ route, reason: "test route" })],
+    });
+  }
+
+  function routedDoubles(route: "text-to-sql" | "root-cause-analysis" = TEXT_TO_SQL_ROUTE) {
     const calls: string[] = [];
     const spans: { node: string; type: string; payload?: unknown }[] = [];
     const graph = buildRootGraph({
@@ -1241,6 +1249,7 @@ describe("router decides the route from the question (issue #98)", () => {
         spans.push({ node: event.node, type: event.type, payload: event.payload });
         return `s-${spans.length}`;
       },
+      routerDeps: { model: fakeRouterModel(route) },
       textToSql: stubTextToSql(),
       routes: {
         "text-to-sql": async () => {
@@ -1259,12 +1268,16 @@ describe("router decides the route from the question (issue #98)", () => {
   }
 
   it("runs the text-to-sql entry for a plain data question with no routing field", async () => {
-    const { graph, calls } = routedDoubles();
+    const { graph, calls } = routedDoubles(TEXT_TO_SQL_ROUTE);
     const out = await graph.invoke(
       { question: "How many orders per status?" },
       invokeOptions("t-route-plain"),
     );
-    expect(routeQuestion("How many orders per status?")).toBe(TEXT_TO_SQL_ROUTE);
+    expect(
+      await routeQuestion("How many orders per status?", null, {
+        model: fakeRouterModel(TEXT_TO_SQL_ROUTE),
+      }),
+    ).toBe(TEXT_TO_SQL_ROUTE);
     expect(calls).toEqual(["text-to-sql"]);
     expect(out.route).toBe("text-to-sql");
     expect(out.answerText).toBe("tts says ok");
@@ -1272,26 +1285,34 @@ describe("router decides the route from the question (issue #98)", () => {
 
   it("routes the active-customers definition question to text-to-sql", async () => {
     const question = "Khách hàng hoạt động được tính thế nào?";
-    const { graph, calls } = routedDoubles();
+    const { graph, calls } = routedDoubles(TEXT_TO_SQL_ROUTE);
     const out = await graph.invoke({ question }, invokeOptions("t-route-definition"));
     // The definition fast-path lives inside the text-to-sql entry.
-    expect(routeQuestion(question)).toBe(TEXT_TO_SQL_ROUTE);
+    expect(
+      await routeQuestion(question, null, {
+        model: fakeRouterModel(TEXT_TO_SQL_ROUTE),
+      }),
+    ).toBe(TEXT_TO_SQL_ROUTE);
     expect(calls).toEqual(["text-to-sql"]);
     expect(out.route).toBe(TEXT_TO_SQL_ROUTE);
   });
 
   it("routes a why-revenue-dropped question to the RCA entry", async () => {
     const question = "Vì sao doanh thu T10 giảm so với T9?";
-    const { graph, calls } = routedDoubles();
+    const { graph, calls } = routedDoubles(RCA_ROUTE);
     const out = await graph.invoke({ question }, invokeOptions("t-route-rca"));
-    expect(routeQuestion(question)).toBe(RCA_ROUTE);
+    expect(
+      await routeQuestion(question, null, {
+        model: fakeRouterModel(RCA_ROUTE),
+      }),
+    ).toBe(RCA_ROUTE);
     expect(calls).toEqual(["root-cause-analysis"]);
     expect(out.route).toBe(RCA_ROUTE);
     expect(out.answerText).toBe("rca says ok");
   });
 
   it("ignores a caller-supplied route for a plain data question", async () => {
-    const { graph, calls } = routedDoubles();
+    const { graph, calls } = routedDoubles(TEXT_TO_SQL_ROUTE);
     const out = await graph.invoke(
       { question: "How many orders per status?", route: "root-cause-analysis" },
       invokeOptions("t-route-override"),
@@ -1301,7 +1322,7 @@ describe("router decides the route from the question (issue #98)", () => {
   });
 
   it("ignores a legacy ucId in the graph input for a plain data question", async () => {
-    const { graph, calls } = routedDoubles();
+    const { graph, calls } = routedDoubles(TEXT_TO_SQL_ROUTE);
     const out = await graph.invoke(
       {
         question: "How many orders per status?",
@@ -1314,7 +1335,7 @@ describe("router decides the route from the question (issue #98)", () => {
   });
 
   it("emits a router span with the decided route", async () => {
-    const { graph, spans } = routedDoubles();
+    const { graph, spans } = routedDoubles(TEXT_TO_SQL_ROUTE);
     await graph.invoke(
       { question: "How many orders per status?" },
       invokeOptions("t-route-span"),
@@ -1322,6 +1343,6 @@ describe("router decides the route from the question (issue #98)", () => {
     const routerSpan = spans.find(
       (span) => span.node === "router" && span.type === "node_done",
     );
-    expect(routerSpan?.payload).toEqual({ route: "text-to-sql" });
+    expect(routerSpan?.payload).toEqual({ route: "text-to-sql", source: "llm" });
   });
 });

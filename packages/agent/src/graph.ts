@@ -11,6 +11,7 @@ import {
   type AgentUpdate,
   type RetrieveFn,
   type RootRuntime,
+  type RouterFn,
   type SpanEmitter,
   type StreamEmitter,
   type SynthesizeFn,
@@ -25,7 +26,7 @@ import {
 import { createRcaRuntime } from "./subgraphs/rootCauseAnalysis.js";
 import { createAnswerSynthesizer } from "./answer/synthesize.js";
 import { RCA_ROUTE, TEXT_TO_SQL_ROUTE, type Route } from "./constants.js";
-import { routeQuestion } from "./router.js";
+import { createRouter, type RouterDeps } from "./router.js";
 import {
   formatBudgetTripTemplate,
   isResumingConfig,
@@ -39,6 +40,8 @@ export interface RootGraphDeps {
   retrieve?: RetrieveFn;
   /** Replaces a route's entry handler; hosts and tests inject fakes here. */
   routes?: Partial<Record<Route, UcEntryHandler>>;
+  router?: RouterFn;
+  routerDeps?: RouterDeps;
   viz?: VizFn;
   synthesize?: SynthesizeFn;
   emitSpan?: SpanEmitter;
@@ -53,6 +56,7 @@ const noopUpdate = async (): Promise<AgentUpdate> => ({});
 export function buildRootGraph(deps: RootGraphDeps = {}) {
   const emit: SpanEmitter = deps.emitSpan ?? noopEmit;
   const retrieve: RetrieveFn = deps.retrieve ?? noopUpdate;
+  const router: RouterFn = deps.router ?? createRouter(deps.routerDeps);
   const viz: VizFn = deps.viz ?? noopUpdate;
   const synthesize: SynthesizeFn = deps.synthesize ?? createAnswerSynthesizer();
   const textToSql = createTextToSqlRuntime(deps.textToSql);
@@ -166,38 +170,7 @@ export function buildRootGraph(deps: RootGraphDeps = {}) {
     // both branch on it; a caller-supplied route in the input is always overwritten.
     .addNode(
       "router",
-      runWithRuntime(async (state, rt) => {
-        const route = routeQuestion(state.question, state.analysisState);
-        rt.emit({ node: "router", type: "node_done", durationMs: 0, payload: { route } });
-        if (state.turnHistory.length === 0) return { route };
-        return {
-          route,
-          status: "no_data",
-          errorCode: null,
-          answerText: "",
-          sql: null,
-          tablesUsed: [],
-          semanticChunks: [],
-          semanticQuery: null,
-          semanticRetrieveStatus: "unloaded",
-          semanticErrorCode: null,
-          resultPreview: [],
-          resultTruncated: false,
-          rowCount: null,
-          columns: [],
-          toolsCalled: [],
-          vizSpec: null,
-          pendingClarification: null,
-          clarificationAttempts: 0,
-          analysisTopicChanged: false,
-          analysisPlan: null,
-          rootCauseAnswer: null,
-          budgetExceeded: false,
-          caveats: [],
-          governed: undefined,
-          definitionCitations: undefined,
-        };
-      }),
+      runWithRuntime((state, rt) => router(state, rt)),
     )
     .addNode("understand", runWithRuntime((state, rt) => {
       if (state.route === TEXT_TO_SQL_ROUTE) return textToSql.understand(state, rt);

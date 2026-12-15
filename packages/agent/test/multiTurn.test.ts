@@ -1,3 +1,4 @@
+import { FakeListChatModel } from "@langchain/core/utils/testing";
 import { describe, expect, it } from "vitest";
 import { Command, MemorySaver } from "@langchain/langgraph";
 import type { AnalysisState } from "@shared/contracts";
@@ -221,8 +222,33 @@ describe("multi-turn intent and checkpoint memory", () => {
   });
 
   it("routes brief cause follow-ups to RCA when prior state exists and resumes ambiguous metric clarification", async () => {
-    expect(routeQuestion("Nguyên nhân kênh này thì sao?", prior)).toBe("root-cause-analysis");
-    expect(routeQuestion("Tách theo kênh giúp tôi", prior)).toBe("text-to-sql");
+    const seenRouterPrompts: string[] = [];
+    const makeRouterModel = (route: "root-cause-analysis" | "text-to-sql") => {
+      const inner = new FakeListChatModel({
+        responses: [JSON.stringify({ route, reason: "multi-turn test" })],
+      });
+      return {
+        invoke: async (input: ModelInput) => {
+          seenRouterPrompts.push(promptText(input));
+          return inner.invoke(input);
+        },
+        stream: (input: ModelInput) => {
+          seenRouterPrompts.push(promptText(input));
+          return inner.stream(input);
+        },
+      };
+    };
+    expect(
+      await routeQuestion("Nguyên nhân kênh này thì sao?", prior, {
+        model: makeRouterModel("root-cause-analysis"),
+      }),
+    ).toBe("root-cause-analysis");
+    expect(seenRouterPrompts[0]).toContain("net_revenue");
+    expect(
+      await routeQuestion("Tách theo kênh giúp tôi", prior, {
+        model: makeRouterModel("text-to-sql"),
+      }),
+    ).toBe("text-to-sql");
 
     const searches: string[] = [];
     const seenContexts: unknown[] = [];

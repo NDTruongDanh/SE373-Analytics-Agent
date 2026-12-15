@@ -111,6 +111,9 @@ describe("buildApp resume", () => {
       tracesDir,
       env: stubEnv,
       allowInMemoryLockForTests: true,
+      router: async (state) => ({
+        route: state.question.includes("Vì sao") ? "root-cause-analysis" : "text-to-sql",
+      }),
       routes: {
         "text-to-sql": pausingHandler,
         "root-cause-analysis": createRcaRuntime({
@@ -446,6 +449,7 @@ describe("buildApp resume", () => {
       tracesDir: localTraces,
       env: stubEnv,
       allowInMemoryLockForTests: true,
+      router: async () => ({ route: "root-cause-analysis" }),
       routes: {
         "root-cause-analysis": planReviewHandler,
       },
