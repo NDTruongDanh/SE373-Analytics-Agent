@@ -23,6 +23,20 @@ let cachedChunkAliases: ReadonlyMap<string, readonly string[]> | null = null;
 let cachedJoinEdges: readonly (readonly [string, string])[] | null = null;
 let cachedJoinRules: readonly SemanticJoinRuleMeta[] | null = null;
 let cachedRestrictedColumns: readonly { column: string; aliases: readonly string[] }[] | null = null;
+let cachedClarificationCatalog: SemanticClarificationCatalog | null = null;
+
+export interface SemanticDimensionMeta {
+  column: string;
+  table: string;
+  tables: readonly string[];
+}
+
+export interface SemanticClarificationCatalog {
+  metrics: ReadonlySet<string>;
+  metricAliases: ReadonlyMap<string, string>;
+  dimensions: ReadonlyMap<string, SemanticDimensionMeta>;
+  dimensionAliases: ReadonlyMap<string, string>;
+}
 
 export interface SemanticJoinRuleMeta {
   chunkId: string;
@@ -350,6 +364,163 @@ export function loadSemanticChunkAliases(
   return map;
 }
 
+function foldLookupKey(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function loadSemanticClarificationCatalog(
+  semanticDir: string = DEFAULT_SEMANTIC_DIR,
+): SemanticClarificationCatalog {
+  if (semanticDir === DEFAULT_SEMANTIC_DIR && cachedClarificationCatalog !== null) {
+    return cachedClarificationCatalog;
+  }
+
+  const metrics = new Set<string>();
+  const metricAliases = new Map<string, string>();
+  const metricsPath = path.join(semanticDir, "metrics.yaml");
+  if (existsSync(metricsPath)) {
+    const metricEntries = entriesFromYaml(readFileSync(metricsPath, "utf8"))
+      .filter((entry) => entry["sensitivity"] !== "restricted_pii");
+    for (const entry of metricEntries) {
+      const rawMetric = entry["metricName"] ?? entry["metric_name"] ?? entry["metric"];
+      const metricName = typeof rawMetric === "string" ? rawMetric.trim() : "";
+      if (!metricName) continue;
+      metrics.add(metricName);
+      for (const key of [foldLookupKey(metricName), foldLookupKey(`metric:${metricName}`)]) {
+        if (key) metricAliases.set(key, metricName);
+      }
+    }
+    for (const entry of metricEntries) {
+      const rawMetric = entry["metricName"] ?? entry["metric_name"] ?? entry["metric"];
+      const metricName = typeof rawMetric === "string" ? rawMetric.trim() : "";
+      if (!metricName || !Array.isArray(entry["aliases"])) continue;
+      for (const alias of entry["aliases"]) {
+        if (typeof alias !== "string") continue;
+        const key = foldLookupKey(alias);
+        if (key && !metricAliases.has(key)) {
+          metricAliases.set(key, metricName);
+        }
+      }
+    }
+  }
+
+  const dimensions = new Map<string, SemanticDimensionMeta>();
+  const dimensionAliases = new Map<string, string>();
+  const groupedDimensions = new Map<
+    string,
+    { firstTable: string; tables: string[]; aliases: string[] }
+  >();
+  const tableColumns = new Map<string, Set<string>>();
+
+  const columnsPath = path.join(semanticDir, "columns.yaml");
+  if (existsSync(columnsPath)) {
+    const columnEntries = entriesFromYaml(readFileSync(columnsPath, "utf8"))
+      .filter(
+        (entry) =>
+          entry["sensitivity"] !== "restricted_pii" &&
+          entry["dataType"] === "TEXT" &&
+          typeof entry["column"] === "string",
+      );
+
+    for (const entry of columnEntries) {
+      const parts = (entry["column"] as string).trim().split(".");
+      if (parts.length !== 2) continue;
+      const entryTable = parts[0]!.trim().toLowerCase();
+      const col = parts[1]!.trim().toLowerCase();
+      if (!entryTable || !col) continue;
+
+      const rawTable =
+        typeof entry["table"] === "string" && entry["table"].trim()
+          ? entry["table"].trim().toLowerCase()
+          : entryTable;
+      const rawTables = Array.isArray(entry["tables"])
+        ? entry["tables"]
+            .filter((value): value is string => typeof value === "string")
+            .map((value) => value.trim().toLowerCase())
+            .filter((value) => value.length > 0)
+        : [];
+      const entryTables = [...new Set([rawTable, entryTable, ...rawTables])];
+
+      let group = groupedDimensions.get(col);
+      if (!group) {
+        group = { firstTable: rawTable, tables: [], aliases: [] };
+        groupedDimensions.set(col, group);
+      }
+      for (const tbl of entryTables) {
+        if (!group.tables.includes(tbl)) {
+          group.tables.push(tbl);
+        }
+      }
+      if (Array.isArray(entry["aliases"])) {
+        for (const alias of entry["aliases"]) {
+          if (typeof alias === "string" && alias.trim()) {
+            group.aliases.push(alias);
+          }
+        }
+      }
+
+      const tableKey = foldLookupKey(col);
+      if (tableKey) dimensionAliases.set(tableKey, col);
+      const qualifiedKey = foldLookupKey(`${entryTable}.${col}`);
+      if (qualifiedKey) dimensionAliases.set(qualifiedKey, col);
+
+      let colsForTable = tableColumns.get(entryTable);
+      if (!colsForTable) {
+        colsForTable = new Set<string>();
+        tableColumns.set(entryTable, colsForTable);
+      }
+      colsForTable.add(col);
+    }
+
+    for (const [col, group] of groupedDimensions) {
+      const preferredTable = group.tables.includes("customers")
+        ? "customers"
+        : group.firstTable;
+      const orderedTables = [
+        preferredTable,
+        ...group.tables.filter((t) => t !== preferredTable),
+      ];
+      dimensions.set(col, {
+        column: col,
+        table: preferredTable,
+        tables: orderedTables,
+      });
+      for (const alias of group.aliases) {
+        const key = foldLookupKey(alias);
+        if (key && !dimensionAliases.has(key)) {
+          dimensionAliases.set(key, col);
+        }
+      }
+    }
+
+    for (const [table, cols] of tableColumns) {
+      if (cols.size !== 1) continue;
+      const [onlyCol] = cols;
+      const key = foldLookupKey(table);
+      if (onlyCol && key && !dimensionAliases.has(key)) {
+        dimensionAliases.set(key, onlyCol);
+      }
+    }
+  }
+
+  const catalog: SemanticClarificationCatalog = {
+    metrics,
+    metricAliases,
+    dimensions,
+    dimensionAliases,
+  };
+  if (semanticDir === DEFAULT_SEMANTIC_DIR) {
+    cachedClarificationCatalog = catalog;
+  }
+  return catalog;
+}
+
 export function resetSemanticCatalogCacheForTests(): void {
   cachedCatalog = null;
   cachedAliases = null;
@@ -357,4 +528,5 @@ export function resetSemanticCatalogCacheForTests(): void {
   cachedJoinEdges = null;
   cachedJoinRules = null;
   cachedRestrictedColumns = null;
+  cachedClarificationCatalog = null;
 }

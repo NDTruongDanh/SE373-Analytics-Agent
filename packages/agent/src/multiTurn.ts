@@ -8,10 +8,21 @@ import {
 } from "@shared/contracts";
 import { z } from "zod";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
-import type { AgentState, AgentUpdate, PendingClarification, TurnSummary } from "./state.js";
+import type { AgentState, AgentUpdate, CatalogTable, PendingClarification, TurnSummary } from "./state.js";
 import { parseCitationHeader } from "./validators/citationValidator.js";
 import { foldAscii } from "./subgraphs/tableResolver.js";
+import { loadSemanticClarificationCatalog, type SemanticClarificationCatalog } from "./semantic/index.js";
 import { TEXT_TO_SQL_ROUTE } from "./constants.js";
+
+export const AmbiguousClarificationFieldSchema = z.enum([
+  "metric",
+  "dimension",
+  "timeRange",
+  "filterValue",
+]);
+export type AmbiguousClarificationField = z.infer<typeof AmbiguousClarificationFieldSchema>;
+
+const TIME_GRAIN_DIMENSIONS = new Set(["day", "week", "month", "quarter", "year"]);
 
 export const DeltaFieldSchema = z.enum(["metric", "dimensions", "filters", "timeRange"]);
 export const DeltaOpSchema = z.object({
@@ -32,6 +43,7 @@ export interface MultiTurnProposal {
   isFollowUp: boolean;
   topicChanged: boolean;
   ambiguousReference: boolean;
+  clarificationField?: AmbiguousClarificationField | null;
   clarificationCandidates: string[];
   deltaOps: DeltaOp[];
 }
@@ -167,39 +179,171 @@ function toPlainIntent(proposal: MultiTurnProposal): AgentState["intent"] {
   };
 }
 
-export function resolveMultiTurnIntent(state: AgentState, proposal: MultiTurnProposal): MultiTurnResolution {
+function stripParenthesizedSuffix(value: string): string {
+  return value.trim().replace(/\s*\([^)]*\)\s*$/, "").trim();
+}
+
+function normalizeDimensionCandidate(
+  raw: string,
+  catalog: SemanticClarificationCatalog,
+  allowedTables: ReadonlySet<string>,
+): string | null {
+  const cleaned = stripParenthesizedSuffix(raw);
+  if (!cleaned) return null;
+  const noPublic = cleaned.replace(/^public\./i, "").trim();
+  const bare = noPublic.replace(/^[a-z_][a-z0-9_]*\./i, "").trim();
+  const lowerBare = bare.toLowerCase();
+  if (TIME_GRAIN_DIMENSIONS.has(lowerBare)) {
+    return lowerBare;
+  }
+
+  const canonical =
+    (catalog.dimensions.has(lowerBare) ? lowerBare : undefined) ??
+    catalog.dimensionAliases.get(foldAscii(noPublic)) ??
+    catalog.dimensionAliases.get(foldAscii(bare));
+  if (!canonical) return null;
+
+  if (allowedTables.size > 0) {
+    const meta = catalog.dimensions.get(canonical);
+    if (!meta || !meta.tables.some((t) => allowedTables.has(t.toLowerCase()))) {
+      return null;
+    }
+  }
+  return canonical;
+}
+
+function isCatalogMetricCandidate(raw: string, catalog: SemanticClarificationCatalog): string | null {
+  const cleaned = stripParenthesizedSuffix(raw).replace(/^metric:/i, "").trim();
+  if (!cleaned) return null;
+  if (catalog.metrics.has(cleaned)) return cleaned;
+  const lower = cleaned.toLowerCase();
+  if (catalog.metrics.has(lower)) return lower;
+  return catalog.metricAliases.get(foldAscii(cleaned)) ?? null;
+}
+
+function normalizeMetricCandidate(raw: string, catalog: SemanticClarificationCatalog): string | null {
+  const cleaned = stripParenthesizedSuffix(raw).replace(/^metric:/i, "").trim();
+  if (!cleaned) return null;
+  const knownMetric = isCatalogMetricCandidate(cleaned, catalog);
+  if (knownMetric) return knownMetric;
+  if (normalizeDimensionCandidate(raw, catalog, new Set()) !== null) return null;
+  return cleaned;
+}
+
+function inferClarificationField(
+  proposal: MultiTurnProposal,
+  catalog: SemanticClarificationCatalog,
+  allowedTables: ReadonlySet<string>,
+): AmbiguousClarificationField {
+  let dimMatches = 0;
+  let metricMatches = 0;
+  for (const candidate of proposal.clarificationCandidates) {
+    if (isCatalogMetricCandidate(candidate, catalog) !== null) {
+      metricMatches += 1;
+    } else if (normalizeDimensionCandidate(candidate, catalog, allowedTables) !== null) {
+      dimMatches += 1;
+    }
+  }
+
+  if (proposal.clarificationField === "timeRange" || proposal.clarificationField === "filterValue") {
+    return proposal.clarificationField;
+  }
+  if (proposal.clarificationField === "dimension") {
+    return "dimension";
+  }
+  if (proposal.clarificationField === "metric") {
+    return metricMatches === 0 && dimMatches >= 2 ? "dimension" : "metric";
+  }
+  return dimMatches > metricMatches && dimMatches > 0 ? "dimension" : "metric";
+}
+
+const CLARIFICATION_QUESTIONS: Record<AmbiguousClarificationField, string> = {
+  metric: "Bạn muốn xem chỉ số nào?",
+  dimension: "Bạn muốn phân tích theo chiều phân khúc nào?",
+  timeRange: "Bạn muốn xem trong khoảng thời gian nào?",
+  filterValue: "Bạn muốn lọc theo giá trị nào?",
+};
+
+export function resolveMultiTurnIntent(
+  state: AgentState,
+  proposal: MultiTurnProposal,
+  opts?: { catalogTables?: readonly CatalogTable[]; catalog?: SemanticClarificationCatalog },
+): MultiTurnResolution {
   const prior = state.analysisState;
   if (proposal.ambiguousReference) {
-    const options = unique([
-      ...proposal.clarificationCandidates,
-      ...proposal.requestedMetrics,
-      ...(prior?.requestedMetrics ?? []),
-      ...(prior?.metric ? [prior.metric] : []),
-    ], 4);
+    const catalog = opts?.catalog ?? loadSemanticClarificationCatalog();
+    const allowedTables = new Set(
+      (opts?.catalogTables ?? state.catalogTables ?? []).map((t) => t.name.toLowerCase()),
+    );
+    const field = inferClarificationField(proposal, catalog, allowedTables);
+    const options =
+      field === "dimension"
+        ? unique(
+            proposal.clarificationCandidates
+              .map((candidate) => normalizeDimensionCandidate(candidate, catalog, allowedTables))
+              .filter((value): value is string => value !== null),
+            4,
+          )
+        : field === "metric"
+          ? unique(
+              [
+                ...proposal.clarificationCandidates,
+                ...proposal.requestedMetrics,
+                ...(prior?.requestedMetrics ?? []),
+                ...(prior?.metric ? [prior.metric] : []),
+              ]
+                .map((candidate) => normalizeMetricCandidate(candidate, catalog))
+                .filter((value): value is string => value !== null),
+              4,
+            )
+          : unique(proposal.clarificationCandidates, 4);
+
     const pendingClarification = options.length >= 2 && state.clarificationAttempts < 2
       ? {
-          field: "metric" as const,
-          question: "Bạn muốn xem chỉ số nào?",
+          field,
+          question: CLARIFICATION_QUESTIONS[field],
           options,
           attempts: state.clarificationAttempts,
         }
       : null;
-    const preservedIntent: AgentState["intent"] | undefined = prior && !proposal.topicChanged
-      ? {
-          metric: null,
-          dimensions: [...prior.dimensions],
-          filters: prior.filters.map((item) => ({ ...item })),
-          timeRange: prior.timeRange,
-          requestedMetrics: [],
-          schemaEntities: unique([...prior.schemaEntities, ...proposal.schemaEntities], 16),
-          queryMode: proposal.queryMode,
-        }
-      : undefined;
+
+    let preservedIntent: AgentState["intent"] | undefined;
+    if (prior && !proposal.topicChanged) {
+      const preservedMetric = proposal.metric ?? prior.metric;
+      const preservedRequested =
+        proposal.requestedMetrics.length > 0
+          ? unique(proposal.requestedMetrics, 10)
+          : prior.requestedMetrics.length > 0
+            ? [...prior.requestedMetrics]
+            : preservedMetric
+              ? [preservedMetric]
+              : [];
+      preservedIntent = {
+        metric: field === "metric" ? null : preservedMetric,
+        dimensions: [...prior.dimensions],
+        filters: prior.filters.map((item) => ({ ...item })),
+        timeRange: field === "timeRange" ? null : field === "metric" ? prior.timeRange : proposal.timeRange ?? prior.timeRange,
+        requestedMetrics: field === "metric" ? [] : preservedRequested,
+        schemaEntities: unique([...prior.schemaEntities, ...proposal.schemaEntities], 16),
+        queryMode: proposal.queryMode,
+      };
+    } else if (field !== "metric") {
+      preservedIntent = {
+        ...toPlainIntent(proposal),
+        ...(field === "timeRange" ? { timeRange: null } : {}),
+      };
+    }
+
+    const fallbackAnswerText =
+      field === "dimension"
+        ? "Vui lòng nói rõ chiều phân tích (ví dụ: vùng miền, kênh bán hàng, ngành hàng) bạn muốn xem."
+        : "Vui lòng nói rõ chỉ số hoặc phạm vi bạn muốn so sánh.";
+
     return {
       kind: "clarification",
       ...(preservedIntent ? { intent: preservedIntent } : {}),
       pendingClarification,
-      answerText: pendingClarification?.question ?? "Vui lòng nói rõ chỉ số hoặc phạm vi bạn muốn so sánh.",
+      answerText: pendingClarification?.question ?? fallbackAnswerText,
     };
   }
   const topicChanged = proposal.topicChanged && prior !== null;

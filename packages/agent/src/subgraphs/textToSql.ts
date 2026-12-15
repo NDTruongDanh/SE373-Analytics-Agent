@@ -76,6 +76,7 @@ import {
   loadSemanticChunkAliases,
   loadSemanticJoinEdges,
 } from "../semantic/catalog.js";
+import { loadSemanticClarificationCatalog } from "../semantic/index.js";
 import { isVietnamese } from "../answer/grounding.js";
 import { selectDefinitionChunks } from "../answer/definitionAnswer.js";
 import {
@@ -106,6 +107,7 @@ import {
 import { BUDGET_LIMITS } from "../constants.js";
 import { normalizeReconciliationIntent, reconciliationMonthRange } from "./orderReconciliation.js";
 import {
+  AmbiguousClarificationFieldSchema,
   DeltaOpSchema,
   buildGroundedSearchQuery,
   resolveMultiTurnIntent,
@@ -122,6 +124,7 @@ export const IntentProposalSchema = IntentSchema.extend({
   isFollowUp: z.boolean().default(false),
   topicChanged: z.boolean().default(false),
   ambiguousReference: z.boolean().default(false),
+  clarificationField: AmbiguousClarificationFieldSchema.nullable().optional(),
   clarificationCandidates: z.array(z.string()).max(4).default([]),
   deltaOps: z.array(DeltaOpSchema).max(16).default([]),
 });
@@ -922,6 +925,30 @@ function applyClarification(
   if (request.field === "metric") {
     intent.metric = value;
     intent.requestedMetrics = [value];
+  } else if (request.field === "dimension") {
+    const normalized = value.trim();
+    if (
+      normalized &&
+      !intent.dimensions.some((dim) => dim.toLowerCase() === normalized.toLowerCase())
+    ) {
+      intent.dimensions = [...intent.dimensions, normalized];
+    }
+    const dimMeta = loadSemanticClarificationCatalog().dimensions.get(normalized.toLowerCase());
+    if (dimMeta) {
+      const catalogTables = state.catalogTables ?? [];
+      const preferredTable =
+        catalogTables.length === 0
+          ? dimMeta.table
+          : dimMeta.tables.find((tbl) =>
+              catalogTables.some((ct) => ct.name.toLowerCase() === tbl.toLowerCase()),
+            ) ?? dimMeta.table;
+      if (
+        preferredTable &&
+        !intent.schemaEntities.some((entity) => entity.toLowerCase() === preferredTable.toLowerCase())
+      ) {
+        intent.schemaEntities = [...intent.schemaEntities, preferredTable];
+      }
+    }
   } else if (request.field === "timeRange") {
     intent.timeRange = value;
   } else if (request.field === "scope") {
@@ -1482,7 +1509,9 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
       },
     });
     const failedCalls = budget.llmCalls - startCalls;
-    const resolvedIntent = resolveMultiTurnIntent(state, intent);
+    const resolvedIntent = resolveMultiTurnIntent(state, intent, {
+      catalogTables: catalogStatus === "ready" ? catalogTables : state.catalogTables,
+    });
     if (resolvedIntent.kind === "intent" && !resolvedIntent.followUp && isOrphanChannelCount(state.question)) {
       resolvedIntent.intent = {
         ...resolvedIntent.intent,
