@@ -30,10 +30,12 @@ import { InsightPreviewTable } from "@/components/InsightPanel";
 import { cn } from "@/lib/utils";
 import {
   buildRcaCausalNarrative,
+  computeRcaOffsettingSummary,
   detectPremiseContradiction,
   formatContributionPct,
   formatFactorPeriodSummary,
   formatMetricValue,
+  formatPeriodRange,
   formatRcaPathLabel,
   formatRcaSummaryNatural,
   formatSignedDelta,
@@ -208,17 +210,6 @@ function buildPeriodChart(title: string, baseline: number, current: number) {
   return { title, report, lang, streaming: false };
 }
 
-function formatPeriodDate(iso: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
-  if (!match) return iso;
-  return `${match[3]}/${match[2]}/${match[1]}`;
-}
-
-function formatPeriodRange(period: TimePeriod | null | undefined): string | undefined {
-  if (!period) return undefined;
-  return `${formatPeriodDate(period.start)} → ${formatPeriodDate(period.end)}`;
-}
-
 export function RootCauseView({
   answer: answerProp,
   rootCause: rootCauseProp,
@@ -369,53 +360,17 @@ export function RootCauseView({
     };
   }, [selectedMode, viz, effectiveQuestion, effectiveMetric, chartItems, hasPeriodValues, effectiveBaselineVal, effectiveCurrentVal]);
 
-  const offsettingSummary = useMemo(() => {
-    if (mixedCauseAxes) return null;
-    const items =
-      answer && answer.primaryCauses.length > 0
-        ? answer.primaryCauses.map((c) => ({
-            label: formatRcaPathLabel(
-              c.dimensionPath,
-              c.dimensionValue ?? c.dimensionOrFactor,
-              " > ",
-            ),
-            delta: c.delta,
-            contributionPct: c.contributionPct,
-          }))
-        : effectiveMetricType === "ratio" ? [] : effectiveSteps
-            .filter((s) => s.status === "done" && s.axis === "dimension")
-            .map((s) => ({
-              label: formatRcaPathLabel(
-                s.dimensionPath,
-                s.dimensionValue ?? s.dimensionOrFactor,
-                " > ",
-              ),
-              delta: s.delta,
-              contributionPct: s.contributionPct,
-            }));
-
-    if (items.length === 0) return null;
-    const positive = items.filter((item) => item.delta > 0);
-    const negative = items.filter((item) => item.delta < 0);
-    const grossMovement = items.reduce((sum, item) => sum + Math.abs(item.delta), 0);
-    const netDelta = effectiveAbsDelta ?? items.reduce((sum, item) => sum + item.delta, 0);
-    const hasOppositeSigns = positive.length > 0 && negative.length > 0;
-    const isNearZeroNet = grossMovement > 0 && Math.abs(netDelta) < 0.1 * grossMovement;
-    const hasOver100Pct = items.some((item) => Math.abs(item.contributionPct) > 100);
-
-    if (!hasOppositeSigns && !isNearZeroNet && !hasOver100Pct) {
-      return null;
-    }
-
-    return {
-      positiveCount: positive.length,
-      negativeCount: negative.length,
-      grossMovement,
-      isNearZeroNet,
-      positiveSum: positive.reduce((sum, i) => sum + i.delta, 0),
-      negativeSum: negative.reduce((sum, i) => sum + i.delta, 0),
-    };
-  }, [answer, effectiveSteps, effectiveAbsDelta, effectiveMetricType, mixedCauseAxes]);
+  const offsettingSummary = useMemo(
+    () =>
+      computeRcaOffsettingSummary({
+        answer,
+        steps: effectiveSteps,
+        absDelta: effectiveAbsDelta,
+        metricType: effectiveMetricType,
+        mixedCauseAxes,
+      }),
+    [answer, effectiveSteps, effectiveAbsDelta, effectiveMetricType, mixedCauseAxes],
+  );
 
   const baselineSql =
     sqlProp ?? answer?.primaryCauses.find((c) => Boolean(c.sql))?.sql ?? null;

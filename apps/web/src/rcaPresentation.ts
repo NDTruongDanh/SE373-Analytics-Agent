@@ -4,6 +4,7 @@ import type {
   PlanStep,
   RootCauseAnswer,
   RootCauseItem,
+  TimePeriod,
 } from "@shared/contracts";
 import type { ChatRootCauseState } from "@/chat";
 
@@ -14,6 +15,83 @@ export interface InspectorExecution {
   metricType: AnalysisPlan["metricType"];
   verifiedStepIds: string[];
   causeEvidence: Array<{ stepId: string; label: string; sql: string }>;
+}
+
+export interface RcaOffsettingSummary {
+  positiveCount: number;
+  negativeCount: number;
+  grossMovement: number;
+  isNearZeroNet: boolean;
+  positiveSum: number;
+  negativeSum: number;
+}
+
+function formatPeriodDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!match) return iso;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+export function formatPeriodRange(period: TimePeriod | null | undefined): string | undefined {
+  if (!period) return undefined;
+  return `${formatPeriodDate(period.start)} → ${formatPeriodDate(period.end)}`;
+}
+
+export function computeRcaOffsettingSummary(input: {
+  answer?: RootCauseAnswer | null;
+  steps: ReadonlyArray<PlanStep>;
+  absDelta?: number;
+  metricType: MetricType;
+  mixedCauseAxes: boolean;
+}): RcaOffsettingSummary | null {
+  const { answer, steps, absDelta, metricType, mixedCauseAxes } = input;
+  if (mixedCauseAxes) return null;
+  const items =
+    answer && answer.primaryCauses.length > 0
+      ? answer.primaryCauses.map((c) => ({
+          label: formatRcaPathLabel(
+            c.dimensionPath,
+            c.dimensionValue ?? c.dimensionOrFactor,
+            " > ",
+          ),
+          delta: c.delta,
+          contributionPct: c.contributionPct,
+        }))
+      : metricType === "ratio"
+        ? []
+        : steps
+            .filter((s) => s.status === "done" && s.axis === "dimension")
+            .map((s) => ({
+              label: formatRcaPathLabel(
+                s.dimensionPath,
+                s.dimensionValue ?? s.dimensionOrFactor,
+                " > ",
+              ),
+              delta: s.delta,
+              contributionPct: s.contributionPct,
+            }));
+
+  if (items.length === 0) return null;
+  const positive = items.filter((item) => item.delta > 0);
+  const negative = items.filter((item) => item.delta < 0);
+  const grossMovement = items.reduce((sum, item) => sum + Math.abs(item.delta), 0);
+  const netDelta = absDelta ?? items.reduce((sum, item) => sum + item.delta, 0);
+  const hasOppositeSigns = positive.length > 0 && negative.length > 0;
+  const isNearZeroNet = grossMovement > 0 && Math.abs(netDelta) < 0.1 * grossMovement;
+  const hasOver100Pct = items.some((item) => Math.abs(item.contributionPct) > 100);
+
+  if (!hasOppositeSigns && !isNearZeroNet && !hasOver100Pct) {
+    return null;
+  }
+
+  return {
+    positiveCount: positive.length,
+    negativeCount: negative.length,
+    grossMovement,
+    isNearZeroNet,
+    positiveSum: positive.reduce((sum, i) => sum + i.delta, 0),
+    negativeSum: negative.reduce((sum, i) => sum + i.delta, 0),
+  };
 }
 
 export function formatMetricValue(
