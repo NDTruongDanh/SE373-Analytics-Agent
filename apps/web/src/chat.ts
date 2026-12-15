@@ -57,11 +57,13 @@ export function describeSseEvent(event: SseProgressEvent): DescribedSseEvent {
       ? "Mình đang tiếp tục xử lý câu trả lời của bạn."
       : event.event === "interrupt_waiting" && data?.action === "review_analysis_plan"
         ? "Mình đã lập kế hoạch phân tích và đang chờ bạn kiểm duyệt."
-        : event.event === "interrupt_waiting" &&
-            typeof data?.action === "string" &&
-            data.action !== "clarify_then_query" &&
-            !data.pendingClarification
-          ? "Mình cần bạn phê duyệt thao tác trước khi thực thi."
+        : event.event === "interrupt_waiting" && data?.action === "confirm_large_query"
+          ? "Truy vấn dữ liệu lớn — đang chờ bạn xác nhận trước khi thực thi."
+          : event.event === "interrupt_waiting" &&
+              typeof data?.action === "string" &&
+              data.action !== "clarify_then_query" &&
+              !data.pendingClarification
+            ? "Mình cần bạn phê duyệt thao tác trước khi thực thi."
           : event.event === "sql_generated" && data?.phase === "display"
           ? data.withheld === true
             ? "Truy vấn đã chạy; SQL chưa thể hiển thị an toàn trong bản demo."
@@ -98,7 +100,7 @@ export function describeSseEvent(event: SseProgressEvent): DescribedSseEvent {
 
 export type Phase = "idle" | "streaming" | "waiting" | "completed" | "failed";
 export type VizPhase = "idle" | "creating" | "cancelling";
-export interface Clarification { question: string; options: string[] }
+export interface Clarification { question: string; options: string[]; field?: string }
 
 export interface PlanReviewState {
   action: "review_analysis_plan";
@@ -299,7 +301,15 @@ export function clarificationFrom(value: unknown): Clarification | null {
   if (!Array.isArray(options) || options.length < 2 || options.length > 4 ||
     !options.every((option): option is string => typeof option === "string" && option.trim().length > 0)) return null;
   const question = structured?.question ?? payload?.reason;
-  return { question: typeof question === "string" && question.trim() ? question : "Vui lòng chọn một phương án để tiếp tục.", options };
+  const field =
+    typeof structured?.field === "string" && structured.field.trim().length > 0
+      ? structured.field.trim()
+      : undefined;
+  return {
+    question: typeof question === "string" && question.trim() ? question : "Vui lòng chọn một phương án để tiếp tục.",
+    options,
+    ...(field ? { field } : {}),
+  };
 }
 
 export function planReviewFrom(value: unknown): PlanReviewState | null {

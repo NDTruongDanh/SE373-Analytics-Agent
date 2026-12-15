@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { SchemaCatalog } from "@shared/contracts";
+import { parseTimeRangeClarification } from "./timeScope.js";
 
 export const GovernedQueryFilterSchema = z.object({
   field: z.string().min(1),
@@ -626,6 +627,20 @@ function normalizeIntentTimeRange(
       value: `o.purchase_date >= DATE '${isoMatch[1]}' AND o.purchase_date < DATE '${isoMatch[2]}'`,
     };
   }
+  const openGteMatch = /^>=\s*(\d{4}-\d{2}-\d{2})$/.exec(trimmed);
+  if (openGteMatch) {
+    return {
+      ok: true,
+      value: `o.purchase_date >= DATE '${openGteMatch[1]}'`,
+    };
+  }
+  const openLtMatch = /^<\s*(\d{4}-\d{2}-\d{2})$/.exec(trimmed);
+  if (openLtMatch) {
+    return {
+      ok: true,
+      value: `o.purchase_date < DATE '${openLtMatch[1]}'`,
+    };
+  }
   if (SQL_TIME_PREDICATE_RE.test(trimmed)) {
     return { ok: true, value: trimmed };
   }
@@ -699,6 +714,33 @@ function normalizeIntentTimeRange(
         return { ok: false };
       }
       return { ok: true, value: monthRangePredicate(year, month) };
+    }
+  }
+  const parsedFallback = parseTimeRangeClarification(trimmed);
+  if (parsedFallback.kind === "all_time") {
+    return { ok: true };
+  }
+  if (parsedFallback.kind === "range") {
+    const slash = ISO_DATE_RANGE_RE.exec(parsedFallback.value);
+    if (slash) {
+      return {
+        ok: true,
+        value: purchaseDatePredicate(slash[1]!, slash[2]!),
+      };
+    }
+  }
+  if (parsedFallback.kind === "open_ended") {
+    if (parsedFallback.value.startsWith(">=")) {
+      return {
+        ok: true,
+        value: `o.purchase_date >= DATE '${parsedFallback.value.slice(2)}'`,
+      };
+    }
+    if (parsedFallback.value.startsWith("<")) {
+      return {
+        ok: true,
+        value: `o.purchase_date < DATE '${parsedFallback.value.slice(1)}'`,
+      };
     }
   }
   return { ok: false };

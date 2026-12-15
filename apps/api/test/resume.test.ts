@@ -25,12 +25,15 @@ import {
 } from "../src/ports.js";
 import {
   buildRootGraph,
+  createAnswerSynthesizer,
   createPlan,
   createRcaRuntime,
+  createRetrieveSemantic,
   parseRcaIntent,
   pauseForApproval,
   type UcEntryHandler,
 } from "@shared/agent";
+import { ValidatedQueryExecutor, type ChatModelLike, type McpToolCaller } from "@shared/agent/queryExecutor";
 import type { AnalysisPlan, PlanStep } from "@shared/contracts";
 import type { LangSmithRunConfig } from "@shared/agent/telemetry";
 
@@ -1212,6 +1215,202 @@ describe("API Host Concurrency & Checkpoint Lifecycle (Issue #135)", () => {
       expect(vizSeenDeadlineMs).toBeGreaterThan(currentNow);
     } finally {
       nowSpy.mockRestore();
+      await new Promise<void>((resolve) => {
+        if (server) server.close(() => resolve());
+        else resolve();
+      });
+      rmSync(localTracesDir, { recursive: true, force: true });
+    }
+  });
+
+  it("chains timeRange clarification ('cả năm 2026') into confirm_large_query and completes on approve over SSE", async () => {
+    const localTracesDir = mkdtempSync(path.join(tmpdir(), "fullhost-chained-large-"));
+    const localCheckpointer = new MemorySaver();
+    const runQueryCalls: string[] = [];
+    const searchFn = async () => [
+      {
+        chunkId: "metric:net_revenue",
+        docType: "metric" as const,
+        table: "order_items",
+        tables: ["order_items", "orders"],
+        metricName: "net_revenue",
+        content: "Metric net_revenue",
+        score: 0.95,
+        aliasMatched: true,
+      },
+      {
+        chunkId: "table:regions",
+        docType: "table" as const,
+        table: "regions",
+        tables: ["regions"],
+        metricName: null,
+        content: "Table regions",
+        score: 0.9,
+        aliasMatched: true,
+      },
+      {
+        chunkId: "table:customers",
+        docType: "table" as const,
+        table: "customers",
+        tables: ["customers"],
+        metricName: null,
+        content: "Table customers",
+        score: 0.85,
+        aliasMatched: true,
+      },
+    ];
+    const unboundedSql =
+      "SELECT c.region_group, DATE_TRUNC('month', o.purchase_date) AS month, SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) JOIN public.customers c USING (customer_id) WHERE o.status IN ('delivered', 'returned') GROUP BY c.region_group, DATE_TRUNC('month', o.purchase_date)";
+    const wideSql =
+      "SELECT c.region_group, DATE_TRUNC('month', o.purchase_date) AS month, SUM(CASE WHEN o.status = 'delivered' THEN oi.price_vnd WHEN o.status = 'returned' THEN -oi.price_vnd ELSE 0 END) AS net_revenue_vnd FROM public.order_items oi JOIN public.orders o USING (order_id) JOIN public.customers c USING (customer_id) WHERE o.status IN ('delivered', 'returned') AND o.purchase_date >= '2026-01-01' AND o.purchase_date < '2027-01-01' GROUP BY c.region_group, DATE_TRUNC('month', o.purchase_date)";
+    const mcp: McpToolCaller = {
+      call: async (tool, args) => {
+        if (tool === "describe_table") {
+          const table = String(args["table"]);
+          const isLarge = table === "orders" || table === "order_items";
+          const columns =
+            table === "orders"
+              ? [
+                  { name: "order_id", type: "text", nullable: false, sensitive: false, large: isLarge },
+                  { name: "customer_id", type: "text", nullable: false, sensitive: false, large: isLarge },
+                  { name: "status", type: "text", nullable: false, sensitive: false, large: isLarge },
+                  { name: "purchase_date", type: "timestamptz", nullable: false, sensitive: false, large: isLarge },
+                ]
+              : table === "order_items"
+                ? [
+                    { name: "order_item_id", type: "bigint", nullable: false, sensitive: false, large: isLarge },
+                    { name: "order_id", type: "text", nullable: false, sensitive: false, large: isLarge },
+                    { name: "price_vnd", type: "integer", nullable: false, sensitive: false, large: isLarge },
+                  ]
+                : [
+                    { name: "customer_id", type: "text", nullable: false, sensitive: false, large: false },
+                    { name: "province", type: "text", nullable: true, sensitive: false, large: false },
+                    { name: "region_group", type: "text", nullable: false, sensitive: false, large: false },
+                  ];
+          return { table, columns, primaryKey: [], foreignKeys: [] };
+        }
+        if (tool === "explain_query") return { estimatedCost: 300, estimatedRows: 100 };
+        if (tool === "run_query") {
+          runQueryCalls.push(String(args["sql"] ?? ""));
+          return {
+            columns: ["region_group", "month", "net_revenue_vnd"],
+            rows: [{ region_group: "Bắc", month: "2026-01-01", net_revenue_vnd: 1000 }],
+            rowCount: 1,
+            truncated: false,
+            maskedColumns: [],
+            durationMs: 4,
+          };
+        }
+        throw new Error(`unexpected MCP tool: ${tool}`);
+      },
+    };
+    const pickPayload = (input: unknown) => {
+      const text = JSON.stringify(input);
+      const sql = text.includes("<user-selected-time-range>") ? wideSql : unboundedSql;
+      return JSON.stringify({ sql, tablesUsed: ["order_items", "orders", "customers"] });
+    };
+    const sqlModel: ChatModelLike = {
+      invoke: async (input) => ({ content: pickPayload(input) }),
+      async *stream(input) {
+        yield { content: pickPayload(input) };
+      },
+      withStructuredOutput: () => ({
+        invoke: async (input) => JSON.parse(pickPayload(input)) as { sql: string; tablesUsed: string[] },
+      }),
+    };
+    const realExecutor = new ValidatedQueryExecutor({ model: sqlModel, mcp });
+
+    const app = buildApp({
+      checkpointer: localCheckpointer,
+      mcpUrl: "http://127.0.0.1:1/mcp",
+      tracesDir: localTracesDir,
+      env: stubEnv,
+      allowInMemoryLockForTests: true,
+      retrieve: createRetrieveSemantic({ search: searchFn }),
+      synthesize: createAnswerSynthesizer(),
+      viz: async () => ({ vizSpec: null }),
+      textToSql: {
+        listTables: async () => [
+          { name: "orders", schema: "public" },
+          { name: "order_items", schema: "public" },
+          { name: "customers", schema: "public" },
+          { name: "regions", schema: "public" },
+        ],
+        semanticSearch: searchFn,
+        intentModel: {
+          withStructuredOutput: () => ({
+            invoke: async () => ({
+              metric: "net_revenue",
+              dimensions: ["region_group", "month"],
+              filters: [],
+              timeRange: null,
+              requestedMetrics: ["net_revenue"],
+              schemaEntities: ["order_items", "orders", "regions"],
+              queryMode: "standard_query" as const,
+              isFollowUp: false,
+              topicChanged: false,
+              ambiguousReference: false,
+              clarificationCandidates: [],
+              deltaOps: [],
+            }),
+          }),
+        },
+        executor: {
+          run: (input) => realExecutor.run(input),
+          timeRangeOptions: async () => ["2026-04-01/2026-07-01", "2026-07-01/2026-10-01"],
+        },
+      },
+    });
+
+    let server: { close: (cb?: () => void) => void } | null = null;
+    try {
+      await new Promise<void>((resolve) => {
+        server = app.listen(0, "127.0.0.1", () => resolve());
+      });
+      const address = (server as unknown as { address: () => AddressInfo }).address();
+      const base = `http://127.0.0.1:${address.port}`;
+
+      const askRes = await fetch(`${base}/api/ask`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          question: "So sánh tổng doanh thu thuần giữa các khu vực Bắc, Trung, Nam theo tháng?",
+          approvalMode: "default",
+        }),
+      });
+      expect(askRes.status).toBe(200);
+      const runId = askRes.headers.get("x-run-id")!;
+      const askBlocks = parseSse(await askRes.text());
+      const wait1 = askBlocks.find((b) => b.event === "interrupt_waiting");
+      expect((wait1?.data["data"] as Record<string, unknown>)?.["action"]).toBe("clarify_then_query");
+      const ckpt1 = wait1?.data["checkpointId"] as string;
+      expect(typeof ckpt1).toBe("string");
+
+      const resume1Res = await fetch(`${base}/api/runs/${runId}/resume`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ checkpointId: ckpt1, value: "cả năm 2026" }),
+      });
+      expect(resume1Res.status).toBe(200);
+      const resume1Blocks = parseSse(await resume1Res.text());
+      const wait2 = resume1Blocks.find((b) => b.event === "interrupt_waiting");
+      expect((wait2?.data["data"] as Record<string, unknown>)?.["action"]).toBe("confirm_large_query");
+      const ckpt2 = wait2?.data["checkpointId"] as string;
+      expect(typeof ckpt2).toBe("string");
+      expect(ckpt2).not.toBe(ckpt1);
+      expect(runQueryCalls).toHaveLength(0);
+
+      const resume2Res = await fetch(`${base}/api/runs/${runId}/resume`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ checkpointId: ckpt2, value: "approve" }),
+      });
+      expect(resume2Res.status).toBe(200);
+      const resume2Blocks = parseSse(await resume2Res.text());
+      const completed = resume2Blocks.find((b) => b.event === "completed");
+      expect((completed?.data["data"] as Record<string, unknown>)?.["status"]).toBe("ok");
+      expect(runQueryCalls).toHaveLength(1);
+    } finally {
       await new Promise<void>((resolve) => {
         if (server) server.close(() => resolve());
         else resolve();

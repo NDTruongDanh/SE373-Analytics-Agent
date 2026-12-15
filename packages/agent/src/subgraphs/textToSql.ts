@@ -53,13 +53,25 @@ import {
 } from "../mcpClient.js";
 import { loadSkill } from "../skills/loader.js";
 import {
+  classifyApprovalDecision,
   classifyTableClarificationValue,
+  getApprovalMode,
   isClarificationOption,
   isGraphInterrupt,
+  pauseForApproval,
   pauseForClarification,
   requestClarification,
   resolveResumedDeadlineMs,
 } from "../hitl.js";
+import {
+  ALL_TIME_RANGE_TOKEN,
+  buildLargeQueryCancelledMessage,
+  buildLargeQueryWarningReason,
+  formatTimeRangeLabel,
+  isExplicitAllTimeRequest,
+  parseTimeRangeClarification,
+  type TimeRangeClarificationParse,
+} from "../queryExecutor/timeScope.js";
 import {
   IntentSchema,
   type AgentState,
@@ -553,16 +565,30 @@ function orderCountScope(question: string) {
 }
 
 function scopedOrderCountSql(scope: NonNullable<ReturnType<typeof orderCountScope>>, range: string) {
-  const dates = /^(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})$/.exec(range);
-  if (!dates || dates[1]! >= dates[2]!) return undefined;
   const from = scope.table === "order_items"
     ? "public.order_items oi JOIN public.orders o ON o.order_id = oi.order_id"
     : scope.region
       ? "public.orders o JOIN public.customers c ON c.customer_id = o.customer_id"
       : "public.orders o";
-  const status = scope.status ? ` AND o.status = '${scope.status}'` : "";
-  const region = scope.region ? ` AND c.region_group = '${scope.region}'` : "";
-  return `SELECT COUNT(*) AS n FROM ${from} WHERE o.purchase_date >= DATE '${dates[1]}' AND o.purchase_date < DATE '${dates[2]}'${status}${region}`;
+  const clauses: string[] = [];
+  if (range !== ALL_TIME_RANGE_TOKEN) {
+    const dates = /^(\d{4}-\d{2}-\d{2})\/(\d{4}-\d{2}-\d{2})$/.exec(range);
+    const openGte = /^>=(\d{4}-\d{2}-\d{2})$/.exec(range);
+    const openLt = /^<(\d{4}-\d{2}-\d{2})$/.exec(range);
+    if (dates && dates[1]! < dates[2]!) {
+      clauses.push(`o.purchase_date >= DATE '${dates[1]}' AND o.purchase_date < DATE '${dates[2]}'`);
+    } else if (openGte) {
+      clauses.push(`o.purchase_date >= DATE '${openGte[1]}'`);
+    } else if (openLt) {
+      clauses.push(`o.purchase_date < DATE '${openLt[1]}'`);
+    } else {
+      return undefined;
+    }
+  }
+  if (scope.status) clauses.push(`o.status = '${scope.status}'`);
+  if (scope.region) clauses.push(`c.region_group = '${scope.region}'`);
+  const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
+  return `SELECT COUNT(*) AS n FROM ${from}${where}`;
 }
 
 function clarificationForLargeQuery(table: string | undefined, options: string[], attempts: number) {
@@ -910,6 +936,35 @@ function clarificationSelection(
     }
     if (isClarificationOption(pending, value)) {
       return { ok: true, value };
+    }
+  }
+  return { ok: false, reason: "exhausted" };
+}
+
+type TimeRangeSelectionResult =
+  | {
+      ok: true;
+      parsed: Exclude<TimeRangeClarificationParse, { kind: "invalid" }>;
+      attemptsUsed: number;
+    }
+  | { ok: false; reason: "timeout" | "exhausted" };
+
+function timeRangeClarificationSelection(
+  state: AgentState,
+  request: PendingClarification,
+  budget?: Pick<BudgetState, "deadlineMs">,
+): TimeRangeSelectionResult {
+  for (let attempt = clarificationAttemptsOf(state); attempt < 2; attempt += 1) {
+    const pending = { ...request, attempts: attempt };
+    const value = pauseForClarification(pending, budget ? { budget } : undefined);
+    if (isTimeoutResumeValue(value)) {
+      return { ok: false, reason: "timeout" };
+    }
+    if (typeof value === "string") {
+      const parsed = parseTimeRangeClarification(value, pending.options);
+      if (parsed.kind !== "invalid") {
+        return { ok: true, parsed, attemptsUsed: attempt + 1 };
+      }
     }
   }
   return { ok: false, reason: "exhausted" };
@@ -2205,11 +2260,44 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     }
     const reconciliationRange = reconciliationMonthRange(activeState.question);
     const textToSqlSkillContract = loadSkill("text-to-sql").contract;
-    const runQuery = (initialSql?: string, initialTables?: string[]) => {
+    const confirmLargeQuery = (review: {
+      action: "confirm_large_query";
+      sql?: string;
+      reason: string;
+    }) => {
+      const decision = classifyApprovalDecision(
+        pauseForApproval(
+          {
+            action: review.action,
+            reason: review.reason,
+            ...(review.sql ? { sql: review.sql } : {}),
+          },
+          { approvalMode: getApprovalMode(rt.config), budget },
+        ),
+      );
+      if (decision === "approve") {
+        budget.deadlineMs = Math.max(
+          budget.deadlineMs,
+          Date.now() + BUDGET_LIMITS.runDeadlineMs * 2,
+        );
+      }
+      return decision;
+    };
+
+    const runQuery = (
+      initialSql?: string,
+      initialTables?: string[],
+      opts?: { largeQueryApproved?: boolean; allowUnboundedLargeAggregate?: boolean },
+    ) => {
       const { intent } = activeState;
-      const governedIntent = reconciliationRange && intent.timeRange === reconciliationRange
-        ? { ...intent, requestedMetrics: [...intent.requestedMetrics, "payment_total"] }
-        : selectedRangeCountIntent(activeState);
+      const parsedRange = intent.timeRange
+        ? parseTimeRangeClarification(intent.timeRange)
+        : null;
+      const effectiveTimeRange =
+        parsedRange?.kind === "all_time" ? null : intent.timeRange;
+      const governedIntent = reconciliationRange && effectiveTimeRange === reconciliationRange
+        ? { ...intent, timeRange: effectiveTimeRange, requestedMetrics: [...intent.requestedMetrics, "payment_total"] }
+        : selectedRangeCountIntent({ ...activeState, intent: { ...intent, timeRange: effectiveTimeRange } });
       const governedQuestion =
         !activeState.analysisState || activeState.analysisTopicChanged
           ? activeState.question
@@ -2219,7 +2307,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         : buildGovernedQueryFromIntent(governedIntent, governedRequiredTables, governedQuestion);
       const tables = initialSql ? initialTables ?? scopedTables : candidateTables;
       const includeOrders = Boolean(
-        intent.timeRange &&
+        effectiveTimeRange &&
         tables.includes("order_items") &&
         !tables.includes("orders") &&
         publicTables.some(({ name }) => name.toLowerCase() === "orders"),
@@ -2228,8 +2316,8 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         question: activeState.question,
         ...(initialSql ? { initialSql, maxAttempts: 1 } : {}),
         ...(governedQuery ? { governedQuery } : {}),
-        timeRange: intent.timeRange,
-        intent,
+        timeRange: effectiveTimeRange,
+        intent: { ...intent, timeRange: effectiveTimeRange },
         analysisContext: {
           metric: intent.metric,
           ...(intent.requestedMetrics.length > 0
@@ -2237,7 +2325,7 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
             : {}),
           dimensions: intent.dimensions,
           filters: intent.filters,
-          timeRange: intent.timeRange,
+          timeRange: effectiveTimeRange,
         },
         recentTurns: activeState.turnHistory,
         candidateTables: includeOrders ? [...tables, "orders"] : tables,
@@ -2248,6 +2336,12 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
         budget,
         callbacks: rt.config.callbacks,
         ...(onThoughtSummary ? { onThoughtSummary } : {}),
+        ...(opts?.largeQueryApproved
+          ? { largeQueryApproved: true }
+          : { confirmLargeQuery }),
+        ...(opts?.allowUnboundedLargeAggregate
+          ? { allowUnboundedLargeAggregate: true }
+          : {}),
       });
     };
     const requestedMetrics = [activeState.intent.metric, ...activeState.intent.requestedMetrics]
@@ -2285,45 +2379,37 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
     let result: ExecutorResult = countScope
       ? { status: "needs_clarification", reason: "Choose an order purchase date range.", table: countScope.table, sql: null, attempts: 0 }
       : await runQuery(specialized?.sql, specialized?.tables);
+    if (result.status === "error" && "approvalTimeout" in result && result.approvalTimeout) {
+      return {
+        ...clarificationUpdate,
+        ...catalogUpdate,
+        ...(workingChunks !== state.semanticChunks
+          ? { semanticChunks: workingChunks }
+          : {}),
+        status: "error",
+        errorCode: "HITL_APPROVAL_TIMEOUT",
+        pendingClarification: null,
+        answerText: "Yêu cầu xác nhận đã hết thời gian chờ. Vui lòng gửi lại câu hỏi.",
+      };
+    }
+    if (result.status === "needs_clarification" && result.largeQueryCancelled) {
+      return {
+        ...clarificationUpdate,
+        ...updateFromExecutor(result, activeState, catalogIds),
+        pendingClarification: null,
+      };
+    }
     if (result.status === "needs_clarification") {
-      if (activeState.clarificationAttempts >= 2) {
-        return {
-          ...clarificationUpdate,
-          ...updateFromExecutor(result, activeState, catalogIds),
-          pendingClarification: null,
-          answerText: "Chưa xác định được phạm vi câu hỏi sau hai lần làm rõ. Vui lòng đặt lại câu hỏi cụ thể hơn.",
-        };
-      }
-      if (activeState.intent.timeRange !== null) {
-        return {
-          ...clarificationUpdate,
-          ...updateFromExecutor(result, activeState, catalogIds),
-          pendingClarification: null,
-        };
-      }
-      const options = executor.timeRangeOptions
-        ? await task("time_range_options", async () => executor.timeRangeOptions!({ principal: identity, budget }))()
-        : undefined;
-      if (!options || options.length < 2 || options.length > 4) {
-        return {
-          ...clarificationUpdate,
-          ...updateFromExecutor(result, state, catalogIds),
-          pendingClarification: null,
-          answerText: "Không tìm thấy khoảng thời gian hợp lệ trong dữ liệu hiện có.",
-        };
-      }
-      const clarification = clarificationForLargeQuery(
-        result.table,
-        options,
-        activeState.clarificationAttempts,
-      );
-      const selected = clarificationSelection(
-        activeState,
-        clarification.pendingClarification,
-        budget,
-      );
-      if (!selected.ok) {
-        if (selected.reason === "timeout") {
+      if (isExplicitAllTimeRequest(activeState.question, activeState.intent.timeRange)) {
+        const decision = confirmLargeQuery({
+          action: "confirm_large_query",
+          reason: buildLargeQueryWarningReason({
+            question: activeState.question,
+            ...(result.table ? { table: result.table } : {}),
+            scopeLabel: formatTimeRangeLabel(ALL_TIME_RANGE_TOKEN, isVietnamese(activeState.question)),
+          }),
+        });
+        if (decision === "timeout") {
           return {
             ...clarificationUpdate,
             ...catalogUpdate,
@@ -2333,28 +2419,180 @@ export function createTextToSqlRuntime(deps: TextToSqlRuntimeDeps = {}): {
             status: "error",
             errorCode: "HITL_APPROVAL_TIMEOUT",
             pendingClarification: null,
-            answerText: "Yêu cầu làm rõ đã hết thời gian chờ. Vui lòng gửi lại câu hỏi.",
+            answerText: "Yêu cầu xác nhận đã hết thời gian chờ. Vui lòng gửi lại câu hỏi.",
           };
         }
-        return {
-          status: "needs_clarification",
-          pendingClarification: null,
-          answerText: "Chưa xác định được khoảng thời gian phù hợp sau hai lần làm rõ. Vui lòng nêu rõ khoảng thời gian bạn muốn xem.",
-        };
+        if (decision !== "approve") {
+          return {
+            ...clarificationUpdate,
+            status: "needs_clarification",
+            pendingClarification: null,
+            sql: null,
+            answerText: buildLargeQueryCancelledMessage(activeState.question),
+          };
+        }
+        const initialSql = countScope ? scopedOrderCountSql(countScope, ALL_TIME_RANGE_TOKEN) : undefined;
+        result = await runQuery(initialSql, undefined, {
+          largeQueryApproved: true,
+          allowUnboundedLargeAggregate: true,
+        });
+      } else {
+        if (activeState.clarificationAttempts >= 2) {
+          return {
+            ...clarificationUpdate,
+            ...updateFromExecutor(result, activeState, catalogIds),
+            pendingClarification: null,
+            answerText: "Chưa xác định được phạm vi câu hỏi sau hai lần làm rõ. Vui lòng đặt lại câu hỏi cụ thể hơn.",
+          };
+        }
+        if (activeState.intent.timeRange !== null) {
+          return {
+            ...clarificationUpdate,
+            ...updateFromExecutor(result, activeState, catalogIds),
+            pendingClarification: null,
+          };
+        }
+        const options = executor.timeRangeOptions
+          ? await task("time_range_options", async () => executor.timeRangeOptions!({ principal: identity, budget }))()
+          : undefined;
+        if (!options || options.length < 2 || options.length > 4) {
+          return {
+            ...clarificationUpdate,
+            ...updateFromExecutor(result, state, catalogIds),
+            pendingClarification: null,
+            answerText: "Không tìm thấy khoảng thời gian hợp lệ trong dữ liệu hiện có.",
+          };
+        }
+        const clarification = clarificationForLargeQuery(
+          result.table,
+          options,
+          activeState.clarificationAttempts,
+        );
+        const selected = timeRangeClarificationSelection(
+          activeState,
+          clarification.pendingClarification,
+          budget,
+        );
+        if (!selected.ok) {
+          if (selected.reason === "timeout") {
+            return {
+              ...clarificationUpdate,
+              ...catalogUpdate,
+              ...(workingChunks !== state.semanticChunks
+                ? { semanticChunks: workingChunks }
+                : {}),
+              status: "error",
+              errorCode: "HITL_APPROVAL_TIMEOUT",
+              pendingClarification: null,
+              answerText: "Yêu cầu làm rõ đã hết thời gian chờ. Vui lòng gửi lại câu hỏi.",
+            };
+          }
+          return {
+            status: "needs_clarification",
+            pendingClarification: null,
+            answerText: "Chưa xác định được khoảng thời gian phù hợp sau hai lần làm rõ. Vui lòng nêu rõ khoảng thời gian bạn muốn xem.",
+          };
+        }
+        if (selected.parsed.isLarge) {
+          const decision = confirmLargeQuery({
+            action: "confirm_large_query",
+            reason: buildLargeQueryWarningReason({
+              question: activeState.question,
+              ...(result.table ? { table: result.table } : {}),
+              scopeLabel: selected.parsed.displayLabel,
+            }),
+          });
+          if (decision === "timeout") {
+            return {
+              ...clarificationUpdate,
+              ...catalogUpdate,
+              ...(workingChunks !== state.semanticChunks
+                ? { semanticChunks: workingChunks }
+                : {}),
+              status: "error",
+              errorCode: "HITL_APPROVAL_TIMEOUT",
+              pendingClarification: null,
+              answerText: "Yêu cầu xác nhận đã hết thời gian chờ. Vui lòng gửi lại câu hỏi.",
+            };
+          }
+          if (decision !== "approve") {
+            return {
+              ...clarificationUpdate,
+              status: "needs_clarification",
+              pendingClarification: null,
+              sql: null,
+              answerText: buildLargeQueryCancelledMessage(activeState.question),
+            };
+          }
+        }
+        if (selected.parsed.kind === "all_time") {
+          const intent = { ...activeState.intent, timeRange: null };
+          const question = `${activeState.question}\nClarification (timeRange): ${selected.parsed.displayLabel}`;
+          const allTimeUpdate: AgentUpdate = {
+            intent,
+            question,
+            pendingClarification: null,
+            clarificationAttempts: selected.attemptsUsed,
+          };
+          activeState = {
+            ...activeState,
+            intent,
+            question,
+            pendingClarification: null,
+            clarificationAttempts: selected.attemptsUsed,
+          };
+          clarificationUpdate = { ...clarificationUpdate, ...allTimeUpdate };
+        } else {
+          const applied = applyClarification(
+            activeState,
+            clarification.pendingClarification,
+            selected.parsed.value,
+          );
+          applied.state.clarificationAttempts = selected.attemptsUsed;
+          applied.update.clarificationAttempts = selected.attemptsUsed;
+          activeState = applied.state;
+          clarificationUpdate = { ...clarificationUpdate, ...applied.update };
+        }
+        const initialSql = countScope && scopedOrderCountSql(countScope, selected.parsed.value);
+        if (countScope && !initialSql) {
+          return {
+            ...clarificationUpdate,
+            status: "needs_clarification",
+            pendingClarification: null,
+            answerText: "Không tìm thấy khoảng thời gian hợp lệ trong dữ liệu hiện có.",
+          };
+        }
+        result = await runQuery(
+          initialSql,
+          undefined,
+          selected.parsed.isLarge
+            ? {
+                largeQueryApproved: true,
+                allowUnboundedLargeAggregate: selected.parsed.kind === "all_time",
+              }
+            : undefined,
+        );
       }
-      const applied = applyClarification(activeState, clarification.pendingClarification, selected.value);
-      activeState = applied.state;
-      clarificationUpdate = { ...clarificationUpdate, ...applied.update };
-      const initialSql = countScope && scopedOrderCountSql(countScope, selected.value);
-      if (countScope && !initialSql) {
-        return {
-          ...clarificationUpdate,
-          status: "needs_clarification",
-          pendingClarification: null,
-          answerText: "Không tìm thấy khoảng thời gian hợp lệ trong dữ liệu hiện có.",
-        };
-      }
-      result = await runQuery(initialSql);
+    }
+    if (result.status === "error" && "approvalTimeout" in result && result.approvalTimeout) {
+      return {
+        ...clarificationUpdate,
+        ...catalogUpdate,
+        ...(workingChunks !== state.semanticChunks
+          ? { semanticChunks: workingChunks }
+          : {}),
+        status: "error",
+        errorCode: "HITL_APPROVAL_TIMEOUT",
+        pendingClarification: null,
+        answerText: "Yêu cầu xác nhận đã hết thời gian chờ. Vui lòng gửi lại câu hỏi.",
+      };
+    }
+    if (result.status === "needs_clarification" && result.largeQueryCancelled) {
+      return {
+        ...clarificationUpdate,
+        ...updateFromExecutor(result, activeState, catalogIds),
+        pendingClarification: null,
+      };
     }
     const update = updateFromExecutor(result, activeState, catalogIds);
     const isOkLike = result.status === "ok" || result.status === "no_data";
