@@ -1,13 +1,21 @@
-import type { ApprovalMode, InsightReport, SQLAnswer } from "@shared/contracts";
+import type { AnomalyAlert, ApprovalMode, InsightReport, SQLAnswer } from "@shared/contracts";
 import { useQuery } from "@tanstack/react-query";
 import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from "react";
+import {
+  loadAlertNotificationDays,
+  normalizeNotificationDays,
+  saveAlertNotificationDays,
+  upsertAlertNotificationDay,
+  type AlertNotificationDay,
+} from "@/stores/alertNotificationStore";
 import {
   clampSidePanelWidth,
   createThreadId,
@@ -81,6 +89,16 @@ export interface SavedThreadSummary {
   threadId?: string;
 }
 
+export interface DailyAlertSummary {
+  date?: string;
+  checkedAt?: string;
+  anomaliesDetected: number;
+  alertsSent?: number;
+  alertsQueued?: number;
+  alertsSkippedDuplicate?: number;
+  alerts?: AnomalyAlert[];
+}
+
 export interface WorkspaceContextValue {
   sidebarCollapsed: boolean;
   toggleSidebar: () => void;
@@ -132,9 +150,39 @@ export interface WorkspaceContextValue {
   activePromptDraft: string;
   setActivePromptDraft: (draft: string) => void;
   apiHealthy: boolean | null;
+  dailyAlertSummary: DailyAlertSummary | null;
+  dailyAlertCount: number;
+  dailyAlertDismissed: boolean;
+  dismissDailyAlert: () => void;
+  updateDailyAlertSummary: (summary: DailyAlertSummary) => void;
+  refreshDailyAlerts: () => Promise<void>;
+  alertNotificationDays: AlertNotificationDay[];
+  selectedAlertDate: string | null;
+  selectAlertNotificationDay: (date: string) => void;
 }
 
 const APPROVAL_MODE_STORAGE_KEY = "se373.approvalMode";
+const DAILY_ALERT_DISMISSED_PREFIX = "se373.dailyAlertDismissed.";
+
+function getTodayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function loadDailyAlertDismissed(dateKey: string): boolean {
+  try {
+    return window.localStorage.getItem(`${DAILY_ALERT_DISMISSED_PREFIX}${dateKey}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveDailyAlertDismissed(dateKey: string): void {
+  try {
+    window.localStorage.setItem(`${DAILY_ALERT_DISMISSED_PREFIX}${dateKey}`, "1");
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function loadPersistedApprovalMode(): ApprovalMode {
   try {
@@ -150,12 +198,16 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 export interface WorkspaceProviderProps {
   onSelectThread?: (id: string, history: unknown[] | null) => void;
   onStartNewChat?: (newThreadKey?: string) => void;
+  initialDailyAlerts?: DailyAlertSummary | null;
+  initialNotificationDays?: AlertNotificationDay[];
   children: ReactNode;
 }
 
 export function WorkspaceProvider({
   onSelectThread,
   onStartNewChat,
+  initialDailyAlerts = null,
+  initialNotificationDays,
   children,
 }: WorkspaceProviderProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -230,6 +282,138 @@ export function WorkspaceProvider({
     : healthQuery.isError
       ? false
       : (healthQuery.data ?? null);
+
+  const [manualDailyAlertSummary, setManualDailyAlertSummary] = useState<DailyAlertSummary | null>(
+    initialDailyAlerts,
+  );
+  const [alertNotificationDays, setAlertNotificationDays] = useState<AlertNotificationDay[]>(() => {
+    const base = initialNotificationDays
+      ? normalizeNotificationDays(initialNotificationDays)
+      : loadAlertNotificationDays();
+    if (initialDailyAlerts) {
+      const count =
+        initialDailyAlerts.alerts && initialDailyAlerts.alerts.length > 0
+          ? initialDailyAlerts.alerts.length
+          : initialDailyAlerts.anomaliesDetected;
+      return upsertAlertNotificationDay(base, {
+        date: initialDailyAlerts.date ?? getTodayIsoDate(),
+        count,
+        alerts: initialDailyAlerts.alerts,
+      });
+    }
+    return base;
+  });
+  const [selectedAlertDate, setSelectedAlertDate] = useState<string | null>(null);
+  const [dismissedDateKey, setDismissedDateKey] = useState<string | null>(() => {
+    const today = getTodayIsoDate();
+    return loadDailyAlertDismissed(today) ? today : null;
+  });
+
+  const dailyAlertsQuery = useQuery({
+    queryKey: ["workspace", "dailyAlerts"],
+    enabled: !isTestEnv && apiHealthy === true && initialDailyAlerts === null,
+    refetchInterval: 30 * 60_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    queryFn: async (): Promise<DailyAlertSummary> => {
+      const response = await fetch("/api/alerts/daily", { cache: "no-store" });
+      if (!response.ok) throw new Error(`Daily alerts returned HTTP ${response.status}`);
+      return (await response.json()) as DailyAlertSummary;
+    },
+  });
+
+  const recentAlertsQuery = useQuery({
+    queryKey: ["workspace", "recentAlertDays"],
+    enabled: !isTestEnv && apiHealthy === true && initialNotificationDays === undefined,
+    refetchInterval: 30 * 60_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    queryFn: async (): Promise<AlertNotificationDay[]> => {
+      const response = await fetch("/api/alerts/recent", { cache: "no-store" });
+      if (!response.ok) throw new Error(`Recent alerts returned HTTP ${response.status}`);
+      const body = (await response.json()) as { days?: AlertNotificationDay[] };
+      return Array.isArray(body.days) ? body.days : [];
+    },
+  });
+
+  useEffect(() => {
+    const incoming = recentAlertsQuery.data;
+    if (!incoming || incoming.length === 0) return;
+    setAlertNotificationDays((prev) => {
+      const merged = normalizeNotificationDays([...incoming, ...prev]);
+      saveAlertNotificationDays(merged);
+      return merged;
+    });
+  }, [recentAlertsQuery.data]);
+
+  const dailyAlertSummary = manualDailyAlertSummary ?? dailyAlertsQuery.data ?? null;
+  const dailyAlertDate = dailyAlertSummary?.date ?? getTodayIsoDate();
+  const dailyAlertCount =
+    dailyAlertSummary?.alerts && dailyAlertSummary.alerts.length > 0
+      ? dailyAlertSummary.alerts.length
+      : (dailyAlertSummary?.anomaliesDetected ?? 0);
+  const dailyAlertDismissed =
+    dismissedDateKey === dailyAlertDate || loadDailyAlertDismissed(dailyAlertDate);
+
+  useEffect(() => {
+    if (!dailyAlertsQuery.data) return;
+    const summary = dailyAlertsQuery.data;
+    const count =
+      summary.alerts && summary.alerts.length > 0
+        ? summary.alerts.length
+        : summary.anomaliesDetected;
+    setAlertNotificationDays((prev) =>
+      upsertAlertNotificationDay(prev, {
+        date: summary.date ?? getTodayIsoDate(),
+        count,
+        alerts: summary.alerts,
+      }),
+    );
+  }, [dailyAlertsQuery.data]);
+
+  const dismissDailyAlert = useCallback(() => {
+    saveDailyAlertDismissed(dailyAlertDate);
+    setDismissedDateKey(dailyAlertDate);
+  }, [dailyAlertDate]);
+
+  const updateDailyAlertSummary = useCallback((summary: DailyAlertSummary) => {
+    setManualDailyAlertSummary(summary);
+    const count =
+      summary.alerts && summary.alerts.length > 0
+        ? summary.alerts.length
+        : summary.anomaliesDetected;
+    setAlertNotificationDays((prev) =>
+      upsertAlertNotificationDay(prev, {
+        date: summary.date ?? getTodayIsoDate(),
+        count,
+        alerts: summary.alerts,
+      }),
+    );
+  }, []);
+
+  const selectAlertNotificationDay = useCallback(
+    (date: string) => {
+      setSelectedAlertDate(date);
+      const found = alertNotificationDays.find((item) => item.date === date);
+      if (found) {
+        setManualDailyAlertSummary({
+          date: found.date,
+          anomaliesDetected: found.count,
+          alerts: found.alerts,
+        });
+      }
+    },
+    [alertNotificationDays],
+  );
+
+  const refreshDailyAlerts = useCallback(async () => {
+    const response = await fetch("/api/alerts/daily?refresh=1", { cache: "no-store" });
+    if (!response.ok) return;
+    const summary = (await response.json()) as DailyAlertSummary;
+    setManualDailyAlertSummary(summary);
+  }, []);
 
   const setSidePanelWidth = useCallback((width: number) => {
     const clamped = clampSidePanelWidth(width);
@@ -438,6 +622,15 @@ export function WorkspaceProvider({
       activePromptDraft,
       setActivePromptDraft,
       apiHealthy,
+      dailyAlertSummary,
+      dailyAlertCount,
+      dailyAlertDismissed,
+      dismissDailyAlert,
+      updateDailyAlertSummary,
+      refreshDailyAlerts,
+      alertNotificationDays,
+      selectedAlertDate,
+      selectAlertNotificationDay,
     }),
     [
       sidebarCollapsed,
@@ -474,6 +667,15 @@ export function WorkspaceProvider({
       setApprovalMode,
       activePromptDraft,
       apiHealthy,
+      dailyAlertSummary,
+      dailyAlertCount,
+      dailyAlertDismissed,
+      dismissDailyAlert,
+      updateDailyAlertSummary,
+      refreshDailyAlerts,
+      alertNotificationDays,
+      selectedAlertDate,
+      selectAlertNotificationDay,
     ],
   );
 

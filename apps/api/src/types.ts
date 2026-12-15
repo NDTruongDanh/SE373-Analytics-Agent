@@ -14,6 +14,7 @@ export type ApiShellError = DbToolError;
 
 export interface AlertRunResult {
   date?: string;
+  checkedAt?: string;
   totalSubscriptions?: number;
   evaluatedSubscriptions?: number;
   anomaliesDetected: number;

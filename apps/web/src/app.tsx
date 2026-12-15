@@ -1,6 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, type MutableRefObject } from "react";
 import { BrowserRouter, MemoryRouter, Route, Routes, useMatch } from "react-router";
+import { DailyAlertBanner } from "@/components/shell/DailyAlertBanner";
 import { MobileNavigation, Sidebar } from "@/components/shell/Sidebar";
 import { SidePanel } from "@/components/shell/SidePanel";
 import { TopHeader } from "@/components/shell/TopHeader";
@@ -42,6 +43,7 @@ function WorkspaceContent({
         <Sidebar />
         <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", isChat && "chat-canvas")}>
           <TopHeader overChat={isChat} />
+          <DailyAlertBanner />
           <div className="flex min-h-0 flex-1 overflow-clip">
             <main className="nao-scrollbar min-h-0 min-w-0 flex-1 overflow-y-auto">
               <Routes>

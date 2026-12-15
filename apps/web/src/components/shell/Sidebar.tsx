@@ -51,6 +51,7 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
     undoDeleteThread,
     dismissDeletedThread,
     apiHealthy,
+    dailyAlertCount,
   } = useWorkspace();
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -179,14 +180,28 @@ function SidebarContent({ collapsed, mobile }: { collapsed: boolean; mobile?: bo
             }
           >
             {({ isActive }) => (
-              <span className="flex min-w-0 items-center gap-3">
-                <Icon
-                  className={cn("size-4 shrink-0", isActive && "text-primary")}
-                  strokeWidth={isActive ? 2.25 : 2}
-                  aria-hidden="true"
-                />
-                {!collapsed && <span className="truncate">{label}</span>}
-              </span>
+              <>
+                <span className="flex min-w-0 items-center gap-3">
+                  <Icon
+                    className={cn("size-4 shrink-0", isActive && "text-primary")}
+                    strokeWidth={isActive ? 2.25 : 2}
+                    aria-hidden="true"
+                  />
+                  {!collapsed && <span className="truncate">{label}</span>}
+                </span>
+                {to === "/alerts" && dailyAlertCount > 0 && (
+                  <span
+                    aria-label={`${dailyAlertCount} cảnh báo hôm nay`}
+                    data-testid="sidebar-alert-badge"
+                    className={cn(
+                      "inline-flex min-w-5 items-center justify-center rounded-full bg-warning px-1.5 py-0.5 text-[11px] font-semibold text-warning-foreground tabular-nums",
+                      collapsed && "absolute top-1.5 right-1.5 min-w-4 px-1 text-[10px]",
+                    )}
+                  >
+                    {dailyAlertCount}
+                  </span>
+                )}
+              </>
             )}
           </NavLink>
         ))}
