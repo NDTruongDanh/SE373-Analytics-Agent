@@ -20,6 +20,7 @@ import {
   getNextDimension,
   identifyPrimaryRootCauses,
   parseRcaIntent,
+  RcaIntentSchema,
   rcaIntentPromptMessages,
   resolveScopedFilters,
   sanitizeRcaCandidateTables,
@@ -4148,6 +4149,126 @@ describe("Issue #133 Acceptance Tests (TC-05-01 through TC-05-08)", () => {
     );
     expect(out.status).toBe("ok");
     expect(out.analysisPlan?.isValidBaseline).toBe(true);
+  });
+
+  it("does not trip runDeadlineMs budget when only the per-step intentTimeLimitMs expires", async () => {
+    const emitted: Array<{ node: string; type: string; payload?: unknown }> = [];
+    const hangingStreamModel = {
+      stream: async (_input: unknown, config?: { signal?: AbortSignal }) => ({
+        async *[Symbol.asyncIterator]() {
+          await new Promise<never>((_resolve, reject) => {
+            if (config?.signal?.aborted) {
+              reject(Object.assign(new Error("Request was aborted."), { name: "AbortError" }));
+              return;
+            }
+            config?.signal?.addEventListener(
+              "abort",
+              () => reject(Object.assign(new Error("Request was aborted."), { name: "AbortError" })),
+              { once: true },
+            );
+          });
+          yield { content: "" };
+        },
+      }),
+    };
+    const runtime = createRcaRuntime({
+      intentModel: hangingStreamModel as never,
+      intentTimeLimitMs: 30,
+      fetchBaseline: async () => 1_000_000,
+    });
+    const mockState = {
+      question: "Vì sao doanh thu thuần tháng 9/2026 giảm so với tháng 8/2026?",
+      route: RCA_ROUTE,
+      toolsCalled: [],
+      tablesUsed: [],
+      budget: {
+        llmCalls: 1,
+        tokensUsed: 400,
+        maxLlmCalls: 20,
+        maxTokens: 60000,
+        deadlineMs: Date.now() + 60_000,
+      },
+    } as unknown as AgentState;
+
+    await expect(
+      runtime.entry(mockState, {
+        emit: (e: { node: string; type: string; payload?: unknown }) => {
+          emitted.push(e);
+          return `span_${emitted.length}`;
+        },
+        config: { configurable: {} },
+      } as never),
+    ).rejects.toThrow("Model stream exceeded 30ms");
+
+    const errorSpan = emitted.find(
+      (e) => e.type === "intent_model_error" && e.node === "intent",
+    );
+    expect(errorSpan).toBeDefined();
+  });
+
+  it("trips budget_exceeded (runDeadlineMs) when the run deadline itself expires during intent parsing", async () => {
+    const hangingStreamModel = {
+      stream: async (_input: unknown, config?: { signal?: AbortSignal }) => ({
+        async *[Symbol.asyncIterator]() {
+          await new Promise<never>((_resolve, reject) => {
+            if (config?.signal?.aborted) {
+              reject(Object.assign(new Error("Request was aborted."), { name: "AbortError" }));
+              return;
+            }
+            config?.signal?.addEventListener(
+              "abort",
+              () => reject(Object.assign(new Error("Request was aborted."), { name: "AbortError" })),
+              { once: true },
+            );
+          });
+          yield { content: "" };
+        },
+      }),
+    };
+    const runtime = createRcaRuntime({
+      intentModel: hangingStreamModel as never,
+      intentTimeLimitMs: 15_000,
+      fetchBaseline: async () => 1_000_000,
+    });
+    const out = await runtime.entry(
+      {
+        question: "Vì sao doanh thu thuần tháng 9/2026 giảm so với tháng 8/2026?",
+        route: RCA_ROUTE,
+        toolsCalled: [],
+        tablesUsed: [],
+        budget: {
+          llmCalls: 1,
+          tokensUsed: 400,
+          maxLlmCalls: 20,
+          maxTokens: 60000,
+          deadlineMs: Date.now() + 30,
+        },
+      } as unknown as AgentState,
+      { emit: () => "span", config: { configurable: {} } } as never,
+    );
+
+    expect(out.status).toBe("error");
+    expect(out.budgetExceeded).toBe(true);
+    expect(out.answerText).toContain("budget_exceeded (runDeadlineMs)");
+  });
+
+  it("normalizes null optional and defaulted fields in RcaIntentSchema", () => {
+    const parsed = RcaIntentSchema.parse({
+      metricName: null,
+      metricType: null,
+      direction: "decrease",
+      isExplicitDirection: true,
+      currentPeriod: { start: "2026-09-01", end: "2026-09-30" },
+      baselinePeriod: { start: "2026-08-01", end: "2026-08-31" },
+      formulaComponents: null,
+      scopedFilters: null,
+      candidateTables: ["orders"],
+    });
+    expect(parsed.metricName).toBe("net_revenue");
+    expect(parsed.metricType).toBe("additive");
+    expect(parsed.formulaComponents).toBeUndefined();
+    expect(parsed.scopedFilters).toBeUndefined();
+    expect(parsed.candidateTables).toEqual(["orders"]);
   });
 
   it("skips HITL plan review and executes directly when configurable.approvalMode is yolo, while pausing on default", async () => {
