@@ -15,7 +15,10 @@ export {
 export {
   DEFAULT_SEMANTIC_DIR,
   loadSemanticCatalogIds,
+  loadSemanticClarificationCatalog,
   resetSemanticCatalogCacheForTests,
+  type SemanticClarificationCatalog,
+  type SemanticDimensionMeta,
 } from "./catalog.js";
 export {
   CITATION_HEADER_PREFIX,

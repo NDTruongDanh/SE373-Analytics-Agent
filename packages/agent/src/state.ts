@@ -44,6 +44,7 @@ export const IntentSchema = z.object({
 
 export const ClarificationFieldSchema = z.enum([
   "metric",
+  "dimension",
   "timeRange",
   "scope",
   "filterValue",

@@ -414,4 +414,199 @@ describe("multi-turn intent and checkpoint memory", () => {
     );
     expect(intentPrompt).toContain("<conversation-context>");
   });
+
+  it("preserves prior metric and normalizes dimension clarification candidates", () => {
+    const explicit = resolveMultiTurnIntent(state(), proposal({
+      clarificationField: "dimension",
+      ambiguousReference: true,
+      clarificationCandidates: ["region_group", "channel_name", "name_vi"],
+    }));
+    expect(explicit.kind).toBe("clarification");
+    if (explicit.kind !== "clarification") return;
+    expect(explicit.pendingClarification).toMatchObject({
+      field: "dimension",
+      question: "Bạn muốn phân tích theo chiều phân khúc nào?",
+      options: ["region_group", "channel_name", "name_vi"],
+    });
+    expect(explicit.intent).toMatchObject({
+      metric: "net_revenue",
+      requestedMetrics: ["net_revenue"],
+      timeRange: "2026-09",
+    });
+
+    // Regression: trace 41ea5a5a omitted clarificationField and returned mixed candidate strings
+    const traceRegression = resolveMultiTurnIntent(
+      state({
+        analysisState: {
+          ...prior,
+          dimensions: ["month"],
+          filters: [],
+          timeRange: "2026-07-01/2026-09-01",
+        },
+      }),
+      proposal({
+        metric: "net_revenue",
+        requestedMetrics: ["net_revenue"],
+        timeRange: "2026-07-01/2026-09-01",
+        ambiguousReference: true,
+        clarificationCandidates: ["region_group", "channel_name", "name_vi (categories)", "customer segment"],
+      }),
+    );
+    expect(traceRegression.kind).toBe("clarification");
+    if (traceRegression.kind !== "clarification") return;
+    expect(traceRegression.pendingClarification).toMatchObject({
+      field: "dimension",
+      question: "Bạn muốn phân tích theo chiều phân khúc nào?",
+      options: ["region_group", "channel_name", "name_vi"],
+    });
+    expect(traceRegression.intent).toMatchObject({
+      metric: "net_revenue",
+      requestedMetrics: ["net_revenue"],
+      dimensions: ["month"],
+      timeRange: "2026-07-01/2026-09-01",
+    });
+
+    const tooFewValid = resolveMultiTurnIntent(state(), proposal({
+      clarificationField: "dimension",
+      ambiguousReference: true,
+      clarificationCandidates: ["channel_name", "customer segment", "unknown_dim"],
+    }));
+    expect(tooFewValid.kind).toBe("clarification");
+    if (tooFewValid.kind !== "clarification") return;
+    expect(tooFewValid.pendingClarification).toBeNull();
+    expect(tooFewValid.answerText).toContain("chiều phân tích");
+
+    const catalogFiltered = resolveMultiTurnIntent(
+      state(),
+      proposal({
+        clarificationField: "dimension",
+        ambiguousReference: true,
+        clarificationCandidates: ["region_group", "channel_name", "name_vi"],
+      }),
+      {
+        catalogTables: [
+          { name: "orders", schema: "public" },
+          { name: "customers", schema: "public" },
+          { name: "channels", schema: "public" },
+        ],
+      },
+    );
+    expect(catalogFiltered.kind).toBe("clarification");
+    if (catalogFiltered.kind !== "clarification") return;
+    expect(catalogFiltered.pendingClarification?.options).toEqual(["region_group", "channel_name"]);
+  });
+
+  it("resumes ambiguous dimension clarification through buildRootGraph without losing prior metric", async () => {
+    const searches: string[] = [];
+    const seenInputs: Array<{ analysisContext: unknown; candidateTables: readonly string[] }> = [];
+    const chunks = [
+      { chunkId: "table:orders", docType: "table", table: "orders", tables: ["orders"],
+        metricName: null, content: "Orders", score: 0.9, aliasMatched: true },
+      { chunkId: "table:order_items", docType: "table", table: "order_items", tables: ["order_items"],
+        metricName: null, content: "Order items", score: 0.9, aliasMatched: true },
+      { chunkId: "table:channels", docType: "table", table: "channels", tables: ["channels"],
+        metricName: null, content: "Channels", score: 0.9, aliasMatched: true },
+      { chunkId: "table:categories", docType: "table", table: "categories", tables: ["categories"],
+        metricName: null, content: "Categories", score: 0.9, aliasMatched: true },
+      { chunkId: "table:customers", docType: "table", table: "customers", tables: ["customers"],
+        metricName: null, content: "Customers", score: 0.9, aliasMatched: true },
+      { chunkId: "metric:net_revenue", docType: "metric", table: "orders", tables: ["orders", "order_items"],
+        metricName: "net_revenue", content: "Net revenue", score: 0.95, aliasMatched: true },
+    ] as const;
+    const proposals = [
+      proposal({
+        isFollowUp: false,
+        metric: "net_revenue",
+        requestedMetrics: ["net_revenue"],
+        dimensions: ["month"],
+        schemaEntities: ["orders", "order_items"],
+        timeRange: "2026-07-01/2026-09-01",
+      }),
+      proposal({
+        metric: "net_revenue",
+        requestedMetrics: ["net_revenue"],
+        schemaEntities: ["orders", "order_items"],
+        timeRange: "2026-07-01/2026-09-01",
+        ambiguousReference: true,
+        clarificationCandidates: ["region_group", "channel_name", "name_vi (categories)", "customer segment"],
+      }),
+    ];
+    let turn = 0;
+    const search = async (query: string) => {
+      searches.push(query);
+      return [...chunks] as never;
+    };
+    const graph = buildRootGraph({
+      checkpointer: new MemorySaver(),
+      retrieve: createRetrieveSemantic({ search }),
+      synthesize: createAnswerSynthesizer({ model: null }),
+      textToSql: {
+        listTables: async () =>
+          ["orders", "order_items", "channels", "categories", "customers"].map((name) => ({ name, schema: "public" })),
+        semanticSearch: search,
+        intentModel: {
+          withStructuredOutput: () => ({
+            invoke: async () => proposals[Math.min(turn++, proposals.length - 1)],
+          }),
+        } as never,
+        executor: {
+          run: async (input) => {
+            seenInputs.push({
+              analysisContext: input.analysisContext,
+              candidateTables: input.candidateTables,
+            });
+            return {
+              status: "ok",
+              sql: "-- @citations: metric:net_revenue\nSELECT DATE_TRUNC('month', o.purchase_date) AS month, ch.channel_name, SUM(oi.price_vnd) AS net_revenue_vnd FROM public.orders o JOIN public.order_items oi USING (order_id) JOIN public.channels ch USING (channel_id) GROUP BY 1, 2",
+              tablesUsed: ["orders", "order_items", "channels"],
+              columns: ["month", "channel_name", "net_revenue_vnd"],
+              rows: [{ month: "2026-07-01", channel_name: "Shopee", net_revenue_vnd: 100 }],
+              maskedColumns: [],
+              attempts: 1,
+            };
+          },
+        },
+      },
+    });
+    const config = {
+      configurable: {
+        thread_id: "clarify-dimension-41ea5a5a",
+        threadId: "clarify-dimension-41ea5a5a",
+        runId: "run-dim",
+        userId: "u-dim",
+        mcpUrl: "http://127.0.0.1:1/mcp",
+        token: "tok",
+      },
+    };
+    const t1 = await graph.invoke(
+      { question: "So sánh doanh thu thuần tháng 8/2026 và tháng 7/2026", runId: "run-1", threadId: "clarify-dimension-41ea5a5a" },
+      config,
+    );
+    expect(t1.status).toBe("ok");
+    await compactTurnCheckpoint(graph, config);
+
+    const paused = await graph.invoke(
+      { question: "Phân tích phân khúc có mức chênh lệch lớn nhất", runId: "run-2", threadId: "clarify-dimension-41ea5a5a" },
+      config,
+    );
+    const interrupts = (paused as { __interrupt__?: Array<{ value?: { pendingClarification?: unknown } }> }).__interrupt__;
+    expect(interrupts?.length).toBeGreaterThan(0);
+    expect(interrupts?.[0]?.value?.pendingClarification).toMatchObject({
+      field: "dimension",
+      options: ["region_group", "channel_name", "name_vi"],
+    });
+
+    const resumed = await graph.invoke(new Command({ resume: "channel_name" }), config);
+    expect(resumed.status, resumed.answerText).toBe("ok");
+    expect(resumed.analysisState?.metric).toBe("net_revenue");
+    expect(resumed.analysisState?.dimensions).toEqual(["month", "channel_name"]);
+    expect(seenInputs[1]?.analysisContext).toMatchObject({
+      metric: "net_revenue",
+      requestedMetrics: ["net_revenue"],
+      dimensions: ["month", "channel_name"],
+      timeRange: "2026-07-01/2026-09-01",
+    });
+    expect(seenInputs[1]?.candidateTables).toContain("channels");
+    expect(searches.some((query) => query.includes("net_revenue") && query.includes("channel_name"))).toBe(true);
+  });
 });
