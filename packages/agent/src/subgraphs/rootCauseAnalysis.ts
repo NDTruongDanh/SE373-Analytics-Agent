@@ -100,16 +100,21 @@ const KNOWN_RCA_SCHEMA_TABLES = new Set<string>([
   "reviews",
 ]);
 
+const nullToUndefined = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((v) => (v === null ? undefined : v), schema);
+
 export const RcaIntentSchema = z.object({
-  metricName: z.string().min(1).default("net_revenue"),
-  metricType: MetricTypeSchema.default("additive"),
-  direction: z.enum(["decrease", "increase"]).default("decrease"),
-  isExplicitDirection: z.boolean().default(true),
+  metricName: nullToUndefined(z.string().min(1).default("net_revenue")),
+  metricType: nullToUndefined(MetricTypeSchema.default("additive")),
+  direction: nullToUndefined(z.enum(["decrease", "increase"]).default("decrease")),
+  isExplicitDirection: nullToUndefined(z.boolean().default(true)),
   currentPeriod: TimePeriodSchema,
   baselinePeriod: TimePeriodSchema,
-  formulaComponents: FormulaComponentsSchema.optional(),
-  scopedFilters: ScopedFiltersSchema.optional(),
-  candidateTables: z.array(z.string()).default([...DEFAULT_RCA_CANDIDATE_TABLES]),
+  formulaComponents: nullToUndefined(FormulaComponentsSchema.optional()),
+  scopedFilters: nullToUndefined(ScopedFiltersSchema.optional()),
+  candidateTables: nullToUndefined(
+    z.array(z.string()).default([...DEFAULT_RCA_CANDIDATE_TABLES]),
+  ),
 });
 
 export type RcaIntent = z.infer<typeof RcaIntentSchema>;
@@ -233,6 +238,7 @@ export interface RcaRuntimeDeps {
   loadSkill?: typeof loadSkill;
   skillContract?: string;
   intentModel?: IntentModelLike;
+  intentTimeLimitMs?: number;
   executor?: TextToSqlExecutorLike;
   mcpCaller?: McpToolCaller;
   sqlModel?: ChatModelLike;
@@ -5728,7 +5734,7 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
           ? state.catalogTables.map((t) => t.name)
           : [...DEFAULT_RCA_CANDIDATE_TABLES];
       const intentPrompt = rcaIntentPromptMessages(state.question, skill.contract, availableTables);
-      const intentDeadlineMs = Math.min(runBudget.deadlineMs, Date.now() + RCA_INTENT_TIME_LIMIT_MS);
+      const intentTimeLimitMs = deps.intentTimeLimitMs ?? RCA_INTENT_TIME_LIMIT_MS;
       try {
         const plainCandidate = modelToUse as unknown as Partial<PlainJsonModelLike>;
         const hasPlainTransport =
@@ -5744,7 +5750,8 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                   name: "rca_intent",
                   node: "intent",
                   budget: runBudget,
-                  deadlineMs: intentDeadlineMs,
+                  deadlineMs: runBudget.deadlineMs,
+                  totalMs: intentTimeLimitMs,
                   emit: rt.emit,
                 },
               )
@@ -5756,7 +5763,8 @@ export function createRcaRuntime(deps: RcaRuntimeDeps = {}): {
                   name: "rca_intent",
                   node: "intent",
                   budget: runBudget,
-                  deadlineMs: intentDeadlineMs,
+                  deadlineMs: runBudget.deadlineMs,
+                  totalMs: intentTimeLimitMs,
                   emit: rt.emit,
                 },
               );
