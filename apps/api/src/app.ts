@@ -7,6 +7,7 @@ import { createHealthRouter } from "./routes/health.js";
 import { createRunsRouter } from "./routes/runs.js";
 import { createSemanticRouter } from "./routes/semantic.js";
 import { createInMemoryLockAcquirer } from "./runtime/execution.js";
+import { SemanticDocumentStore } from "./store/semanticStore.js";
 import type { AppContext, BuildAppOptions, StoredRun } from "./types.js";
 
 export function buildApp(options: BuildAppOptions): express.Express {
@@ -34,6 +35,7 @@ export function buildApp(options: BuildAppOptions): express.Express {
     runs,
     vizAbortControllers,
     acquireThreadLock,
+    semanticStore: new SemanticDocumentStore(options.semanticDir),
   };
 
   const app = express();

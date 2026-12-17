@@ -14,6 +14,7 @@ import {
 } from "@openuidev/react-ui";
 import { ChevronDown, ChevronRight, Code2, Database, FileText, Gauge } from "lucide-react";
 import { useState } from "react";
+import { CitationLink } from "@/components/CitationLink";
 import {
   cellMatchesEvidence,
   findMatchingPreviewRows,
@@ -293,7 +294,9 @@ export function ResultDrawer({
                     {artifacts.citations.length > 0 ? (
                       <div className="flex flex-wrap gap-2">
                         {artifacts.citations.map((citation) => (
-                          <Tag key={citation} size="sm" variant="success" text={citation} />
+                          <CitationLink key={citation} chunkId={citation} className="inline-flex">
+                            <Tag size="sm" variant="success" text={citation} />
+                          </CitationLink>
                         ))}
                       </div>
                     ) : (
@@ -396,7 +399,9 @@ export function ResultDrawer({
                 {answer.citations.length > 0 ? (
                   <div className="flex flex-wrap gap-2">
                     {answer.citations.map((citation, i) => (
-                      <Tag key={`${citation}-${i}`} size="sm" variant="success" text={citation} />
+                      <CitationLink key={`${citation}-${i}`} chunkId={citation} className="inline-flex">
+                        <Tag size="sm" variant="success" text={citation} />
+                      </CitationLink>
                     ))}
                   </div>
                 ) : (

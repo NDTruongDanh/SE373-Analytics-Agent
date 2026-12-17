@@ -320,6 +320,15 @@ describe("answer artifacts on the SSE boundary", () => {
       ...defState,
       intent: { requestedMetrics: [], queryMode: "standard_query" },
     } as unknown as AgentState;
-    expect(completionArtifacts(nonDefNullSql)?.citations).toEqual([]);
+    expect(completionArtifacts(nonDefNullSql)?.citations).toEqual([
+      "metric:active_customers",
+      "metric:new_customers",
+    ]);
+
+    const noChunksState = {
+      ...nonDefNullSql,
+      semanticChunks: [],
+    } as unknown as AgentState;
+    expect(completionArtifacts(noChunksState)?.citations).toEqual([]);
   });
 });

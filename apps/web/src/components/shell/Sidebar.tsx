@@ -2,6 +2,7 @@ import { TooltipWrapper } from "@openuidev/react-ui";
 import {
   Activity,
   BellRing,
+  BookOpen,
   Bookmark,
   CircleAlert,
   CircleCheck,
@@ -30,6 +31,7 @@ import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { to: "/saved-charts", label: "Biểu đồ đã lưu", icon: Bookmark },
+  { to: "/documents", label: "Tài liệu RAG", icon: BookOpen },
   { to: "/alerts", label: "Cảnh báo", icon: BellRing },
   { to: "/evals", label: "Trace & Eval", icon: Activity },
 ];

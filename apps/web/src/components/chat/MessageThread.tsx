@@ -10,6 +10,7 @@ import {
 import type { EvidencePointer, SQLAnswer, SseProgressEvent } from "@shared/contracts";
 import {
   BarChart3,
+  BookOpen,
   Check,
   ChevronDown,
   Copy,
@@ -25,11 +26,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import { InsightChart } from "@/charts";
 import {
   describeSseEvent,
+  extractCitations,
   type ChatRootCauseState,
   type ChatState,
   type ChatVizState,
   type ThoughtSection,
 } from "@/chat";
+import { CitationLink } from "@/components/CitationLink";
 import { InsightPanel } from "@/components/InsightPanel";
 import { PlanReviewPanel, type PlanResumeSubmission } from "@/components/PlanReviewPanel";
 import { RootCauseView } from "@/components/RootCauseView";
@@ -53,6 +56,7 @@ export interface TurnInspectorInput {
   title: string;
   events: SseProgressEvent[];
   answerDetail?: SQLAnswer | null;
+  citations?: string[];
   rootCause?: ChatRootCauseState | null;
   viz?: ChatVizState | null;
   streaming?: boolean;
@@ -393,6 +397,16 @@ export function MessageThread({
                 : isLastAssistantMessage
                   ? state.answerDetail
                   : null;
+            const completedTurnEvent = [...turnEvents]
+              .reverse()
+              .find((event) => event.event === "completed");
+            const turnCitations = Array.from(
+              new Set([
+                ...(message.citations ?? []),
+                ...(turnAnswerDetail?.citations ?? []),
+                ...(completedTurnEvent ? extractCitations(completedTurnEvent.data) : []),
+              ]),
+            );
             const precedingUser = history
               .slice(0, index)
               .reverse()
@@ -402,6 +416,7 @@ export function MessageThread({
               title: turnViz?.title ?? precedingUser?.text ?? "Kết quả phân tích",
               events: turnEvents,
               answerDetail: turnAnswerDetail,
+              citations: turnCitations,
               rootCause: turnRootCause,
               viz: turnViz,
               resultPreview: turnPreview,
@@ -526,6 +541,27 @@ export function MessageThread({
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  {turnCitations.length > 0 && (
+                    <div
+                      className="flex w-full flex-wrap items-center gap-1.5 pb-1"
+                      aria-label="Nguồn tham chiếu RAG"
+                      data-testid="message-citations"
+                    >
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                        <BookOpen className="size-3.5 text-primary" aria-hidden="true" />
+                        <span>Nguồn RAG:</span>
+                      </span>
+                      {turnCitations.map((citation) => (
+                        <CitationLink
+                          key={citation}
+                          chunkId={citation}
+                          className="keyboard-focus inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-0.5 font-mono text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-accent hover:text-accent-foreground"
+                        >
+                          {citation}
+                        </CitationLink>
+                      ))}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleCopy(key, message.text)}

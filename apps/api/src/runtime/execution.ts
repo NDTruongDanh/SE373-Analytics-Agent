@@ -34,6 +34,7 @@ import {
   completedPayload,
   displayableSql,
   emitSseEvent,
+  extractRagCitations,
   failedPayload,
   interruptPayload,
   schemaPayload,
@@ -302,6 +303,10 @@ export function streamCompletion(
     emitSseEvent(res, "viz", { runId, threadId, node: "viz", data: viz });
   }
   const artifacts = completionArtifacts(out);
+  const fallbackCitations =
+    !artifacts && !out.budgetExceeded && (out.semanticChunks?.length ?? 0) > 0
+      ? extractRagCitations(out)
+      : [];
   emitSseEvent(res, "completed", {
     runId,
     threadId,
@@ -312,6 +317,9 @@ export function streamCompletion(
       toolsCalled: [...(out.toolsCalled ?? [])],
       total: previewCountTotal((out.columns ?? []) as string[], preview),
       ...(artifacts ?? {}),
+      ...(!artifacts && fallbackCitations.length > 0
+        ? { citations: fallbackCitations }
+        : {}),
       ...(out.status === "ok" && !out.budgetExceeded && out.rootCauseAnswer
         ? { rootCauseAnswer: out.rootCauseAnswer, analysisPlan: out.analysisPlan ?? undefined }
         : {}),

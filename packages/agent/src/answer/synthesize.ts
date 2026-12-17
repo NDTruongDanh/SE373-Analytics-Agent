@@ -20,6 +20,7 @@ import {
   type PlainJsonModelLike,
 } from "../telemetry/usage.js";
 import { finalizeTurnMemory } from "../multiTurn.js";
+import { deriveCitations, parseCitationHeader } from "../validators/citationValidator.js";
 import { emitAnswerChunks, IncrementalClaimsExtractor } from "./stream.js";
 import {
   buildColumnLabelMap,
@@ -674,6 +675,19 @@ export function createAnswerSynthesizer(deps: AnswerSynthesizerDeps = {}): Synth
             : {}),
         },
       });
+    }
+    if (!state.budgetExceeded && state.semanticChunks.length > 0) {
+      const headerCitations = parseCitationHeader(state.sql);
+      const existingDefCitations =
+        update.definitionCitations ?? state.definitionCitations ?? [];
+      if (headerCitations.length === 0 && existingDefCitations.length === 0) {
+        const derived = deriveCitations(
+          state.semanticChunks.map((chunk) => chunk.chunkId),
+        );
+        if (derived.length > 0) {
+          update = { ...update, definitionCitations: derived };
+        }
+      }
     }
     return finalizeTurnMemory(state, update);
   };

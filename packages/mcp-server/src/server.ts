@@ -415,7 +415,7 @@ export async function createGatewayApp(
               process.env["DATABASE_URL"] ??
               "",
             embedder: selectEmbedderFromEnv().embedder,
-            files: discoverDefaultFiles(),
+            files: discoverDefaultFiles(SEMANTIC_DIR),
           });
       resetSemanticCache();
       res.status(200).json(counts);

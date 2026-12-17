@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { AlertsPage } from "@/pages/AlertsPage";
 import { ChatPage } from "@/pages/ChatPage";
 import { EvalTracesPage } from "@/pages/EvalTracesPage";
+import { RagDocumentsPage } from "@/pages/RagDocumentsPage";
 import { SavedChartsPage } from "@/pages/SavedChartsPage";
 import "@/styles.css";
 
@@ -49,6 +50,8 @@ function WorkspaceContent({
               <Routes>
                 <Route path="/" element={<ChatPage session={chat} />} />
                 <Route path="/alerts" element={<AlertsPage />} />
+                <Route path="/documents" element={<RagDocumentsPage />} />
+                <Route path="/documents/:chunkId" element={<RagDocumentsPage />} />
                 <Route path="/saved-charts" element={<SavedChartsPage />} />
                 <Route path="/evals" element={<EvalTracesPage />} />
               </Routes>

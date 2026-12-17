@@ -168,10 +168,25 @@ export function completedPayload(input: {
 
 const CITATION_ID_RE = /^[a-z_][a-z0-9_.:-]{0,127}$/i;
 
-function extractDefinitionCitations(
-  state: AgentState,
-  retrieved: ReadonlySet<string>,
-): string[] {
+export function extractRagCitations(state: AgentState): string[] {
+  const chunks = state.semanticChunks ?? [];
+  if (chunks.length === 0) return [];
+  const retrieved = new Set(chunks.map((chunk) => chunk.chunkId));
+  const header = state.sql?.split("\n", 1)[0]?.trim() ?? "";
+
+  if (header.toLowerCase().startsWith("-- @citations:")) {
+    const fromHeader = [
+      ...new Set(
+        header
+          .slice("-- @citations:".length)
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => CITATION_ID_RE.test(id) && retrieved.has(id)),
+      ),
+    ].slice(0, 10);
+    if (fromHeader.length > 0) return fromHeader;
+  }
+
   if (Array.isArray(state.definitionCitations) && state.definitionCitations.length > 0) {
     const verified = [
       ...new Set(
@@ -182,6 +197,7 @@ function extractDefinitionCitations(
     ].slice(0, 10);
     if (verified.length > 0) return verified;
   }
+
   const match = (state.answerText ?? "").match(/^Citations:\s*(.+?)\.?$/im);
   if (match) {
     const parsed = [
@@ -194,11 +210,21 @@ function extractDefinitionCitations(
     ].slice(0, 10);
     if (parsed.length > 0) return parsed;
   }
-  const chunkIds = (state.semanticChunks ?? [])
+
+  const chunkIds = chunks
     .map((chunk) => chunk.chunkId)
     .filter((id) => CITATION_ID_RE.test(id));
+  const wantsMetric =
+    (state.intent?.requestedMetrics?.length ?? 0) > 0 ||
+    Boolean(state.intent?.metric);
   const metricIds = chunkIds.filter((id) => id.startsWith("metric:"));
-  return [...new Set(metricIds.length > 0 ? metricIds : chunkIds)].slice(0, 5);
+  const preferred =
+    wantsMetric && metricIds.length > 0
+      ? metricIds
+      : metricIds.length > 0 && state.sql === null
+        ? metricIds
+        : chunkIds;
+  return [...new Set(preferred)].slice(0, 5);
 }
 
 export function completionArtifacts(state: AgentState): {
@@ -209,22 +235,7 @@ export function completionArtifacts(state: AgentState): {
   previewWithheld?: boolean;
 } | null {
   if (state.budgetExceeded || (state.status !== "ok" && state.status !== "no_data")) return null;
-  const header = state.sql?.split("\n", 1)[0]?.trim() ?? "";
-  const retrieved = new Set((state.semanticChunks ?? []).map((chunk) => chunk.chunkId));
-  let safeCitations: string[] = [];
-  if (header.toLowerCase().startsWith("-- @citations:")) {
-    safeCitations = [
-      ...new Set(
-        header
-          .slice("-- @citations:".length)
-          .split(",")
-          .map((id) => id.trim())
-          .filter((id) => CITATION_ID_RE.test(id) && retrieved.has(id)),
-      ),
-    ].slice(0, 10);
-  } else if (state.sql === null && state.intent?.queryMode === "definition_lookup") {
-    safeCitations = extractDefinitionCitations(state, retrieved);
-  }
+  const safeCitations = extractRagCitations(state);
   const tablesUsed = state.tablesUsed
     .filter((table) => /^[a-z_][a-z0-9_]{0,62}$/i.test(table)).slice(0, 10);
   const preview = state.resultPreview.slice(0, 50);

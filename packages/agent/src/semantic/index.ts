@@ -16,6 +16,7 @@ export {
   DEFAULT_SEMANTIC_DIR,
   loadSemanticCatalogIds,
   loadSemanticClarificationCatalog,
+  resetSemanticCatalogCache,
   resetSemanticCatalogCacheForTests,
   type SemanticClarificationCatalog,
   type SemanticDimensionMeta,

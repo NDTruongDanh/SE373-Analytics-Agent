@@ -80,6 +80,7 @@ export function ChatPage({ session }: ChatPageProps) {
       title,
       events,
       answerDetail,
+      citations,
       rootCause,
       viz,
       streaming,
@@ -123,7 +124,10 @@ export function ChatPage({ session }: ChatPageProps) {
         for (const table of described.tables) tableSet.add(table);
       }
 
-      const rawCitations = answerDetail?.citations ?? artifacts?.citations ?? [];
+      const rawCitations =
+        citations && citations.length > 0
+          ? citations
+          : answerDetail?.citations ?? artifacts?.citations ?? [];
       const sql =
         answerDetail?.sql ?? (typeof sqlData?.sql === "string" ? sqlData.sql : undefined);
       const sqlProposalNote =
@@ -217,6 +221,7 @@ export function ChatPage({ session }: ChatPageProps) {
       title: latestAnswer.viz?.title ?? latestQuestion ?? "Kết quả phân tích",
       events: latestAnswer.events ?? [],
       answerDetail: latestAnswer.answerDetail,
+      citations: latestAnswer.citations,
       rootCause: latestAnswer.rootCause,
       viz: latestAnswer.viz,
       resultPreview: latestAnswer.resultPreview,

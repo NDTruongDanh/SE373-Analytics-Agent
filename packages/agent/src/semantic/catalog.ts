@@ -521,7 +521,7 @@ export function loadSemanticClarificationCatalog(
   return catalog;
 }
 
-export function resetSemanticCatalogCacheForTests(): void {
+export function resetSemanticCatalogCache(): void {
   cachedCatalog = null;
   cachedAliases = null;
   cachedChunkAliases = null;
@@ -529,4 +529,8 @@ export function resetSemanticCatalogCacheForTests(): void {
   cachedJoinRules = null;
   cachedRestrictedColumns = null;
   cachedClarificationCatalog = null;
+}
+
+export function resetSemanticCatalogCacheForTests(): void {
+  resetSemanticCatalogCache();
 }
