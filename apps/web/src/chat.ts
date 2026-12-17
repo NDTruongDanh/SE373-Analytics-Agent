@@ -2,6 +2,7 @@ import {
   AnalysisPlanSchema,
   InsightReportSchema,
   PlanStepSchema,
+  RAG_CHUNK_ID_RE,
   RootCauseAnswerSchema,
   SQLAnswerSchema,
   SQLAnswerStatusSchema,
@@ -150,6 +151,28 @@ export interface ChatAnswerArtifacts {
   resultPreview: Record<string, unknown>[];
   resultTruncated: boolean;
   previewWithheld: boolean;
+}
+
+export function extractCitations(value: unknown): string[] {
+  const data = record(value);
+  if (!data) return [];
+  const parsedAnswer = SQLAnswerSchema.safeParse(data.answer ?? data);
+  const rawList = parsedAnswer.success
+    ? parsedAnswer.data.citations
+    : Array.isArray(data.citations)
+      ? data.citations
+      : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of rawList) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!RAG_CHUNK_ID_RE.test(trimmed) || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 export function extractAnswerArtifacts(value: unknown): ChatAnswerArtifacts | null {

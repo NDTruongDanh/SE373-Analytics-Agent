@@ -18,6 +18,7 @@ import { BarChart3, Code2, Database, FileSearch, ListChecks, X } from "lucide-re
 import { useEffect, useRef, type CSSProperties } from "react";
 import { useLocation } from "react-router";
 import { InsightChart } from "@/charts";
+import { CitationLink } from "@/components/CitationLink";
 import { RcaExecutionView } from "@/components/shell/RcaExecutionView";
 import { useWorkspace, type InspectorTab } from "@/contexts/WorkspaceContext";
 import { clampSidePanelWidth } from "@/stores/threadStore";
@@ -325,21 +326,23 @@ export function SidePanel() {
                   {inspectorPayload.citations.length > 0 ? (
                     <ul className="space-y-2">
                       {inspectorPayload.citations.map((citation, index) => (
-                        <li
-                          key={`${citation.source}-${index}`}
-                          className="flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card p-3 text-sm wrap-anywhere"
-                        >
-                          <div className="font-mono font-medium text-foreground">
-                            {citation.title ?? citation.source}
-                          </div>
-                          {citation.title && (
-                            <div className="font-mono text-xs wrap-anywhere text-muted-foreground">
-                              {citation.source}
+                        <li key={`${citation.source}-${index}`}>
+                          <CitationLink
+                            chunkId={citation.source}
+                            className="keyboard-focus flex min-w-0 flex-col gap-1 rounded-xl border border-border bg-card p-3 text-sm wrap-anywhere transition-colors hover:border-primary/50 hover:bg-accent/50"
+                          >
+                            <div className="font-mono font-medium text-foreground">
+                              {citation.title ?? citation.source}
                             </div>
-                          )}
-                          {citation.snippet && (
-                            <p className="text-muted-foreground">{citation.snippet}</p>
-                          )}
+                            {citation.title && (
+                              <div className="font-mono text-xs wrap-anywhere text-muted-foreground">
+                                {citation.source}
+                              </div>
+                            )}
+                            {citation.snippet && (
+                              <p className="text-muted-foreground">{citation.snippet}</p>
+                            )}
+                          </CitationLink>
                         </li>
                       ))}
                     </ul>

@@ -11,6 +11,7 @@ import {
   chatReducer,
   describeSseEvent,
   extractAnswerArtifacts,
+  extractCitations,
   extractRootCausePayload,
   extractVizPayload,
   finishThoughtSections,
@@ -41,6 +42,7 @@ export interface ChatMessageItem {
   events?: SseProgressEvent[];
   thoughtSections?: ThoughtSection[];
   answerDetail?: SQLAnswer | null;
+  citations?: string[];
   runId?: string | null;
   threadId?: string | null;
 }
@@ -396,6 +398,7 @@ export function useChatSession(): ChatSession {
               completedViz = { ...completedViz, resultPreview: latestViz.resultPreview };
             }
             const artifacts = extractAnswerArtifacts(event.data);
+            const completedCitations = extractCitations(event.data);
             const previewRows = detail.success
               ? detail.data.resultPreview
               : completedViz?.resultPreview ?? artifacts?.resultPreview;
@@ -439,6 +442,7 @@ export function useChatSession(): ChatSession {
                 ? { thoughtSections: finishThoughtSections(capturedThoughts) }
                 : {}),
               answerDetail: detail.success ? detail.data : null,
+              ...(completedCitations.length > 0 ? { citations: completedCitations } : {}),
               runId: event.runId,
               threadId: event.threadId,
               ...(completedViz ? { viz: completedViz } : {}),

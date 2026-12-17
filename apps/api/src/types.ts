@@ -9,6 +9,7 @@ import type { ApprovalMode, AnomalyAlert, DbToolError } from "@shared/contracts"
 import type { ThreadLockAcquirer } from "./ports.js";
 import type { ClientRegistry } from "./principals.js";
 import type { AppStateStore } from "./store/alertStore.js";
+import type { SemanticDocumentStore } from "./store/semanticStore.js";
 
 export type ApiShellError = DbToolError;
 
@@ -37,6 +38,7 @@ export interface BuildAppOptions {
   checkpointer: BaseCheckpointSaver;
   mcpUrl: string;
   tracesDir?: string;
+  semanticDir?: string;
   registry?: ClientRegistry;
   env?: NodeJS.ProcessEnv;
   // Held for UC-10 write-after-send; ask and resume never call it directly.
@@ -75,4 +77,5 @@ export interface AppContext {
   runs: Map<string, StoredRun>;
   vizAbortControllers: Map<string, AbortController>;
   acquireThreadLock: ThreadLockAcquirer;
+  semanticStore: SemanticDocumentStore;
 }

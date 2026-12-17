@@ -953,4 +953,29 @@ describe("synthesizeAnswer & createAnswerSynthesizer", () => {
     });
     expect(emitted.at(-1)?.payload).not.toHaveProperty("failedClaimCount");
   });
+
+  it("derives fallback RAG citations when semanticChunks are present without a SQL citation header", async () => {
+    const out = await createAnswerSynthesizer({ model: null })(
+      baseState({
+        sql: "SELECT COUNT(*) AS n FROM orders",
+        columns: ["n"],
+        resultPreview: [{ n: 5 }],
+        rowCount: 1,
+        semanticChunks: [
+          {
+            chunkId: "metric:orders_count",
+            docType: "metric",
+            table: "orders",
+            tables: ["orders"],
+            metricName: "orders_count",
+            content: "Orders count",
+            score: 0.9,
+          },
+        ],
+      }),
+      { emit: () => "", config: {} } as unknown as RootRuntime,
+    );
+
+    expect(out.definitionCitations).toEqual(["metric:orders_count"]);
+  });
 });
